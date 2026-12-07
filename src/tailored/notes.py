@@ -286,24 +286,47 @@ def append(
     profile_id: str, key: str, text: Any, source: str, limit: int = MAX_PIECE
 ) -> Optional[Dict[str, str]]:
     """Add one block at the end of the topic; None when the same text is already there."""
+    return append_many(profile_id, key, [(text, source)], limit)[0]
+
+
+def append_many(
+    profile_id: str, key: str, items: List[Tuple[Any, str]], limit: int = MAX_PIECE
+) -> List[Optional[Dict[str, str]]]:
+    """Add blocks ``(text, source)`` at the end of one topic, in one write (an old Mac adding
+    400 notes writes each topic file once). For each item: its block, or None when the same
+    text is already in the topic or earlier in ``items``. Every item is checked first; when
+    the file would pass MAX_FILE nothing is written."""
     path = topic_path(profile_id, key)
-    check_source(source)
-    clean = check_piece(text, limit)
-    wanted = normalise(clean)
+    checked = []
+    for text, source in items:
+        clean = check_piece(text, limit)
+        checked.append((clean, check_source(source)))
+    out: List[Optional[Dict[str, str]]] = []
     with _lock(profile_id):
         raw, day = _read_raw(path)
         blocks = parse(raw, key, day)
-        if any(normalise(b["text"]) == wanted for b in blocks):
-            return None
-        block = {"id": _new_id(blocks), "date": date.today().isoformat(), "source": source, "text": clean}
+        seen = {normalise(b["text"]) for b in blocks}
+        today = date.today().isoformat()
+        new_blocks: List[Dict[str, str]] = []
+        for clean, source in checked:
+            wanted = normalise(clean)
+            if wanted in seen:
+                out.append(None)
+                continue
+            seen.add(wanted)
+            block = {"id": _new_id(blocks + new_blocks), "date": today, "source": source, "text": clean}
+            new_blocks.append(block)
+            out.append(block)
+        if not new_blocks:
+            return out
         if raw.strip():
-            new = raw.rstrip("\n") + "\n\n" + _block_text(block)
+            new = raw.rstrip("\n") + "\n\n" + "".join(_block_text(b) for b in new_blocks)
         else:
-            new = serialise(key, [block])
+            new = serialise(key, new_blocks)
         if len(new.encode("utf-8")) > MAX_FILE:
             raise NotesError("topic_full", "This topic file is full (2 MB)")
         _write(path, new)
-    return block
+    return out
 
 
 def _rewrite(profile_id: str, key: str, block_id: Any, text: Optional[str]) -> Optional[Dict[str, str]]:
@@ -454,7 +477,9 @@ KEYWORDS: Dict[str, Tuple[str, ...]] = {
         "worked", "work at", "job", "company", "intern", "internship", "manager", "employer",
         "employed", "position", "role", "colleague*", "led", "managed", "hired", "travaille*",
         "poste", "entreprise", "stage", "stagiaire", "employeur", "cdi", "cdd", "alternance",
-        "mission", "equipe", "manage*", "salarie*",
+        "mission", "equipe", "manage*", "salarie*", "years as", "year as", "analyst", "engineer",
+        "consultant*", "developer", "assistant", "director", "ans comme", "an comme", "analyste",
+        "ingenieur*", "developpeur*", "directeur*", "directrice", "chez",
     ),
     "education": (
         "degree", "university", "school", "master", "bachelor", "diploma", "studied", "studies",

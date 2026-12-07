@@ -653,15 +653,19 @@ class Api:
             raise ApiError("bad_request", "inbox_ids must be a list of ids")
         wanted = set(inbox_ids or [])
         sorted_out = [b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"] if b["id"] in wanted]
-        added = skipped = 0
-        topics = set()
+        by_topic: Dict[str, List[Any]] = {}
         for topic, text in checked:
             origin = next((b["source"] for b in sorted_out if notes.locate(b["text"], text)), source)
-            if notes.append(profile_id, topic, text, origin) is None:
-                skipped += 1
-            else:
-                added += 1
-                topics.add(topic)
+            by_topic.setdefault(topic, []).append((text, origin))
+        added = skipped = 0
+        topics = set()
+        for topic, items in by_topic.items():  # one write per topic file
+            for block in notes.append_many(profile_id, topic, items):
+                if block is None:
+                    skipped += 1
+                else:
+                    added += 1
+                    topics.add(topic)
         for block in sorted_out:
             try:
                 notes.delete_block(profile_id, notes.INBOX, block["id"])

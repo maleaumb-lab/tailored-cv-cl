@@ -191,6 +191,26 @@ def test_topic_file_size_limit(data_dir, monkeypatch):
     assert len(notes.read_topic(PID, "skills")["blocks"]) == 1
 
 
+def test_append_many_writes_each_topic_once(data_dir, monkeypatch):
+    notes.append(PID, "skills", "Already here.", "add_info")
+    writes = []
+    real_write = notes._write
+    monkeypatch.setattr(notes, "_write", lambda path, text: (writes.append(path), real_write(path, text)))
+    items = [("One.", "add_info"), ("Already  here.", "hook"), ("Two.", "notes"), ("One.", "add_info")]
+    out = notes.append_many(PID, "skills", items)
+    assert [b["text"] if b else None for b in out] == ["One.", None, "Two.", None]
+    assert len(writes) == 1
+    assert [b["source"] for b in notes.read_topic(PID, "skills")["blocks"]] == ["add_info", "add_info", "notes"]
+    assert notes.append_many(PID, "skills", [("One.", "add_info")]) == [None] and len(writes) == 1
+    with pytest.raises(NotesError):
+        notes.append_many(PID, "skills", [("Three.", "add_info"), ("", "add_info")])
+    monkeypatch.setattr(notes, "MAX_FILE", 200)
+    with pytest.raises(NotesError) as exc:
+        notes.append_many(PID, "skills", [("Four." * 10, "add_info"), ("Five.", "add_info")])
+    assert exc.value.code == "topic_full"
+    assert len(notes.read_topic(PID, "skills")["blocks"]) == 3
+
+
 def test_control_characters_are_dropped_but_tabs_and_newlines_kept(data_dir):
     block = notes.append(PID, "other", "a\x00b\tc\nd\x07", "add_info")
     assert block["text"] == "ab\tc\nd"
@@ -286,6 +306,8 @@ def test_split_of_30000_characters_is_verbatim_and_complete():
         ("I speak fluent English and some Spanish.", "languages"),
         ("Je parle anglais couramment.", "languages"),
         ("I worked as a project manager at a logistics company.", "experience"),
+        ("Two years as a risk analyst at a regional bank.", "experience"),
+        ("Trois ans comme ingénieure chez un constructeur.", "experience"),
         ("J'ai fait un stage en entreprise pendant six mois.", "experience"),
         ("Master's degree from the University of Lyon.", "education"),
         ("Diplômée d'une école de commerce.", "education"),

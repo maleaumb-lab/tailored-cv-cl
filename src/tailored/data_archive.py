@@ -291,17 +291,22 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
     result = {"notes_added": 0, "notes_skipped": 0, "documents_added": 0, "documents_skipped": 0}
     today = date.today().isoformat()
     for key, name, text in note_items:
+        items = []
         for block in notes.parse(text, key, today):
-            try:
-                added = notes.append(profile_id, key, block["text"], "import")
-            except NotesError as exc:
-                if exc.code not in ("note_too_long", "topic_full"):
-                    raise
-                warnings.append({"code": exc.code, "name": name})
-                if exc.code == "topic_full":
-                    break
+            if len(notes.clean_text(block["text"])) > notes.MAX_PIECE:
+                if {"code": "note_too_long", "name": name} not in warnings:
+                    warnings.append({"code": "note_too_long", "name": name})
                 continue
-            result["notes_added" if added else "notes_skipped"] += 1
+            items.append((block["text"], "import"))
+        try:
+            added = notes.append_many(profile_id, key, items)  # one write per file
+        except NotesError as exc:
+            if exc.code != "topic_full":
+                raise
+            warnings.append({"code": "topic_full", "name": name})
+            continue
+        for block in added:
+            result["notes_added" if block else "notes_skipped"] += 1
 
     entries = manifest.get("documents")
     described = {}
