@@ -2,6 +2,9 @@
   "app.name": "CV Tailor",
   "app.boot_failed": "CV Tailor n'a pas pu démarrer.",
   "app.boot_failed_hint": "Quittez l'app et rouvrez-la. Si le problème continue, redémarrez votre Mac.",
+  "splash.tagline": "Votre CV et votre lettre de motivation, adaptés à chaque offre.",
+  "splash.by": "par",
+  "splash.maker": "B&Y Beyond",
 
   "nav.label": "Sections",
   "nav.home": "Accueil",
@@ -50,6 +53,8 @@
   "settings.theme_dark": "Sombre",
   "settings.theme_system": "Auto",
   "settings.theme_hint": "Auto suit le réglage de votre Mac.",
+  "settings.splash": "Afficher l'écran d'ouverture au lancement",
+  "settings.splash_hint": "Environ deux secondes, avant de choisir un profil.",
   "settings.ai": "Connexion à l'IA",
   "settings.ai_status": "État",
   "settings.ai_connected": "Connecté via Claude Code",

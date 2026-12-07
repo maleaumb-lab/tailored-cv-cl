@@ -55,6 +55,13 @@
   --side-gold-ink: #D9B56A; /* gold text on the green: 5.3:1 */
   --side-line: rgba(246, 241, 231, 0.13);
 
+  /* the opening screen: the same in both themes */
+  --splash-from: #2A1E15;   /* dark oak */
+  --splash-to: #1F3D2F;     /* library green */
+  --splash-ink: #F6F1E7;
+  --splash-ink-2: rgba(246, 241, 231, 0.8);
+  --splash-thread: #F5B82E; /* sampled from the needle in the owner's icon; opening screen only */
+
   --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --serif: ui-serif, "New York", Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -1357,6 +1364,36 @@ textarea.field {
 }
 .diag-ok svg.icon { color: var(--success); }
 
+/* ---------- on/off switch (a checkbox) ---------- */
+
+.switch {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: var(--border-strong);
+  border-radius: 999px;
+  transition: background-color var(--t-fast) var(--ease);
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(42, 30, 21, 0.25);
+  transition: transform var(--t-fast) var(--ease);
+}
+.switch:checked { background: var(--accent); }
+.switch:checked::before { transform: translateX(16px); }
+.switch:disabled { opacity: 0.55; }
+
 /* ---------- the CV Tailor symbol (vector, js/dom.js brandMark) ---------- */
 
 .brand-mark {
@@ -1377,6 +1414,112 @@ textarea.field {
 .mark-thread-knock { stroke: var(--mark-knock); stroke-width: 46px; }
 .mark-needle-body { fill: var(--mark-gold); fill-rule: evenodd; }
 .mark-needle-knock { fill: var(--mark-knock); stroke: var(--mark-knock); stroke-width: 18px; stroke-linejoin: round; }
+
+/* ---------- opening screen ---------- */
+
+.splash {
+  /* 1u = 1 % of the owner's reference image, fitted to the window */
+  --u: 1vw;
+  --u: min(1vw, 1.513vh);
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--splash-ink);
+  background: var(--splash-to);
+  background: linear-gradient(200deg, var(--splash-to) 0%, #24392B 50%, var(--splash-from) 100%);
+  transition: opacity 200ms ease;
+  /* Fails safe: even if no script runs, the opening screen never stays. */
+  animation: splash-failsafe 1ms linear 4s forwards;
+}
+.splash.is-leaving { opacity: 0; pointer-events: none; }
+
+/* The stage keeps the reference image's proportions: 100u x 66u. */
+.splash-stage {
+  position: relative;
+  flex: none;
+  width: calc(var(--u) * 100);
+  height: calc(var(--u) * 66.1);
+}
+
+.splash-tile {
+  --mark-knock: #234332;
+  --mark-gold: var(--splash-thread);
+  position: absolute;
+  top: calc(var(--u) * 14.8);
+  left: calc(var(--u) * 42.8);
+  width: calc(var(--u) * 14.4);
+  height: calc(var(--u) * 14.4);
+  border-radius: 23%;
+  background: #234332;
+  background: linear-gradient(150deg, #264A38 0%, #213B2D 100%);
+  box-shadow: 0 calc(var(--u) * 0.6) calc(var(--u) * 2) rgba(10, 8, 5, 0.28), inset 0 0 0 1px rgba(246, 241, 231, 0.05);
+}
+.splash-tile .brand-mark { width: 100%; height: 100%; }
+
+.splash-name,
+.splash-tagline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+.splash-name {
+  top: calc(var(--u) * 30.6);
+  font-family: var(--serif);
+  font-size: calc(var(--u) * 6.6);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+}
+.splash-tagline {
+  top: calc(var(--u) * 39.1);
+  font-size: calc(var(--u) * 1.85);
+  font-weight: 300;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  color: var(--splash-ink-2);
+}
+
+.splash-foot {
+  position: absolute;
+  top: calc(var(--u) * 55.6);
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
+  color: var(--splash-ink-2);
+}
+.splash-by { font-size: calc(var(--u) * 1.2); line-height: 1.2; }
+.splash-maker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(var(--u) * 9.4);
+  height: calc(var(--u) * 2.6);
+}
+.splash-maker-logo { display: block; width: 100%; height: 100%; object-fit: contain; }
+.splash-maker-text {
+  color: var(--splash-ink);
+  font-size: calc(var(--u) * 1.5);
+  font-weight: 600;
+  font-variant: small-caps;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+
+@keyframes splash-failsafe {
+  to { opacity: 0; visibility: hidden; pointer-events: none; }
+}
 
 /* ---------- motion ---------- */
 
@@ -1406,4 +1549,6 @@ textarea.field {
     opacity: 0.35;
     animation: none !important;
   }
+  /* The opening screen shows its final state at once and does not fade; its fail-safe stays. */
+  .splash { transition: none; }
 }

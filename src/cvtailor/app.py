@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from . import db, settings
-from .api import Api
+from .api import LANGUAGES, Api, system_language
 
 # Resolved from this file, never from the current folder (Finder starts apps in /).
 UI_INDEX = Path(__file__).resolve().parent / "ui" / "index.html"
@@ -15,7 +15,9 @@ UI_INDEX = Path(__file__).resolve().parent / "ui" / "index.html"
 # fetch() of the i18n files work.
 START_URL = str(UI_INDEX) + "#desktop"
 
+# The window's colour before the page paints: the opening screen's, else the theme's.
 BACKGROUND = {"light": "#F6F1E7", "dark": "#1E1712"}
+SPLASH_BACKGROUND = "#24392B"
 
 PREFERRED_SIZE = (1180, 780)
 MIN_SIZE = (900, 600)
@@ -50,21 +52,40 @@ def initial_size(visible: Optional[Tuple[float, float]]) -> Tuple[int, int]:
     return (max(MIN_SIZE[0], width), max(MIN_SIZE[1], height))
 
 
+def start_url(splash: bool, language: str) -> str:
+    """START_URL plus what the opening screen needs before the bridge is ready.
+
+    bridge.js reads it back (launchHints); pywebview drops the "#..." part when it works
+    out the folder to serve.
+    """
+    return "%s&splash=%d&lang=%s" % (START_URL, 1 if splash else 0, language)
+
+
+def window_background(splash: bool, theme: object) -> str:
+    if splash:
+        return SPLASH_BACKGROUND
+    return BACKGROUND.get(theme, BACKGROUND["light"]) if isinstance(theme, str) else BACKGROUND["light"]
+
+
 def main() -> None:
     import webview
 
     conn = db.open_db()
     api = Api(conn)
     theme = settings.get(conn, "theme", "system")
+    splash = settings.get(conn, "splash", True) is not False
+    language = settings.get(conn, "language")
+    if language not in LANGUAGES:
+        language = system_language()
     width, height = initial_size(visible_screen_size())
     window = webview.create_window(
         "CV Tailor",
-        START_URL,
+        start_url(splash, language),
         js_api=api,
         width=width,
         height=height,
         min_size=MIN_SIZE,
-        background_color=BACKGROUND.get(theme, BACKGROUND["light"]),
+        background_color=window_background(splash, theme),
     )
     api.attach_window(window)
     webview.start(debug=os.environ.get("CVT_DEBUG") == "1")

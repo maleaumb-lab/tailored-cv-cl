@@ -73,6 +73,7 @@ def test_boot_on_empty_db(api, data_dir):
     assert data["version"] == cvtailor.__version__
     assert data["language"] == "en"
     assert data["theme"] == "system"
+    assert data["splash"] is True
     assert data["profiles"] == []
     assert data["active_profile"] is None
     assert data["ai"]["mode"] == "none"
@@ -186,16 +187,42 @@ def test_unknown_profile_is_not_found(api):
 
 @pytest.mark.parametrize(
     "key,value",
-    [("language", "en"), ("language", "fr"), ("theme", "light"), ("theme", "dark"), ("theme", "system")],
+    [
+        ("language", "en"),
+        ("language", "fr"),
+        ("theme", "light"),
+        ("theme", "dark"),
+        ("theme", "system"),
+        ("splash", True),
+        ("splash", False),
+    ],
 )
 def test_settings_set_allowed(api, conn, key, value):
     ok(api.settings_set(key, value))
-    assert settings.get(conn, key) == value
+    assert settings.get(conn, key) is value if isinstance(value, bool) else settings.get(conn, key) == value
+
+
+def test_boot_returns_the_splash_setting(api):
+    ok(api.settings_set("splash", False))
+    assert ok(api.boot())["splash"] is False
+    ok(api.settings_set("splash", True))
+    assert ok(api.boot())["splash"] is True
 
 
 @pytest.mark.parametrize(
     "key,value",
-    [("x", 1), ("language", "de"), ("theme", "blue"), ("ai_mode", "copy_paste"), ("theme", None)],
+    [
+        ("x", 1),
+        ("language", "de"),
+        ("theme", "blue"),
+        ("ai_mode", "copy_paste"),
+        ("theme", None),
+        ("splash", 1),
+        ("splash", 0),
+        ("splash", "true"),
+        ("splash", None),
+        ("language", True),
+    ],
 )
 def test_settings_set_refused(api, conn, key, value):
     assert err(api.settings_set(key, value))["code"] == "bad_setting"

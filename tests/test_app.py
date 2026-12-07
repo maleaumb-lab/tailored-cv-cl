@@ -76,3 +76,17 @@ def test_visible_screen_size_is_none_without_a_main_screen(monkeypatch):
     fake.NSScreen = NSScreen
     monkeypatch.setitem(sys.modules, "AppKit", fake)
     assert app.visible_screen_size() is None
+
+
+def test_start_url_carries_the_opening_screen_hints():
+    assert app.start_url(True, "fr") == app.START_URL + "&splash=1&lang=fr"
+    assert app.start_url(False, "en") == app.START_URL + "&splash=0&lang=en"
+    assert app.START_URL.endswith("index.html#desktop")
+
+
+def test_window_background_follows_the_opening_screen_then_the_theme():
+    assert app.window_background(True, "dark") == app.SPLASH_BACKGROUND
+    assert app.window_background(False, "dark") == "#1E1712"
+    assert app.window_background(False, "light") == "#F6F1E7"
+    assert app.window_background(False, "system") == "#F6F1E7"
+    assert app.window_background(False, None) == "#F6F1E7"

@@ -4,7 +4,7 @@ import { call } from './bridge.js';
 import { h, icon } from './dom.js';
 import { errorText, formatNumber, t } from './i18n.js';
 
-// ctx: { state, setLanguage(lang), setTheme(theme), setAi(aiState) }
+// ctx: { state, setLanguage(lang), setTheme(theme), setSplash(show) -> Promise, setAi(aiState) }
 export function renderSettings(ctx) {
   const { state } = ctx;
   return h(
@@ -34,7 +34,8 @@ export function renderSettings(ctx) {
           ['dark', t('settings.theme_dark')],
           ['system', t('settings.theme_system')],
         ], ctx.setTheme)
-      )
+      ),
+      splashRow(ctx)
     ),
     aiSection(ctx),
     diagnosticsSection(),
@@ -97,6 +98,44 @@ function segmented(name, label, value, options, onChange) {
     );
   }
   return group;
+}
+
+// "Show the opening screen at launch": an on/off switch, saved at once.
+function splashRow(ctx) {
+  const error = h('p', { class: 'field-error', role: 'alert' });
+  const toggle = h('input', {
+    type: 'checkbox',
+    class: 'switch',
+    id: 'setting-splash',
+    role: 'switch',
+    'aria-describedby': 'setting-splash-hint',
+    props: { checked: ctx.state.splash !== false },
+  });
+  toggle.addEventListener('change', async () => {
+    const wanted = toggle.checked;
+    toggle.disabled = true;
+    error.textContent = '';
+    try {
+      await ctx.setSplash(wanted);
+    } catch (exc) {
+      toggle.checked = !wanted;
+      error.textContent = errorText(exc);
+    }
+    toggle.disabled = false;
+    toggle.focus();
+  });
+  return h(
+    'div',
+    { class: 'setting-row' },
+    h(
+      'div',
+      { class: 'setting-main' },
+      h('label', { class: 'setting-label', for: 'setting-splash', text: t('settings.splash') }),
+      h('p', { class: 'setting-hint', id: 'setting-splash-hint', text: t('settings.splash_hint') }),
+      error
+    ),
+    toggle
+  );
 }
 
 function aiSummary(ai) {

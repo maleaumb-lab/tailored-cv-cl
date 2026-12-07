@@ -82,6 +82,21 @@ export function brandMark({ tile = false } = {}) {
   );
 }
 
+// An optional image file under ui/img/ (see img/README.md), tried once. The promise resolves
+// with a fresh loaded <img>, or with null when the file is missing. No call to Python.
+const probes = {};
+export function probeImage(src) {
+  if (!probes[src]) {
+    probes[src] = new Promise((resolve) => {
+      const img = new Image();
+      img.addEventListener('load', () => resolve(img));
+      img.addEventListener('error', () => resolve(null));
+      img.src = src;
+    });
+  }
+  return probes[src].then((img) => (img ? img.cloneNode() : null));
+}
+
 // h('button', {class: 'btn', type: 'button', text: 'Save', on: {click: fn}}, ...children)
 // Other keys: dataset, props (assigned as DOM properties); anything else is an attribute.
 export function h(tag, props, ...children) {

@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 
 LANGUAGES = ("en", "fr")
 THEMES = ("light", "dark", "system")
-ALLOWED_SETTINGS = {"language": LANGUAGES, "theme": THEMES}
+# Allowed values per key; a value must also have the same type (True is not 1).
+ALLOWED_SETTINGS = {"language": LANGUAGES, "theme": THEMES, "splash": (True, False)}
 
 EXTERNAL_TARGETS = {
     "claude": "https://claude.ai/new",
@@ -241,6 +242,7 @@ class Api:
                 "version": __version__,
                 "language": language,
                 "theme": theme,
+                "splash": settings.get(self._conn, "splash", True) is not False,
                 "profiles": profiles.list_all(self._conn),
                 "active_profile": None,
                 "ai": ai,
@@ -281,7 +283,7 @@ class Api:
     @_endpoint()
     def settings_set(self, key: Any, value: Any) -> Dict[str, Any]:
         allowed = ALLOWED_SETTINGS.get(key) if isinstance(key, str) else None
-        if allowed is None or not isinstance(value, str) or value not in allowed:
+        if allowed is None or not any(type(value) is type(a) and value == a for a in allowed):
             raise ApiError("bad_setting", "Unknown setting or value")
         settings.set(self._conn, key, value)
         return {"key": key, "value": value}

@@ -1,6 +1,6 @@
 // Entry point: boot, theme, language, sidebar, views and the profile picker.
 
-import { call } from './bridge.js';
+import { call, launchHints } from './bridge.js';
 import { brandMark, h, icon, initial } from './dom.js';
 import * as i18n from './i18n.js';
 import { leaveHome, renderHome } from './home.js';
@@ -8,6 +8,7 @@ import { openPicker } from './picker.js';
 import { renderPlaceholder } from './placeholder.js';
 import { createRouter } from './router.js';
 import { renderSettings } from './settings.js';
+import { showSplash } from './splash.js';
 
 const t = i18n.t;
 
@@ -15,6 +16,7 @@ const state = {
   version: '',
   language: 'en',
   theme: 'system',
+  splash: true,
   dataDir: '',
   profiles: [],
   active: null,
@@ -63,7 +65,7 @@ function renderView(view) {
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
   leaveHome();
   if (view === 'settings') {
-    return renderSettings({ state, setLanguage, setTheme, setAi });
+    return renderSettings({ state, setLanguage, setTheme, setSplash, setAi });
   }
   return renderPlaceholder(view);
 }
@@ -93,6 +95,12 @@ async function setTheme(theme) {
     applyTheme(previous);
     router.refresh();
   }
+}
+
+// The opening screen shows at the next launch; nothing changes now.
+async function setSplash(show) {
+  await call('settings_set', 'splash', show);
+  state.splash = show;
 }
 
 function setAi(ai) {
@@ -174,6 +182,7 @@ async function start() {
   }
   state.version = data.version;
   state.dataDir = data.data_dir || '';
+  state.splash = data.splash !== false;
   state.profiles = data.profiles || [];
   state.active = data.active_profile || null;
   state.ai = data.ai || state.ai;
@@ -192,4 +201,10 @@ async function start() {
   showPicker();
 }
 
+// The opening screen and boot() run side by side: neither waits for the other.
+try {
+  showSplash(launchHints());
+} catch (exc) {
+  console.error('splash', exc); // the panel's own fail-safe still hides it
+}
 start();

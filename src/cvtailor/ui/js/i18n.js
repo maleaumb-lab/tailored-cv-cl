@@ -22,6 +22,15 @@ export async function load(lang) {
   return next;
 }
 
+// A t() for one language that leaves the app's current language alone (the opening screen
+// needs its strings before boot() has said which language the app is in).
+export async function translator(lang) {
+  const next = LANGUAGES.includes(lang) ? lang : 'en';
+  const fallback = await fetchStrings('en');
+  const table = await fetchStrings(next);
+  return (key) => (key in table ? table[key] : key in fallback ? fallback[key] : '');
+}
+
 export function language() {
   return current;
 }

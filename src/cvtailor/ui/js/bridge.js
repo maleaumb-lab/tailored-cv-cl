@@ -2,6 +2,8 @@
 //
 // In the app, pywebview injects window.pywebview after the page has loaded and fires
 // "pywebviewready"; app.py opens the page as index.html#desktop so we know to wait.
+// What the opening screen needs before the bridge is ready follows "#desktop", for example
+// "#desktop&splash=0&lang=fr" (see launchHints).
 // Opened in a plain browser (python -m http.server inside ui/), there is no Python:
 // a small in-memory mock answers instead, so the screens can be viewed and clicked.
 // Mock options in the query string: ?seed=1 (two sample profiles), ?claude=on|off|absent,
@@ -9,10 +11,11 @@
 // ?measured=1 (AI runs report measured progress, to see the running and finishing states),
 // ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails),
 // ?pdf=wrong (the PDF export test makes a PDF with the wrong page count),
-// ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check).
+// ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check),
+// ?splash=0 (no opening screen at launch).
 // window.cvtMockCalls counts the calls per method, for checks driven from DevTools.
 
-const DESKTOP = window.location.hash === '#desktop';
+const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
 const READY_TIMEOUT_MS = 30000;
 
 let apiPromise = null;
@@ -46,6 +49,15 @@ function getApi() {
 
 export function isMock() {
   return !DESKTOP && !hasPywebview();
+}
+
+// Read at once, without the bridge: whether to show the opening screen, and in which language
+// (null when unknown). In the app they follow "#desktop&"; in the browser mock, the query string.
+export function launchHints() {
+  const raw = DESKTOP ? window.location.hash.slice('#desktop'.length) : window.location.search;
+  const params = new URLSearchParams(raw.replace(/^[?&]/, ''));
+  const lang = params.get('lang');
+  return { splash: params.get('splash') !== '0', lang: lang === 'en' || lang === 'fr' ? lang : null };
 }
 
 // Resolves with the envelope's data; throws {code, message, data?} on error.
@@ -229,6 +241,7 @@ function createMock() {
         version: '0.1.0',
         language: db.settings.language || systemLanguage(),
         theme: db.settings.theme || 'system',
+        splash: 'splash' in db.settings ? db.settings.splash : params.get('splash') !== '0',
         profiles: copy(sorted()),
         active_profile: null,
         ai: aiState(),
@@ -270,7 +283,7 @@ function createMock() {
       return ok(null);
     },
     settings_set(key, value) {
-      const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'] }[key];
+      const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'], splash: [true, false] }[key];
       if (!allowed || !allowed.includes(value)) return fail('bad_setting');
       db.settings[key] = value;
       return ok({ key, value });
