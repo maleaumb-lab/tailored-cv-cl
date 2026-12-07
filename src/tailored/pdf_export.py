@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
@@ -139,6 +140,16 @@ def export_pdf(
     window: Any, out_path: Path, paper: str = "A4", timeout: float = DEFAULT_TIMEOUT
 ) -> Path:
     """Print the window's current page to a paginated PDF at ``out_path``."""
+    if not _EXPORT_LOCK.acquire(timeout=timeout):
+        raise ExportError("timeout", "An earlier PDF export has not finished yet.")
+    try:
+        return _export_pdf(window, out_path, paper, timeout)
+    finally:
+        _EXPORT_LOCK.release()
+
+
+def _export_pdf(window: Any, out_path: Path, paper: str, timeout: float) -> Path:
+    """export_pdf without the export lock: the caller holds it."""
     width, height = paper_size(paper)
     out_path = Path(out_path).resolve()
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -192,13 +203,12 @@ def export_pdf(
             outcome["message"] = "%s: %s" % (exc.__class__.__name__, exc)
             done.set()
 
-    with _EXPORT_LOCK:
-        if _IN_FLIGHT:
-            raise ExportError("timeout", "An earlier PDF export has not finished yet.")
-        AppHelper.callAfter(start)
-        if not done.wait(timeout):
-            abandoned.set()
-            raise ExportError("timeout")
+    if _IN_FLIGHT:
+        raise ExportError("timeout", "An earlier PDF export has not finished yet.")
+    AppHelper.callAfter(start)
+    if not done.wait(timeout):
+        abandoned.set()
+        raise ExportError("timeout")
     if "code" in outcome:
         raise ExportError(outcome["code"], outcome.get("message", ""))
     if not outcome.get("success"):
@@ -214,14 +224,49 @@ def _loop_running() -> bool:
     return webview.guilib is not None and bool(webview.windows)
 
 
-def export_html_file(
-    html_path: Path, out_path: Path, paper: str = "A4", timeout: float = DEFAULT_TIMEOUT
-) -> Path:
-    """Open ``html_path`` in a hidden window, export it to ``out_path``, close it.
+# The print page (ui/print.html) sets one of these when it has drawn the document or failed.
+READY_SCRIPT = (
+    "(window.__tailoredPrintError ? 'error:' + String(window.__tailoredPrintError) : "
+    "(window.__tailoredPrintReady === true ? 'ready' : ''))"
+)
+READY_POLL = 0.1
 
-    Inside the app (GUI loop running) call it from a worker thread. Outside the
-    app (command line) call it from the main thread: it starts the GUI loop for
-    the export and returns once the loop has stopped.
+
+def wait_until_ready(window: Any, timeout: float = DEFAULT_TIMEOUT, poll: float = READY_POLL) -> None:
+    """Wait for the page in ``window`` to set ``window.__tailoredPrintReady``."""
+    deadline = time.monotonic() + timeout
+    while True:
+        state = window.evaluate_js(READY_SCRIPT)
+        if state == "ready":
+            return
+        if isinstance(state, str) and state.startswith("error:"):
+            raise ExportError(
+                "print_failed", "The page could not show the document (%s)." % state[len("error:"):]
+            )
+        if time.monotonic() >= deadline:
+            raise ExportError("timeout", "The document page was not ready in time.")
+        time.sleep(poll)
+
+
+def export_page(
+    html_path: Path,
+    out_path: Path,
+    query: str = "",
+    js_api: Any = None,
+    wait_ready: bool = False,
+    paper: str = "A4",
+    timeout: float = DEFAULT_TIMEOUT,
+) -> Path:
+    """Open ``html_path`` + ``query`` in a hidden window, export it to ``out_path``, close it.
+
+    ``js_api`` is given to the hidden window as its bridge (window.pywebview.api). With
+    ``wait_ready`` the export waits up to ``timeout`` for the page's ready flag (see
+    READY_SCRIPT) after it has loaded. One export at a time: the whole run, window included,
+    holds the export lock.
+
+    Inside the app (GUI loop running) call it from a worker thread. Outside the app (command
+    line) call it from the main thread: it starts the GUI loop for the export and returns
+    once the loop has stopped.
     """
     paper_size(paper)
     html_path = Path(html_path).resolve()
@@ -232,11 +277,13 @@ def export_html_file(
 
     outcome: Dict[str, Any] = {}
 
-    def run(window: Any) -> None:
+    def run(window: Any) -> None:  # holds _EXPORT_LOCK
         try:
             if not window.events.loaded.wait(timeout):
                 raise ExportError("timeout", "The page to export did not load in time.")
-            outcome["path"] = export_pdf(window, out_path, paper, timeout)
+            if wait_ready:
+                wait_until_ready(window, timeout)
+            outcome["path"] = _export_pdf(window, out_path, paper, timeout)
         except ExportError as exc:
             outcome["error"] = exc
         except Exception as exc:
@@ -248,25 +295,43 @@ def export_html_file(
             except Exception:
                 pass
 
+    def locked_run(window: Any) -> None:
+        with _EXPORT_LOCK:
+            run(window)
+
     in_app = _loop_running()
     if not in_app:
         if threading.current_thread() is not threading.main_thread():
             raise ExportError("no_webview", "The export must start on the main thread.")
         if not gui_session_available():
             raise ExportError("no_webview", "No graphical session is available.")
-    window = webview.create_window(
-        "Tailored CV + CL export", str(html_path), hidden=True, width=820, height=1100
-    )
+    options: Dict[str, Any] = {"hidden": True, "width": 820, "height": 1100}
+    if js_api is not None:
+        options["js_api"] = js_api
     if in_app:
-        run(window)
+        if not _EXPORT_LOCK.acquire(timeout=timeout):
+            raise ExportError("timeout", "An earlier PDF export has not finished yet.")
+        try:
+            window = webview.create_window("Tailored CV + CL export", str(html_path) + query, **options)
+            run(window)
+        finally:
+            _EXPORT_LOCK.release()
     else:
-        webview.start(run, window, private_mode=True)  # returns when the window closes
+        window = webview.create_window("Tailored CV + CL export", str(html_path) + query, **options)
+        webview.start(locked_run, window, private_mode=True)  # returns when the window closes
 
     if "error" in outcome:
         raise outcome["error"]
     if "path" not in outcome:
         raise ExportError("print_failed", "The export window closed before the PDF was written.")
     return outcome["path"]
+
+
+def export_html_file(
+    html_path: Path, out_path: Path, paper: str = "A4", timeout: float = DEFAULT_TIMEOUT
+) -> Path:
+    """Export a self-contained page (no bridge, no ready flag): the PDF proof."""
+    return export_page(html_path, out_path, paper=paper, timeout=timeout)
 
 
 def measure(pdf_path: Path) -> Dict[str, Any]:

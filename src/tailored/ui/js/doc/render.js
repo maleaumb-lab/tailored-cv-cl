@@ -1,0 +1,372 @@
+// Résumé content + template -> DOM. Used by the editor (on screen) and by print.html (PDF).
+//
+// renderDocument(content, templateKey, opts) -> the sheet element (div.doc-sheet).
+//   opts: {editable, showHidden, photoUrl}
+//   - editable: every field of the section type is shown, empty ones with a placeholder
+//     (data-placeholder, drawn by doc.css); links are not made live (no <a> outside rich text).
+//   - showHidden: hidden sections and entries are rendered, dimmed (class is-hidden);
+//     otherwise they are left out.
+//   - photoUrl: a data:image/png or data:image/jpeg URL (from Api.document_photo), shown when
+//     header.photo is set. Anything else is ignored.
+// Every text field carries data-path (ids, never indexes; tags use their index:
+// "sections.s4.entries.e7.tags.0") and data-field (the content key: name, title, label,
+// organisation, place, start, end, link, text, or "tag"). Fields with inline formatting
+// (entry text, bullets) also carry data-rich; read them back with inline.fromNode.
+// Sections, entries, bullets and contacts carry data-id; so do the blocks "header" and
+// "contacts" (in Classic the contacts sit inside the header).
+//
+// renderBlock(content, templateKey, opts, blockId) -> the element to put in place of
+//   sheet.querySelector('[data-id="<blockId>"]'), for a section id, "header" or "contacts";
+//   null when the block is not shown (a hidden section without showHidden) or unknown.
+//
+// layoutPages(sheet) -> {pages}: the sheet must be in the page. Moves each unbreakable block
+//   (an entry, a section title with its first entry, the header) that would cross a page edge
+//   to the next page, as the printed PDF does, sizes the sheet to whole A4 pages and draws the
+//   page-break guides. Call it after rendering and after edits (debounced); it starts over
+//   each time.
+// fitToWidth(sheet, containerWidth) -> scale: draws the sheet at the largest scale <= 1 that
+//   fits the width (CSS transform) and makes its layout box follow, so the parent's height
+//   is the drawn height.
+
+import { h } from '../dom.js';
+import { t } from '../i18n.js';
+import * as inline from './inline.js';
+import * as templates from './templates.js';
+
+// The printed page: A4 with these top and bottom margins on every page (the @page rule in
+// doc.css says the same). Left and right margins are padding inside the sheet.
+export const PAGE = { widthMm: 210, heightMm: 297, marginTopMm: 12, marginBottomMm: 12 };
+
+const PX_PER_MM = 96 / 25.4;
+// WebKit prints 841 of the 841.89 points of an A4 page: a page holds 0.31 mm less than its
+// nominal size, so a block must end this far above the bottom margin to stay.
+const SLACK_MM = 0.4;
+const PHOTO_URL = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
+
+// ---------------------------------------------------------------------------
+// Fields
+
+function field(tag, className, path, key, value, ctx, placeholderKey, rich = false) {
+  const text = typeof value === 'string' ? value : '';
+  if (!text && !ctx.editable) return null;
+  const el = document.createElement(tag);
+  el.className = className;
+  el.dataset.path = path;
+  el.dataset.field = key;
+  if (rich) {
+    el.dataset.rich = '';
+    for (const node of inline.toNodes(text)) el.appendChild(node);
+  } else {
+    el.textContent = text;
+  }
+  if (ctx.editable && placeholderKey && known(placeholderKey)) el.dataset.placeholder = t(placeholderKey);
+  return el;
+}
+
+// Interface strings are not loaded on every page (print.html has none): show no word then.
+function known(key) {
+  return t(key) !== key;
+}
+
+function link(url, ...children) {
+  return h('a', { href: url, rel: 'noopener noreferrer' }, ...children);
+}
+
+// The whole name in one field; the last word is the surname (shown bold by the templates).
+function nameField(name, ctx) {
+  const el = field('h1', 'doc-name', 'header.name', 'name', name, ctx, 'doc.field.name');
+  if (!el || !name) return el;
+  const match = /^([\s\S]*\s)(\S+)$/.exec(name);
+  el.textContent = '';
+  if (match) el.append(h('span', { class: 'doc-given', text: match[1] }), h('span', { class: 'doc-surname', text: match[2] }));
+  else el.append(h('span', { class: 'doc-surname', text: name }));
+  return el;
+}
+
+function photo(content, ctx) {
+  if (!content.header.photo || typeof ctx.photoUrl !== 'string' || !PHOTO_URL.test(ctx.photoUrl)) return null;
+  return h('div', { class: 'doc-photo-frame' }, h('img', { class: 'doc-photo', src: ctx.photoUrl, alt: '' }));
+}
+
+function contactItem(contact, ctx) {
+  const value = field('span', 'doc-contact-value', `header.contacts.${contact.id}.label`, 'label', contact.label, ctx, 'doc.field.contact');
+  if (!value) return null;
+  if (!ctx.editable && inline.isSafeUrl(contact.url)) {
+    const text = value.textContent;
+    value.textContent = '';
+    value.appendChild(link(contact.url, text));
+  }
+  const word = templates.docWord(contact.type, ctx.language);
+  return h(
+    'li',
+    { class: 'doc-contact', 'data-id': contact.id, 'data-type': contact.type },
+    word ? h('span', { class: 'doc-contact-label', text: word }) : null,
+    value
+  );
+}
+
+function contactsBlock(content, ctx) {
+  const items = content.header.contacts.map((c) => contactItem(c, ctx)).filter(Boolean);
+  const list = h('ul', { class: 'doc-contacts' }, items);
+  if (ctx.tpl.layout === 'sidebar') {
+    const word = templates.docWord('contact', ctx.language);
+    return h(
+      'div',
+      { class: 'doc-side-head doc-keep', 'data-id': 'contacts' },
+      photo(content, ctx),
+      items.length ? h('h2', { class: 'doc-section-title doc-fixed-title', text: word }) : null,
+      list
+    );
+  }
+  list.dataset.id = 'contacts';
+  return list;
+}
+
+function headerBlock(content, ctx) {
+  const header = content.header;
+  const identity = [
+    nameField(header.name, ctx),
+    field('p', 'doc-headline', 'header.title', 'title', header.title, ctx, 'doc.field.headline'),
+  ];
+  if (ctx.tpl.layout === 'sidebar') {
+    return h('header', { class: 'doc-header doc-keep', 'data-id': 'header' }, identity);
+  }
+  return h(
+    'header',
+    { class: 'doc-header doc-keep', 'data-id': 'header' },
+    h('div', { class: 'doc-identity' }, identity, contactsBlock(content, ctx)),
+    photo(content, ctx)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Entries and sections
+
+function dates(entry, base, show, ctx) {
+  const start = show('start') ? field('span', 'doc-date', `${base}.start`, 'start', entry.start, ctx, 'doc.field.start') : null;
+  const end = show('end') ? field('span', 'doc-date', `${base}.end`, 'end', entry.end, ctx, 'doc.field.end') : null;
+  if (!start && !end) return null;
+  const sep = start && end ? h('span', { class: 'doc-date-sep', 'aria-hidden': 'true', text: ' – ' }) : null;
+  return h('span', { class: 'doc-dates' }, start, sep, end);
+}
+
+function entryHead(entry, base, show, ctx) {
+  const title = show('title') ? field('span', 'doc-entry-title', `${base}.title`, 'title', entry.title, ctx, 'doc.field.title') : null;
+  const org = show('organisation') ? field('span', 'doc-entry-org', `${base}.organisation`, 'organisation', entry.organisation, ctx, 'doc.field.organisation') : null;
+  const place = show('place') ? field('span', 'doc-entry-place', `${base}.place`, 'place', entry.place, ctx, 'doc.field.place') : null;
+  const when = dates(entry, base, show, ctx);
+  if (!ctx.editable && inline.isSafeUrl(entry.link)) {
+    const target = org || title;
+    if (target) {
+      const text = target.textContent;
+      target.textContent = '';
+      target.appendChild(link(entry.link, text));
+    }
+  }
+  const left = [title, org].filter(Boolean);
+  const right = [when, place].filter(Boolean);
+  const rows = [];
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    rows.push(h('div', { class: 'doc-entry-row' }, h('div', { class: 'doc-entry-left' }, left[i] || null), right[i] ? h('div', { class: 'doc-entry-right' }, right[i]) : null));
+  }
+  return rows.length ? h('div', { class: 'doc-entry-head' }, rows) : null;
+}
+
+// A space between tags: a place to wrap the line, and words apart in the PDF's text.
+function tagList(entry, base, ctx) {
+  const items = entry.tags.map((tag, i) => field('li', 'doc-tag', `${base}.tags.${i}`, 'tag', tag, ctx, 'doc.field.tag')).filter(Boolean);
+  if (!items.length) return null;
+  const list = h('ul', { class: 'doc-tags' });
+  items.forEach((item, i) => list.append(...(i ? [' ', item] : [item])));
+  return list;
+}
+
+// An empty bullet is left out when reading (no stray dot) and kept, with a placeholder, when editing.
+function bulletList(entry, base, ctx) {
+  const items = entry.bullets
+    .map((bullet) => {
+      const li = field('li', 'doc-bullet doc-keep', `${base}.bullets.${bullet.id}.text`, 'text', bullet.text, ctx, 'doc.field.bullet', true);
+      if (li) li.dataset.id = bullet.id;
+      return li;
+    })
+    .filter(Boolean);
+  return items.length ? h('ul', { class: 'doc-bullets' }, items) : null;
+}
+
+function renderEntry(section, entry, ctx) {
+  if (!entry.visible && !ctx.showHidden) return null;
+  const fields = templates.entryFields(section.type);
+  const base = `sections.${section.id}.entries.${entry.id}`;
+  const has = (key) => (Array.isArray(entry[key]) ? entry[key].length > 0 : Boolean(entry[key]));
+  const show = (key) => has(key) || (ctx.editable && fields.includes(key));
+  const compact = templates.COMPACT_TYPES.includes(section.type);
+  const el = h('article', {
+    class: `doc-entry doc-keep${compact ? ' doc-compact' : ''}${entry.visible ? '' : ' is-hidden'}`,
+    'data-id': entry.id,
+  });
+  const text = show('text') ? field(compact ? 'span' : 'div', 'doc-entry-text', `${base}.text`, 'text', entry.text, ctx, 'doc.field.text', true) : null;
+  if (compact) {
+    const title = show('title') ? field('span', 'doc-entry-title', `${base}.title`, 'title', entry.title, ctx, 'doc.field.title') : null;
+    el.append(...[title, text, tagList(entry, base, ctx), bulletList(entry, base, ctx)].filter(Boolean));
+    return el;
+  }
+  const linkField = ctx.editable && show('link') ? field('div', 'doc-entry-link', `${base}.link`, 'link', entry.link, ctx, 'doc.field.link') : null;
+  el.append(...[entryHead(entry, base, show, ctx), linkField, text, tagList(entry, base, ctx), bulletList(entry, base, ctx)].filter(Boolean));
+  return el;
+}
+
+function renderSection(section, ctx) {
+  if (!section.visible && !ctx.showHidden) return null;
+  const el = h('section', {
+    class: `doc-section${section.visible ? '' : ' is-hidden'}`,
+    'data-id': section.id,
+    'data-type': section.type,
+  });
+  const title = field('h2', 'doc-section-title', `sections.${section.id}.title`, 'title', section.title, ctx, 'doc.field.section_title');
+  const entries = section.entries.map((entry) => renderEntry(section, entry, ctx)).filter(Boolean);
+  // The title travels with the first entry: never alone at the bottom of a page.
+  const start = h('div', { class: 'doc-section-start doc-keep' }, title, entries.shift() || null);
+  el.append(start, ...entries);
+  return el;
+}
+
+// ---------------------------------------------------------------------------
+// Document
+
+function context(content, templateKey, opts) {
+  const o = opts || {};
+  return {
+    tpl: templates.get(templateKey),
+    editable: Boolean(o.editable),
+    showHidden: Boolean(o.showHidden),
+    photoUrl: o.photoUrl,
+    language: content && content.language === 'fr' ? 'fr' : 'en',
+  };
+}
+
+function isSide(ctx, section) {
+  return ctx.tpl.layout === 'sidebar' && (ctx.tpl.sideTypes || []).includes(section.type);
+}
+
+export function renderDocument(content, templateKey, opts) {
+  const ctx = context(content, templateKey, opts);
+  const sheet = h('div', {
+    class: `doc-sheet doc-tpl-${ctx.tpl.key}${ctx.editable ? ' is-editable' : ''}`,
+    'data-template': ctx.tpl.key,
+    lang: ctx.language,
+  });
+  const sections = content.sections.map((s) => [s, renderSection(s, ctx)]).filter(([, el]) => el);
+  if (ctx.tpl.layout === 'sidebar') {
+    const side = h('aside', { class: 'doc-side doc-flow' }, contactsBlock(content, ctx));
+    const main = h('div', { class: 'doc-main doc-flow' }, headerBlock(content, ctx));
+    for (const [section, el] of sections) (isSide(ctx, section) ? side : main).appendChild(el);
+    sheet.appendChild(h('div', { class: 'doc-columns' }, side, main));
+  } else {
+    sheet.appendChild(h('div', { class: 'doc-body doc-flow' }, headerBlock(content, ctx), sections.map(([, el]) => el)));
+  }
+  // A click on a link never takes the app window away (the PDF keeps its links).
+  sheet.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('a')) event.preventDefault();
+  });
+  return sheet;
+}
+
+export function renderBlock(content, templateKey, opts, blockId) {
+  const ctx = context(content, templateKey, opts);
+  if (blockId === 'header') return headerBlock(content, ctx);
+  if (blockId === 'contacts') return contactsBlock(content, ctx);
+  const section = content.sections.find((s) => s.id === blockId);
+  return section ? renderSection(section, ctx) : null;
+}
+
+// ---------------------------------------------------------------------------
+// Pages on screen
+
+function scaleOf(sheet) {
+  const scale = Number(sheet.dataset.scale);
+  return scale > 0 && scale <= 1 ? scale : 1;
+}
+
+function keepAncestor(el, stop) {
+  for (let node = el.parentElement; node && node !== stop; node = node.parentElement) {
+    if (node.classList.contains('doc-keep')) return node;
+  }
+  return null;
+}
+
+function applyScaleMargins(sheet) {
+  const scale = scaleOf(sheet);
+  sheet.style.marginRight = scale < 1 ? `${-(1 - scale) * sheet.offsetWidth}px` : '';
+  sheet.style.marginBottom = scale < 1 ? `${-(1 - scale) * sheet.offsetHeight}px` : '';
+}
+
+export function layoutPages(sheet) {
+  for (const el of sheet.querySelectorAll('[data-pushed]')) {
+    el.style.marginTop = '';
+    delete el.dataset.pushed;
+  }
+  for (const guide of sheet.querySelectorAll('.doc-page-guide')) guide.remove();
+  sheet.style.setProperty('--doc-pages', '1');
+
+  const scale = scaleOf(sheet);
+  const stride = PAGE.heightMm * PX_PER_MM;
+  const usable = (PAGE.heightMm - PAGE.marginTopMm - PAGE.marginBottomMm - SLACK_MM) * PX_PER_MM;
+  const origin = sheet.getBoundingClientRect().top + PAGE.marginTopMm * PX_PER_MM * scale;
+  const box = new Map();
+  for (const el of sheet.querySelectorAll('.doc-keep')) {
+    const r = el.getBoundingClientRect();
+    box.set(el, { top: (r.top - origin) / scale, height: r.height / scale });
+  }
+
+  const pushes = [];
+  let end = 0;
+  for (const flow of sheet.querySelectorAll('.doc-flow')) {
+    let shift = 0;
+    const place = (units) => {
+      for (const unit of units) {
+        const { top: measured, height } = box.get(unit);
+        const top = measured + shift;
+        if (height > usable) {
+          place(Array.from(unit.querySelectorAll('.doc-keep')).filter((el) => keepAncestor(el, flow) === unit));
+          continue;
+        }
+        const page = Math.floor(top / stride);
+        if (top + height > page * stride + usable) {
+          const push = (page + 1) * stride - top;
+          pushes.push([unit, push]);
+          shift += push;
+        }
+      }
+    };
+    place(Array.from(flow.querySelectorAll('.doc-keep')).filter((el) => !keepAncestor(el, flow)));
+    const r = flow.getBoundingClientRect();
+    end = Math.max(end, (r.bottom - origin) / scale + shift);
+  }
+  for (const [unit, push] of pushes) {
+    unit.style.marginTop = `${push}px`;
+    unit.dataset.pushed = '';
+  }
+
+  const pages = Math.max(1, Math.floor(Math.max(0, end - 1) / stride) + 1);
+  sheet.style.setProperty('--doc-pages', String(pages));
+  for (let n = 1; n < pages; n += 1) {
+    const guide = h(
+      'div',
+      { class: 'doc-page-guide', 'aria-hidden': 'true', contenteditable: 'false' },
+      known('doc.page') ? h('span', { class: 'doc-page-label', text: t('doc.page', { n: n + 1 }) }) : null
+    );
+    guide.style.top = `${n * stride}px`;
+    sheet.appendChild(guide);
+  }
+  applyScaleMargins(sheet);
+  return { pages };
+}
+
+export function fitToWidth(sheet, containerWidth) {
+  const natural = sheet.offsetWidth;
+  const scale = natural > 0 && containerWidth > 0 ? Math.min(1, containerWidth / natural) : 1;
+  sheet.dataset.scale = String(scale);
+  sheet.style.transform = scale < 1 ? `scale(${scale})` : '';
+  applyScaleMargins(sheet);
+  return scale;
+}

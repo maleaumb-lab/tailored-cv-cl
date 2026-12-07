@@ -12,9 +12,12 @@ import logging
 import os
 import sqlite3
 import webbrowser
+from datetime import datetime
 from typing import Any, Callable, Dict, Iterable, List, Optional
+from urllib.parse import urlencode
 
-from . import __version__, clipboard, db, documents, paths, pdf_export, profiles, settings, tasks
+from . import __version__, clipboard, db, doc_export, documents, paths, pdf_export, profiles
+from . import settings, tasks
 from . import content as content_model
 from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
@@ -72,6 +75,7 @@ ERROR_CODES = (
     "bad_request",
     "too_long",
     "copy_failed",
+    "bad_photo",
     "internal",
 )
 
@@ -509,3 +513,44 @@ class Api:
             "pages": measured["pages"],
             "page_size": measured["page_size"],
         }
+
+    # ---------- résumé rendering: photo and PDF ----------
+
+    @_endpoint()
+    def document_photo(self, document_id: Any) -> Dict[str, str]:
+        """The header photo as a data: URL (no file path ever goes to the page)."""
+        profile_id = self._profile_id()
+        doc = documents.get(self._conn, profile_id, document_id)
+        name = doc["content"]["header"]["photo"]
+        if not name:
+            raise ApiError("not_found", "This document has no photo")
+        try:
+            return {"data_url": doc_export.photo_data_url(profile_id, name)}
+        except doc_export.PhotoError as exc:
+            raise ApiError(exc.code, str(exc))
+
+    @_endpoint(locked=False)
+    def document_export_pdf(self, document_id: Any) -> Dict[str, Any]:
+        """Print the saved document to files/<profile>/exports/ and show it in Finder.
+
+        The hidden print window asks for the document through this same Api, so db.LOCK is
+        held only to look the document up, never during the export.
+        """
+        with db.LOCK:
+            profile_id = self._profile_id()
+            doc = documents.get(self._conn, profile_id, document_id)
+        out = doc_export.export_path(profile_id, doc["title"], datetime.now())
+        query = "?%s#desktop" % urlencode({"doc": doc["id"], "template": doc["template"]})
+        try:
+            pdf_export.export_page(doc_export.PRINT_PAGE, out, query=query, js_api=self, wait_ready=True)
+            pages = pdf_export.measure(out)["pages"]
+        except Exception as exc:
+            if not isinstance(exc, pdf_export.ExportError):
+                log.exception("Document PDF export failed")
+            try:
+                out.unlink()  # no half-written file left in exports/
+            except OSError:
+                pass
+            raise ApiError("export_failed", "The PDF could not be made: %s" % exc)
+        doc_export.reveal(out)
+        return {"path": str(out), "pages": pages}

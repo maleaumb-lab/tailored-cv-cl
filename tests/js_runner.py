@@ -1,0 +1,120 @@
+"""Run a JS test page from tests/js in headless Chrome and return its results.
+
+The page uses tests/js/harness.js, which writes {"done", "passed", "failed", "results"} as
+JSON into document.title. A local HTTP server serves /tests/<file> from tests/js (falling back
+to src/tailored/ui) and every other path from src/tailored/ui, so a test page imports the real modules (/js/doc/render.js).
+Chrome is found at the usual macOS places or through TAILORED_CHROME; without it the test is
+skipped. The server and the browser are always stopped, and Chrome's profile folder removed.
+"""
+from __future__ import annotations
+
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, Optional
+from urllib.parse import unquote, urlsplit
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+UI = ROOT / "src" / "tailored" / "ui"
+JS_TESTS = ROOT / "tests" / "js"
+CHROME_CANDIDATES = (
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "~/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/Applications/Chromium.app/Contents/MacOS/Chromium",
+)
+TIMEOUT = 60
+TITLE = re.compile(r"<title>(.*?)</title>", re.S)
+
+
+def find_chrome() -> Optional[str]:
+    env = os.environ.get("TAILORED_CHROME")
+    candidates = (env,) if env else CHROME_CANDIDATES
+    for candidate in candidates:
+        path = os.path.expanduser(candidate)
+        if os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def _inside(base: Path, rest: str) -> Optional[Path]:
+    root = base.resolve()
+    target = (root / rest.lstrip("/")).resolve()
+    return target if root in target.parents or target == root else None
+
+
+class _Handler(SimpleHTTPRequestHandler):
+    # /tests/<file> is tests/js/<file> when that exists, else src/tailored/ui/<file>, so a
+    # test page's relative fetches (i18n/en.json, fixtures/...) reach the interface files.
+    def translate_path(self, path: str) -> str:
+        clean = unquote(urlsplit(path).path)
+        if clean.startswith("/tests/"):
+            rest = clean[len("/tests/"):]
+            own = _inside(JS_TESTS, rest)
+            if own is not None and own.exists():
+                return str(own)
+            clean = "/" + rest
+        target = _inside(UI, clean)
+        return str(target) if target is not None else str(UI / "__outside__")  # a 404
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, *args: Any) -> None:  # keep the test output clean
+        pass
+
+
+def run_js_page(page: str, budget_ms: int = 20000) -> Dict[str, Any]:
+    chrome = find_chrome()
+    if chrome is None:
+        pytest.skip("Google Chrome is not installed (set TAILORED_CHROME to its binary to run the JS tests)")
+    handler = partial(_Handler, directory=str(UI))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    profile = tempfile.mkdtemp(prefix="tailored-chrome-")
+    url = "http://127.0.0.1:%d/tests/%s" % (server.server_address[1], page)
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [
+                chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions",
+                "--user-data-dir=%s" % profile, "--window-size=1200,900",
+                "--virtual-time-budget=%d" % budget_ms, "--dump-dom", url,
+            ],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        try:
+            out, _ = proc.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            pytest.fail("Chrome did not finish %s within %d s" % (page, TIMEOUT))
+    finally:
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait()
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+        shutil.rmtree(profile, ignore_errors=True)
+    match = TITLE.search(out.decode("utf-8", "replace"))
+    title = html.unescape(match.group(1)) if match else ""
+    try:
+        summary = json.loads(title)
+    except ValueError:
+        pytest.fail("%s did not finish its tests (title: %r)" % (page, title[:200]))
+    if not summary.get("done"):
+        pytest.fail("%s did not finish its tests" % page)
+    return summary

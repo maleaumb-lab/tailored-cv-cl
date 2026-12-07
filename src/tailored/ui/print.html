@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- The bare page that renders one saved document for the PDF export:
+       print.html?doc=<id>&template=<key>#desktop, opened by Api.document_export_pdf in a hidden
+       window that has the same bridge. js/print.js sets window.__tailoredPrintReady = true once
+       the document is drawn, or window.__tailoredPrintError = "<code>".
+       Everything is local; 'unsafe-eval' is only there because pywebview builds its bridge with
+       the Function constructor; data: images are the résumé photo (Api.document_photo). -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Résumé</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/doc.css">
+  <style>
+    /* Only the root has a background: in print, doc.css paints the Modern side column there. */
+    html { background: #FFFFFF; }
+    body { margin: 0; padding: 0; }
+    @media screen {
+      html { background: #F6F1E7; }
+      body { padding: 24px 0; text-align: center; }
+      .doc-sheet { text-align: left; }
+    }
+  </style>
+</head>
+<body>
+  <script type="module" src="js/print.js"></script>
+</body>
+</html>

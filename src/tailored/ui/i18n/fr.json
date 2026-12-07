@@ -213,5 +213,23 @@
   "error.invalid_meta": "Ces informations ne peuvent pas être enregistrées. Utilisez 120 caractères au maximum.",
   "error.internal": "Un problème est survenu. Réessayez.",
   "error.no_bridge": "La fenêtre a perdu le contact avec Tailored CV + CL. Quittez l'app et rouvrez-la.",
-  "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."
+  "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application.",
+
+  "doc.template.classic": "Classique",
+  "doc.template.modern": "Moderne",
+  "doc.page": "Page {n}",
+  "doc.field.name": "Votre nom",
+  "doc.field.headline": "Titre du CV",
+  "doc.field.contact": "Coordonnée",
+  "doc.field.section_title": "Titre de la section",
+  "doc.field.title": "Intitulé",
+  "doc.field.organisation": "Organisation",
+  "doc.field.place": "Lieu",
+  "doc.field.start": "Début",
+  "doc.field.end": "Fin",
+  "doc.field.link": "Lien (https://…)",
+  "doc.field.text": "Texte",
+  "doc.field.bullet": "Point clé",
+  "doc.field.tag": "Mot-clé",
+  "error.bad_photo": "La photo doit être une image PNG ou JPEG de 2 Mo au plus."
 }

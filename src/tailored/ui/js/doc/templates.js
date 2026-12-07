@@ -1,0 +1,66 @@
+// The built-in résumé templates and what each section type shows.
+//
+// A template is data: its key, the i18n key of its name, its layout and its accent colour.
+// The look itself lives in css/doc.css under .doc-tpl-<key>; the accent is the sheet's
+// --doc-accent variable there (Classic library green, Modern deep oak).
+
+const TEMPLATES = [
+  {
+    key: 'classic',
+    nameKey: 'doc.template.classic',
+    layout: 'single', // header, then every section in one column
+    accent: '#1F3D2F',
+  },
+  {
+    key: 'modern',
+    nameKey: 'doc.template.modern',
+    layout: 'sidebar', // a narrow tinted side column and a wide main column
+    accent: '#5A3E28',
+    // Section types shown in the side column, after the photo and contacts; every other
+    // type goes in the main column, under the name.
+    sideTypes: ['skills', 'languages', 'interests'],
+  },
+];
+
+export function list() {
+  return TEMPLATES.map(({ key, nameKey }) => ({ key, nameKey }));
+}
+
+export function get(key) {
+  return TEMPLATES.find((t) => t.key === key) || TEMPLATES[0];
+}
+
+// The entry fields each section type offers when editing (an empty field of this list is
+// shown with a placeholder). A field that has text is always shown, whatever the type.
+const FIELDS = {
+  summary: ['text'],
+  experience: ['title', 'organisation', 'place', 'start', 'end', 'link', 'text', 'bullets'],
+  education: ['title', 'organisation', 'place', 'start', 'end', 'link', 'text', 'bullets'],
+  projects: ['title', 'organisation', 'start', 'end', 'link', 'text', 'bullets'],
+  skills: ['title', 'tags'],
+  languages: ['title', 'text'],
+  certificates: ['title', 'organisation', 'start', 'end', 'link', 'text'],
+  achievements: ['title', 'start', 'end', 'text', 'bullets'],
+  interests: ['tags'],
+  references: ['title', 'organisation', 'text'],
+  custom: ['title', 'organisation', 'place', 'start', 'end', 'link', 'text', 'bullets', 'tags'],
+};
+
+export function entryFields(sectionType) {
+  return FIELDS[sectionType] || FIELDS.custom;
+}
+
+// Types whose entries are one compact line ("Sales  Export sales · Negotiation").
+export const COMPACT_TYPES = ['skills', 'languages', 'interests'];
+
+// Words printed on the document itself, in the document's language (not the app's).
+// (Interface strings stay in i18n/*.json; these follow content.language.)
+const DOC_WORDS = {
+  en: { email: 'Email', phone: 'Phone', city: 'City', linkedin: 'LinkedIn', github: 'GitHub', website: 'Web', other: '', contact: 'Contact' },
+  fr: { email: 'E-mail', phone: 'Tél.', city: 'Ville', linkedin: 'LinkedIn', github: 'GitHub', website: 'Web', other: '', contact: 'Contact' },
+};
+
+export function docWord(key, language) {
+  const words = DOC_WORDS[language] || DOC_WORDS.en;
+  return words[key] || '';
+}

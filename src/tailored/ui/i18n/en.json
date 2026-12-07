@@ -213,5 +213,23 @@
   "error.invalid_meta": "These details cannot be saved. Use 120 characters or fewer.",
   "error.internal": "Something went wrong. Please try again.",
   "error.no_bridge": "The window lost contact with Tailored CV + CL. Quit the app and open it again.",
-  "startup.crash_dialog": "Tailored CV + CL could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app."
+  "startup.crash_dialog": "Tailored CV + CL could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app.",
+
+  "doc.template.classic": "Classic",
+  "doc.template.modern": "Modern",
+  "doc.page": "Page {n}",
+  "doc.field.name": "Your name",
+  "doc.field.headline": "Headline",
+  "doc.field.contact": "Contact",
+  "doc.field.section_title": "Section title",
+  "doc.field.title": "Title",
+  "doc.field.organisation": "Organisation",
+  "doc.field.place": "Place",
+  "doc.field.start": "Start",
+  "doc.field.end": "End",
+  "doc.field.link": "Link (https://…)",
+  "doc.field.text": "Text",
+  "doc.field.bullet": "Bullet point",
+  "doc.field.tag": "Keyword",
+  "error.bad_photo": "The photo must be a PNG or JPEG image of 2 MB or less."
 }

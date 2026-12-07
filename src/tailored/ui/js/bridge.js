@@ -15,6 +15,7 @@
 // ?splash=0 (no opening screen at launch), ?splash_at=<ms> (hold the opening screen at that moment).
 // ?docs=empty (a profile starts without the sample résumé; otherwise every profile opens with one,
 // invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
+// ?photo=1 (the sample résumé has a photo: an invented drawing, made on a canvas).
 // window.tailoredMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -172,6 +173,7 @@ function createMock() {
     db.seeded[profileId] = true;
     try {
       const content = copy(await loadSample());
+      if (params.get('photo')) content.header.photo = 'photo-sample.png';
       addDocument(profileId, 'resume', 'Sample résumé (Camille Durand)', 'en', content, 'classic', { category: 'generic' });
     } catch (exc) {
       console.warn('[mock] sample résumé not loaded (serve ui/ over http):', exc);
@@ -577,6 +579,21 @@ function createMock() {
       // No system clipboard from the mock: the interface falls back to its own ways to copy.
       return fail('copy_failed', 'mock: no system clipboard');
     },
+    // ----- résumé rendering (same codes as api.py) -----
+    document_photo(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc || !doc.content.header.photo) return fail('not_found');
+      return ok({ data_url: mockPortrait() });
+    },
+    document_export_pdf(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      if (params.get('pdf') === 'fail') return fail('export_failed', 'The PDF could not be made: mock failure');
+      const name = doc.title.replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'resume';
+      return ok({ path: `~/Library/Application Support/Tailored CV + CL (mock)/files/exports/${name}.pdf`, pages: 2 });
+    },
     open_external(target) {
       const urls = {
         claude: 'https://claude.ai/new',
@@ -588,6 +605,35 @@ function createMock() {
       return ok(null);
     },
   };
+
+  // An invented portrait for ?photo=1: a head and shoulders in warm tones, drawn once.
+  let portrait = null;
+  function mockPortrait() {
+    if (portrait) return portrait;
+    const canvas = document.createElement('canvas');
+    canvas.width = 240;
+    canvas.height = 240;
+    const g = canvas.getContext('2d');
+    const sky = g.createLinearGradient(0, 0, 0, 240);
+    sky.addColorStop(0, '#C9B8A3');
+    sky.addColorStop(1, '#8E7A66');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, 240, 240);
+    g.fillStyle = '#3B2C22';
+    g.beginPath();
+    g.ellipse(120, 250, 92, 70, 0, Math.PI, 2 * Math.PI);
+    g.fill();
+    g.fillStyle = '#E6C7A8';
+    g.beginPath();
+    g.ellipse(120, 104, 44, 52, 0, 0, 2 * Math.PI);
+    g.fill();
+    g.fillStyle = '#4A3326';
+    g.beginPath();
+    g.ellipse(120, 78, 48, 34, 0, Math.PI, 2 * Math.PI);
+    g.fill();
+    portrait = canvas.toDataURL('image/png');
+    return portrait;
+  }
 
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};

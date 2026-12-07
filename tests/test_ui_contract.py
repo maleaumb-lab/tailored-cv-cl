@@ -9,7 +9,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src" / "tailored" / "ui"
-JS_FILES = sorted((UI / "js").glob("*.js"))
+JS_FILES = sorted((UI / "js").rglob("*.js"))  # js/doc/, js/editor/ included
+PAGES = [UI / "index.html", UI / "print.html"]
 
 # Translation calls: t('key') / t("key"). The word boundary keeps params.get('x') out.
 T_CALL = re.compile(r"""\bt\(\s*['"]([^'"]+)['"]""")
@@ -88,7 +89,7 @@ def test_every_used_key_exists_in_both_languages(en, fr):
     assert missing_fr == []
 
 
-@pytest.mark.parametrize("path", JS_FILES + [UI / "index.html"], ids=lambda p: p.name)
+@pytest.mark.parametrize("path", JS_FILES + PAGES, ids=lambda p: p.name)
 def test_no_markup_or_code_injection(path):
     text = path.read_text(encoding="utf-8")
     found = [name for name, pattern in BANNED.items() if pattern.search(text)]
@@ -116,3 +117,25 @@ def test_readme_labels_are_the_interface_labels(en, fr):
     in_readme_en = ("Copy request", "Open Claude", "Open ChatGPT", "Copy correction request")
     assert [label for label in in_readme_en if label not in readme] == []
     assert [label for label in README_LABELS_FR if label not in readme] == []
+
+
+def csp_of(text):
+    match = re.search(r'http-equiv="Content-Security-Policy"\s+content="([^"]+)"', text)
+    assert match, "no CSP meta"
+    return dict((part.split(None, 1) + [""])[:2] for part in (p.strip() for p in match.group(1).split(";")) if part)
+
+
+@pytest.mark.parametrize("path", PAGES, ids=lambda p: p.name)
+def test_pages_link_the_document_styles_under_a_local_csp(path):
+    text = path.read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="css/doc.css">' in text
+    csp = csp_of(text)
+    assert csp["default-src"] == "'self'"
+    assert csp["img-src"] == "'self' data:"  # the résumé photo arrives as a data: URL
+    assert csp["script-src"] == "'self' 'unsafe-eval'"
+    assert csp["object-src"] == "'none'"
+
+
+def test_js_files_include_the_document_modules():
+    names = {p.relative_to(UI / "js").as_posix() for p in JS_FILES}
+    assert {"doc/render.js", "doc/inline.js", "doc/templates.js", "print.js"} <= names

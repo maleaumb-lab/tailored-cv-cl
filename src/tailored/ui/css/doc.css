@@ -1,0 +1,519 @@
+/* The résumé page: an A4 sheet on screen and the same layout in print.
+
+   Pages: content flows from page to page. Every printed page has the @page top and bottom
+   margins below (WebKit applies them to every page, also with @page :first, so there is
+   one rule); left and right margins are padding inside the sheet. Entries, bullets and a
+   section title with its first entry never break across pages (break-inside: avoid);
+   render.layoutPages() shows the same breaks on screen.
+   Keep PAGE.marginTopMm / marginBottomMm in js/doc/render.js equal to the @page margins.
+
+   Vertical spacing inside the document uses padding only, never vertical margins: the screen
+   layout moves a block to the next page with a margin-top, and margins would collapse.
+
+   Colours are the template's own (ink, one accent), never the app theme's. */
+
+@page {
+  size: A4;
+  margin: 12mm 0;
+}
+
+.doc-sheet {
+  --doc-ink: #1E1A16;
+  --doc-soft: #3A332C;
+  --doc-muted: #6B6257;
+  --doc-rule: #D9D1C4;
+  --doc-accent: #1F3D2F;
+  --doc-serif: ui-serif, "New York", Georgia, "Times New Roman", serif;
+  --doc-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
+  position: relative;
+  box-sizing: border-box;
+  width: 210mm;
+  padding: 12mm 0;
+  color: var(--doc-ink);
+  font: 400 9.5pt/1.42 var(--doc-sans);
+  text-align: left;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  font-kerning: normal;
+  -webkit-font-smoothing: antialiased;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+  transform-origin: top left;
+}
+
+.doc-sheet *,
+.doc-sheet *::before,
+.doc-sheet *::after {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.doc-sheet ul {
+  list-style: none;
+  padding: 0;
+}
+
+.doc-sheet a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.doc-sheet [data-rich] a {
+  text-decoration: underline;
+  text-decoration-thickness: 0.5pt;
+  text-underline-offset: 0.16em;
+  text-decoration-color: var(--doc-rule);
+}
+
+.doc-sheet strong {
+  font-weight: 650;
+}
+
+.doc-keep {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.doc-entry-text {
+  white-space: pre-line;
+}
+
+.doc-photo-frame {
+  flex: none;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.doc-photo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ---------- shared entry layout ---------- */
+
+.doc-section {
+  padding-top: 5.2mm;
+}
+
+.doc-entry {
+  padding-top: 2.8mm;
+}
+
+.doc-section-title + .doc-entry {
+  padding-top: 2.2mm;
+}
+
+.doc-entry-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 5mm;
+}
+
+.doc-entry-left {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.doc-entry-right {
+  flex: 0 1 auto;
+  max-width: 45%;
+  color: var(--doc-muted);
+  font-size: 8.6pt;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-dates {
+  white-space: nowrap;
+}
+
+.doc-entry-title {
+  font-size: 10pt;
+  font-weight: 650;
+}
+
+.doc-entry-org {
+  color: var(--doc-soft);
+}
+
+.doc-entry-link {
+  color: var(--doc-muted);
+  font-size: 8.4pt;
+}
+
+.doc-entry-head + .doc-entry-text,
+.doc-entry-link + .doc-entry-text {
+  padding-top: 0.9mm;
+}
+
+.doc-bullets {
+  padding-top: 0.7mm;
+}
+
+.doc-bullet {
+  position: relative;
+  padding: 0.55mm 0 0 4.2mm;
+}
+
+.doc-bullet::before {
+  content: "";
+  position: absolute;
+  left: 0.9mm;
+  top: calc(0.55mm + 0.68em);
+  width: 1.25mm;
+  height: 1.25mm;
+  margin-top: -0.62mm;
+  border-radius: 50%;
+  background: var(--doc-accent);
+}
+
+.doc-tag {
+  display: inline;
+}
+
+.doc-tag:not(:last-child)::after {
+  content: "\00B7";
+  padding-left: 1.4mm;
+  color: var(--doc-muted);
+}
+
+/* One-line entries: skills, languages, interests. */
+.doc-compact {
+  display: grid;
+  grid-template-columns: 32mm minmax(0, 1fr);
+  column-gap: 3mm;
+  align-items: baseline;
+  padding-top: 1.3mm;
+}
+
+.doc-compact > :only-child {
+  grid-column: 1 / -1;
+}
+
+.doc-section-title + .doc-compact {
+  padding-top: 2.2mm;
+}
+
+.doc-compact .doc-entry-title {
+  font-size: 9.5pt;
+}
+
+.doc-compact .doc-entry-text {
+  color: var(--doc-soft);
+}
+
+/* ---------- Classic ---------- */
+
+.doc-tpl-classic {
+  --doc-accent: #1F3D2F;
+}
+
+.doc-tpl-classic .doc-body {
+  padding: 0 18mm;
+}
+
+.doc-tpl-classic .doc-header {
+  display: flex;
+  align-items: center;
+  gap: 8mm;
+  padding: 2mm 0 4.6mm;
+  border-bottom: 0.75pt solid var(--doc-accent);
+}
+
+.doc-tpl-classic .doc-identity {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.doc-tpl-classic .doc-name {
+  font: 400 25pt/1.08 var(--doc-serif);
+  letter-spacing: 0.004em;
+}
+
+.doc-surname {
+  font-weight: 700;
+}
+
+.doc-tpl-classic .doc-headline {
+  padding-top: 1.6mm;
+  color: var(--doc-accent);
+  font-size: 11pt;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+
+.doc-tpl-classic .doc-contacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 4.6mm;
+  padding-top: 3mm;
+  font-size: 8.6pt;
+}
+
+.doc-contacts:empty {
+  display: none;
+}
+
+.doc-contact-label {
+  padding-right: 1.3mm;
+  color: var(--doc-muted);
+  font-size: 6.6pt;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-classic .doc-photo-frame {
+  width: 30mm;
+  height: 30mm;
+  box-shadow: 0 0 0 0.75pt var(--doc-rule);
+}
+
+.doc-tpl-classic .doc-section-title {
+  padding-bottom: 1mm;
+  border-bottom: 0.5pt solid var(--doc-rule);
+  color: var(--doc-accent);
+  font: 600 12pt/1.25 var(--doc-serif);
+  font-variant: small-caps;
+  letter-spacing: 0.05em;
+}
+
+.doc-tpl-classic .doc-entry-org {
+  font-style: italic;
+}
+
+/* ---------- Modern ---------- */
+
+.doc-tpl-modern {
+  --doc-accent: #5A3E28;
+  --doc-tint: #F3EDE5;
+  --doc-tint-rule: #DCCFBF;
+}
+
+.doc-tpl-modern .doc-columns {
+  display: flow-root;
+}
+
+.doc-tpl-modern .doc-side {
+  float: left;
+  width: 58mm;
+  margin-left: 12mm;
+  padding: 7mm 6mm 6mm;
+}
+
+.doc-tpl-modern .doc-main {
+  margin-left: 70mm;
+  padding: 0 14mm 0 9mm;
+}
+
+.doc-tpl-modern .doc-header {
+  padding: 5mm 0 1mm;
+}
+
+.doc-tpl-modern .doc-name {
+  font: 300 24pt/1.06 var(--doc-sans);
+  letter-spacing: -0.012em;
+}
+
+.doc-tpl-modern .doc-headline {
+  padding-top: 2.4mm;
+  color: var(--doc-accent);
+  font-size: 8.6pt;
+  font-weight: 650;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-modern .doc-section-title {
+  padding-bottom: 1.2mm;
+  border-bottom: 0.5pt solid var(--doc-rule);
+  color: var(--doc-accent);
+  font-size: 8.4pt;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-modern .doc-side .doc-section-title {
+  border-bottom-color: var(--doc-tint-rule);
+}
+
+.doc-tpl-modern .doc-side-head .doc-photo-frame {
+  width: 34mm;
+  height: 34mm;
+  margin: 0 auto;
+  border: 1.1mm solid #FFFFFF;
+}
+
+.doc-tpl-modern .doc-side-head .doc-photo-frame + .doc-section-title {
+  margin-top: 0;
+  padding-top: 6mm;
+}
+
+.doc-tpl-modern .doc-contacts {
+  padding-top: 1.4mm;
+  font-size: 8.4pt;
+}
+
+.doc-tpl-modern .doc-contact {
+  padding-top: 1.6mm;
+}
+
+.doc-tpl-modern .doc-contact-label {
+  display: block;
+  padding: 0;
+  line-height: 1.3;
+}
+
+.doc-tpl-modern .doc-side .doc-section {
+  padding-top: 6mm;
+}
+
+.doc-tpl-modern .doc-side .doc-compact {
+  display: block;
+  padding-top: 1.9mm;
+}
+
+.doc-tpl-modern .doc-side .doc-section-title + .doc-compact {
+  padding-top: 2.4mm;
+}
+
+.doc-tpl-modern .doc-side .doc-compact .doc-entry-title {
+  display: block;
+  font-size: 8.8pt;
+}
+
+.doc-tpl-modern .doc-side .doc-compact .doc-entry-text {
+  display: block;
+  color: var(--doc-muted);
+  font-size: 8.4pt;
+  line-height: 1.35;
+}
+
+.doc-tpl-modern .doc-side .doc-tags {
+  display: block;
+  padding-top: 0.6mm;
+  line-height: 1.2;
+}
+
+.doc-tpl-modern .doc-side .doc-tag {
+  display: inline-block;
+  margin: 0 0 1.1mm;
+  padding: 0.5mm 1.8mm 0.6mm;
+  border-radius: 1mm;
+  background: #FFFFFF;
+  font-size: 8pt;
+}
+
+.doc-tpl-modern .doc-side .doc-tag::after {
+  content: none;
+}
+
+.doc-tpl-modern .doc-bullet::before {
+  width: 1.5mm;
+  height: 0.45mm;
+  margin-top: -0.22mm;
+  border-radius: 0;
+}
+
+/* ---------- editing and hidden parts ---------- */
+
+.doc-sheet .is-hidden {
+  opacity: 0.38;
+}
+
+.doc-sheet.is-editable [data-placeholder]:empty::before {
+  content: attr(data-placeholder);
+  color: #A39A8E;
+  font-style: italic;
+  font-weight: 400;
+}
+
+.doc-sheet.is-editable [data-path] {
+  min-width: 6mm;
+}
+
+.doc-sheet.is-editable span[data-path]:empty {
+  display: inline-block;
+}
+
+/* ---------- screen: the sheet and its page breaks ---------- */
+
+@media screen {
+  /* inline-block: the negative margins fitToWidth() sets size the parent's line, where a
+     block's bottom margin would collapse through a parent without padding. */
+  .doc-sheet {
+    display: inline-block;
+    vertical-align: top;
+    min-height: calc(var(--doc-pages, 1) * 297mm);
+    background: #FFFFFF;
+    box-shadow: 0 1px 2px rgba(42, 30, 21, 0.08), 0 10px 30px rgba(42, 30, 21, 0.10);
+  }
+
+  /* The side column's tint, inside each page's margins, as it prints. */
+  .doc-sheet.doc-tpl-modern {
+    background-image:
+      repeating-linear-gradient(to bottom, #FFFFFF 0, #FFFFFF 12mm, rgba(255, 255, 255, 0) 12mm, rgba(255, 255, 255, 0) 285mm, #FFFFFF 285mm, #FFFFFF 297mm),
+      linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, var(--doc-tint) 12mm, var(--doc-tint) 70mm, #FFFFFF 70mm);
+  }
+
+  .doc-page-guide {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 0;
+    border-top: 1px dashed #B9AD9C;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .doc-page-label {
+    position: absolute;
+    top: 1.2mm;
+    right: 3mm;
+    color: #9A8E7E;
+    font: 600 6.5pt/1 var(--doc-sans);
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+}
+
+/* ---------- print ---------- */
+
+@media print {
+  .doc-sheet {
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin: 0 !important;
+    background: transparent;
+    box-shadow: none;
+    transform: none !important;
+  }
+
+  .doc-page-guide {
+    display: none;
+  }
+
+  .doc-sheet [data-pushed] {
+    margin-top: 0 !important;
+  }
+
+  /* The root background paints every page's area inside the @page margins, so the Modern
+     side column is tinted on every page, down to the bottom margin. print.js sets the attribute. */
+  html[data-doc-template="modern"] {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    background: linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, #F3EDE5 12mm, #F3EDE5 70mm, #FFFFFF 70mm);
+  }
+
+  /* WebKit paints the root background only as far as the document goes: make the document
+     reach the last page's bottom margin. Each page's content area is 273 mm (297 - 2 x 12);
+     0.5 mm less per page keeps it inside the pages WebKit makes, never one more. */
+  html[data-doc-template="modern"] body {
+    min-height: calc(var(--doc-print-pages, 1) * 272.5mm);
+  }
+}

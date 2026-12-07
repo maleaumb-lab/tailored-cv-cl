@@ -1,0 +1,100 @@
+"""Files around a résumé's rendering: the export file name and place, the photo, Finder.
+
+Nothing here touches the database or the GUI; ``api.py`` calls it, and ``pdf_export``
+prints ``PRINT_PAGE``.
+"""
+from __future__ import annotations
+
+import base64
+import os
+import re
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any, List
+
+from . import paths
+
+# The bare page that renders one document for the PDF (ui/print.html + js/print.js).
+PRINT_PAGE = Path(__file__).resolve().parent / "ui" / "print.html"
+
+MAX_TITLE_CHARS = 60
+MAX_PHOTO_BYTES = 2 * 1024 * 1024
+# Photo names the app makes ("photo-1a2b3c4d.png"); anything else is refused before a path
+# is built from it. fullmatch, so a trailing newline does not pass.
+PHOTO_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(?:png|jpe?g)", re.IGNORECASE)
+PHOTO_TYPES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
+
+
+class PhotoError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def safe_title(title: Any) -> str:
+    """The title reduced to letters, digits, spaces, "-" and "_", at most 60 characters."""
+    text = title if isinstance(title, str) else ""
+    kept = "".join(ch if ch.isalnum() or ch in "-_" else " " if ch.isspace() else "" for ch in text)
+    clean = " ".join(kept.split())[:MAX_TITLE_CHARS].strip()
+    return clean or "resume"
+
+
+def export_name(title: Any, when: datetime) -> str:
+    return "%s-%s.pdf" % (safe_title(title), when.strftime("%Y%m%d-%H%M"))
+
+
+def export_path(profile_id: str, title: Any, when: datetime) -> Path:
+    """A new file in the profile's exports folder; never an existing file, never elsewhere."""
+    folder = (paths.profile_files_dir(profile_id) / "exports").resolve()
+    stem = export_name(title, when)[: -len(".pdf")]
+    for n in range(1, 1000):
+        name = "%s.pdf" % stem if n == 1 else "%s-%d.pdf" % (stem, n)
+        candidate = folder / name
+        if candidate.parent != folder:  # cannot happen with safe_title; checked anyway
+            raise ValueError("export path outside the exports folder")
+        if not candidate.exists():
+            return candidate
+    raise ValueError("too many exports with the same name in one minute")
+
+
+def photo_data_url(profile_id: str, name: Any) -> str:
+    """The photo as a data: URL, read only from the profile's photos folder.
+
+    PhotoError codes: ``bad_photo`` (name not allowed, not a PNG or JPEG, over 2 MB),
+    ``not_found`` (no such file in the folder).
+    """
+    if not isinstance(name, str) or not PHOTO_NAME.fullmatch(name):
+        raise PhotoError("bad_photo", "The photo name is not one the app makes")
+    folder = paths.profile_photos_dir(profile_id).resolve()
+    path = folder / name
+    try:
+        real = path.resolve()
+        if real.parent != folder or not real.is_file():
+            raise FileNotFoundError(name)
+        if real.stat().st_size > MAX_PHOTO_BYTES:
+            raise PhotoError("bad_photo", "The photo is larger than 2 MB")
+        with open(str(real), "rb") as fh:
+            data = fh.read(MAX_PHOTO_BYTES + 1)
+    except OSError:
+        raise PhotoError("not_found", "The photo file is missing")
+    if len(data) > MAX_PHOTO_BYTES:
+        raise PhotoError("bad_photo", "The photo is larger than 2 MB")
+    for magic, mime in PHOTO_TYPES:
+        if data.startswith(magic):
+            return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii"))
+    raise PhotoError("bad_photo", "The photo is not a PNG or JPEG image")
+
+
+def _run_reveal(argv: List[str]) -> None:
+    subprocess.run(argv, timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def reveal(path: Path) -> None:
+    """Show the file in Finder, best effort; skipped when TAILORED_NO_REVEAL=1."""
+    if os.environ.get("TAILORED_NO_REVEAL") == "1":
+        return
+    try:
+        _run_reveal(["open", "-R", str(path)])
+    except Exception:
+        pass
