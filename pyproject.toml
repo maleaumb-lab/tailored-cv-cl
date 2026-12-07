@@ -5,7 +5,13 @@ description = "CV Tailor desktop app"
 requires-python = ">=3.9"
 
 [tool.setuptools.package-data]
-cvtailor = ["migrations/*.sql", "ui/*.html", "ui/css/*.css", "ui/js/*.js", "ui/i18n/*.json"]
+cvtailor = [
+    "migrations/*.sql",
+    "ui/**/*.html",
+    "ui/**/*.css",
+    "ui/**/*.js",
+    "ui/**/*.json",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
