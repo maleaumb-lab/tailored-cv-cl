@@ -249,10 +249,13 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     cat >&2 <<EOF
 
 CV Tailor's libraries were installed but do not load with this Python
-($("$PY" --version 2>&1)), so the new version was not put in place and the app
-was not built. Install Python 3.12 from $PYTHON_URL, then run the install line
-again. If it still fails, send the file below to the person who gave you the
-app:
+($("$VPY" --version 2>&1)), so the new version was not put in place and the app
+was not built.
+- If that is not Python 3.12, install Python 3.12 from
+  $PYTHON_URL
+  then run the install line again.
+- Otherwise, or if it still fails, send this file to the person who gave
+  you the app:
   $LOG
 EOF
     exit 1
