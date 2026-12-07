@@ -12,7 +12,7 @@
 // ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails),
 // ?pdf=wrong (the PDF export test makes a PDF with the wrong page count),
 // ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check),
-// ?splash=0 (no opening screen at launch).
+// ?splash=0 (no opening screen at launch), ?splash_at=<ms> (hold the opening screen at that moment).
 // window.cvtMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -57,7 +57,11 @@ export function launchHints() {
   const raw = DESKTOP ? window.location.hash.slice('#desktop'.length) : window.location.search;
   const params = new URLSearchParams(raw.replace(/^[?&]/, ''));
   const lang = params.get('lang');
-  return { splash: params.get('splash') !== '0', lang: lang === 'en' || lang === 'fr' ? lang : null };
+  const hints = { splash: params.get('splash') !== '0', lang: lang === 'en' || lang === 'fr' ? lang : null };
+  // Browser mock only: ?splash_at=<ms> holds the opening screen at that moment, for screenshots.
+  const at = DESKTOP ? null : params.get('splash_at');
+  if (at !== null && /^\d+$/.test(at)) hints.freezeAt = Number(at);
+  return hints;
 }
 
 // Resolves with the envelope's data; throws {code, message, data?} on error.

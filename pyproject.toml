@@ -11,6 +11,7 @@ cvtailor = [
     "ui/**/*.css",
     "ui/**/*.js",
     "ui/**/*.json",
+    "ui/**/*.png",
 ]
 
 [tool.pytest.ini_options]

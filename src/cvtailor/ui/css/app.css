@@ -1517,6 +1517,39 @@ textarea.field {
   white-space: nowrap;
 }
 
+/* The sequence, started by .is-playing (js/splash.js). Without it, all is in its final state. */
+.splash.is-playing .splash-tile { animation: splash-tile 450ms var(--ease) 50ms both; }
+.splash.is-playing .mark-page { animation: splash-fade 300ms ease-out 220ms both; }
+.splash.is-playing .mark-needle { animation: splash-needle 380ms var(--ease) 430ms both; }
+.splash.is-playing .mark-thread,
+.splash.is-playing .mark-thread-knock { animation: splash-stitch 700ms ease-in-out 700ms both; }
+.splash.is-playing .splash-name { animation: splash-rise 420ms var(--ease) 1050ms both; }
+.splash.is-playing .splash-tagline { animation: splash-rise 420ms var(--ease) 1170ms both; }
+.splash.is-playing .splash-foot { animation: splash-fade 350ms ease-out 1450ms both; }
+.splash.is-playing:not(.is-played) .splash-tile,
+.splash.is-playing:not(.is-played) .splash-name,
+.splash.is-playing:not(.is-played) .splash-tagline { will-change: transform, opacity; }
+
+@keyframes splash-tile {
+  from { opacity: 0; transform: scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes splash-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+/* The needle arrives along its own axis, from beyond its eye (user units of the icon). */
+@keyframes splash-needle {
+  from { opacity: 0; transform: translate(70px, -70px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes splash-stitch {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes splash-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
 @keyframes splash-failsafe {
   to { opacity: 0; visibility: hidden; pointer-events: none; }
 }
@@ -1551,4 +1584,5 @@ textarea.field {
   }
   /* The opening screen shows its final state at once and does not fade; its fail-safe stays. */
   .splash { transition: none; }
+  .splash.is-playing * { animation: none !important; }
 }
