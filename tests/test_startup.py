@@ -1,4 +1,4 @@
-"""Start-up: a crash leaves crash.log and a dialog; warnings go to cvtailor.log."""
+"""Start-up: a crash leaves crash.log and a dialog; warnings go to tailored.log."""
 from __future__ import annotations
 
 import logging
@@ -6,8 +6,8 @@ import subprocess
 
 import pytest
 
-from cvtailor import __main__ as entry
-from cvtailor import __version__, app, startup
+from tailored import __main__ as entry
+from tailored import __version__, app, startup
 
 
 @pytest.fixture(autouse=True)
@@ -108,14 +108,14 @@ def test_clean_start_exits_zero_without_crash_log(data_dir, calls, monkeypatch):
     assert [argv for argv in calls if argv[0] == "osascript"] == []
 
 
-def test_logging_writes_warnings_and_above_to_cvtailor_log(data_dir):
+def test_logging_writes_warnings_and_above_to_tailored_log(data_dir):
     startup.setup_logging()
-    logger = logging.getLogger("cvtailor.some_module")
+    logger = logging.getLogger("tailored.some_module")
     logger.info("routine detail")
     logger.warning("export went wrong")
     for handler in logging.getLogger().handlers:
         handler.flush()
-    text = (data_dir / "cvtailor.log").read_text(encoding="utf-8")
+    text = (data_dir / "tailored.log").read_text(encoding="utf-8")
     assert "export went wrong" in text
     assert "routine detail" not in text
 
@@ -135,13 +135,13 @@ def test_logging_set_up_twice_keeps_one_handler(data_dir):
 
 def test_run_sets_up_logging_before_the_app(data_dir, calls, monkeypatch):
     def warn_then_stop():
-        logging.getLogger("cvtailor.app").warning("seen during start-up")
+        logging.getLogger("tailored.app").warning("seen during start-up")
 
     monkeypatch.setattr(app, "main", warn_then_stop)
     assert startup.run() == 0
     for handler in logging.getLogger().handlers:
         handler.flush()
-    assert "seen during start-up" in (data_dir / "cvtailor.log").read_text(encoding="utf-8")
+    assert "seen during start-up" in (data_dir / "tailored.log").read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize(

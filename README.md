@@ -32,7 +32,7 @@ You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You 
    paste it into the Terminal window and press Return. It takes a few minutes the first time.
 
    ```
-   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
    ```
 
 3. **Open the app.** At the end, the install line opens a Finder window with **CV Tailor** selected:
@@ -71,7 +71,7 @@ In the folder `~/Library/Application Support/CV Tailor` on your Mac:
 
 - `app.db` holds your profiles and settings (and, in later versions, your documents and history).
 - `files` will hold your imported files and your exports.
-- `cvtailor.log` and, if the app ever fails to start, `crash.log` record problems. If something goes wrong,
+- `tailored.log` and, if the app ever fails to start, `crash.log` record problems. If something goes wrong,
   send these files to the person who gave you the app.
 - `runtime` holds the program itself and can always be rebuilt by the install line.
 
@@ -123,7 +123,7 @@ technicien.
    cela prend quelques minutes.
 
    ```
-   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
+   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
    ```
 
 3. **Ouvrez l'application.** À la fin, la ligne d'installation ouvre une fenêtre du Finder où **CV Tailor** est
@@ -168,7 +168,7 @@ Dans le dossier `~/Library/Application Support/CV Tailor` de votre Mac :
 - `app.db` contient vos profils et vos réglages (et, dans les prochaines versions, vos documents et votre
   historique).
 - `files` contiendra vos fichiers importés et vos exports.
-- `cvtailor.log` et, si l'application n'arrive pas à démarrer, `crash.log` notent les problèmes. En cas de souci,
+- `tailored.log` et, si l'application n'arrive pas à démarrer, `crash.log` notent les problèmes. En cas de souci,
   envoyez ces fichiers à la personne qui vous a donné l'application.
 - `runtime` contient le programme lui-même et peut toujours être refait avec la ligne d'installation.
 

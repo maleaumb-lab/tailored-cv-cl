@@ -5,12 +5,12 @@ from pathlib import Path
 
 import pytest
 
-import cvtailor
-from cvtailor import api as api_module
-from cvtailor import settings
-from cvtailor.ai import claude_code, proposals
-from cvtailor.ai.claude_code import ClaudeError
-from cvtailor.api import Api
+import tailored
+from tailored import api as api_module
+from tailored import settings
+from tailored.ai import claude_code, proposals
+from tailored.ai.claude_code import ClaudeError
+from tailored.api import Api
 
 FAKE = str(Path(__file__).parent / "ai" / "fake_claude.py")
 
@@ -23,7 +23,7 @@ BAD_PASTE = '```json\n{"ok": true, "assistant": "Claude"}\n```'
 @pytest.fixture
 def fake(monkeypatch):
     """Never reach the real `claude`: the fake starts logged out."""
-    monkeypatch.setenv("CVT_CLAUDE_BIN", FAKE)
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", FAKE)
 
     def set_mode(mode):
         monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
@@ -70,7 +70,7 @@ def open_new(api, name):
 
 def test_boot_on_empty_db(api, data_dir):
     data = ok(api.boot())
-    assert data["version"] == cvtailor.__version__
+    assert data["version"] == tailored.__version__
     assert data["language"] == "en"
     assert data["theme"] == "system"
     assert data["splash"] is True

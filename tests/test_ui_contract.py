@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "src" / "cvtailor" / "ui"
+UI = ROOT / "src" / "tailored" / "ui"
 JS_FILES = sorted((UI / "js").glob("*.js"))
 
 # Translation calls: t('key') / t("key"). The word boundary keeps params.get('x') out.

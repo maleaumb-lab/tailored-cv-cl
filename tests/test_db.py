@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from cvtailor import db, paths
+from tailored import db, paths
 
 
 def _tables(conn):

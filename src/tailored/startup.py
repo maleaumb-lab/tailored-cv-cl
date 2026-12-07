@@ -26,13 +26,13 @@ from typing import List, Optional
 
 from . import __version__, paths
 
-LOG_NAME = "cvtailor.log"
+LOG_NAME = "tailored.log"
 CRASH_NAME = "crash.log"
 LOG_MAX_BYTES = 1024 * 1024
 LOG_BACKUPS = 2
 CRASH_LIMIT_BYTES = 1024 * 1024
 DIALOG_TIMEOUT = 600
-HANDLER_MARK = "_cvtailor_log"
+HANDLER_MARK = "_tailored_log"
 
 I18N_DIR = Path(__file__).resolve().parent / "ui" / "i18n"
 DIALOG_KEY = "startup.crash_dialog"
@@ -52,7 +52,7 @@ def _folder() -> Path:
 
 
 def setup_logging() -> Optional[logging.handlers.RotatingFileHandler]:
-    """Send WARNING and above to ``<data_dir>/cvtailor.log`` (1 MB, 2 backups). Never raises."""
+    """Send WARNING and above to ``<data_dir>/tailored.log`` (1 MB, 2 backups). Never raises."""
     root = logging.getLogger()
     for handler in list(root.handlers):
         if getattr(handler, HANDLER_MARK, False):

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cvtailor.ai import schemas
+from tailored.ai import schemas
 
 SCHEMA = {
     "type": "object",

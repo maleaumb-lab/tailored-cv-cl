@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 from pypdf import PdfWriter
 
-from cvtailor import pdf_export, selfcheck
-from cvtailor.pdf_export import ExportError
+from tailored import pdf_export, selfcheck
+from tailored.pdf_export import ExportError
 
 FAKE = str(Path(__file__).parent / "ai" / "fake_claude.py")
 
@@ -27,7 +27,7 @@ def write_pdf(path, sizes):
 
 @pytest.fixture
 def fake_claude(monkeypatch):
-    monkeypatch.setenv("CVT_CLAUDE_BIN", FAKE)
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", FAKE)
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "ok")
 
 

@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import pytest
 
-from cvtailor import db
+from tailored import db
 
 
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
     return tmp_path
 
 

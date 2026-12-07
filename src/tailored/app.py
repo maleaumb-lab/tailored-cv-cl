@@ -88,4 +88,4 @@ def main() -> None:
         background_color=window_background(splash, theme),
     )
     api.attach_window(window)
-    webview.start(debug=os.environ.get("CVT_DEBUG") == "1")
+    webview.start(debug=os.environ.get("TAILORED_DEBUG") == "1")

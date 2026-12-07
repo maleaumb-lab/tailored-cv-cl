@@ -1,22 +1,22 @@
 #!/bin/bash
 # CV Tailor installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
 #   bash scripts/install.sh --from <folder or .tar.gz>     (test from a copied folder)
 #
 # Safe to run again: it upgrades the program in place and never touches
 # app.db or files/. No sudo. Works with the bash 3.2, curl, tar, plutil and
 # codesign that ship with macOS 11.
 #
-# Test hooks: CVT_UPDATE_URL replaces the GitHub release address (same as the
-# launcher); CVT_NO_REVEAL=1 does not show the app in Finder at the end.
+# Test hooks: TAILORED_UPDATE_URL replaces the GitHub release address (same as the
+# launcher); TAILORED_NO_REVEAL=1 does not show the app in Finder at the end.
 #
 # The whole script lives in one function so that, when piped into bash, the
 # shell has read all of it before anything runs.
 
-REPO="maleaumb-lab/cv-tailor"
+REPO="maleaumb-lab/tailored-cv-cl"
 APP_NAME="CV Tailor"
-BUNDLE_ID="io.github.maleaumb-lab.cv-tailor"
+BUNDLE_ID="io.github.maleaumb-lab.tailored-cv-cl"
 PYTHON_URL="https://www.python.org/downloads/macos/"
 
 say() { printf '%s\n' "$*"; }
@@ -155,11 +155,11 @@ EOF
   fi
   say "Using $("$PY" --version 2>&1) ($PY)"
 
-  DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+  DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
   RUNTIME="$DATA/runtime"
   APP="$HOME/Applications/$APP_NAME.app"
 
-  TMP=$(mktemp -d "${TMPDIR:-/tmp}/cvtailor-install.XXXXXX") || die "cannot create a temporary folder"
+  TMP=$(mktemp -d "${TMPDIR:-/tmp}/tailored-install.XXXXXX") || die "cannot create a temporary folder"
   trap 'rm -rf "$TMP"' EXIT
 
   TAG=""
@@ -186,7 +186,7 @@ EOF
   else
     step "Downloading the latest CV Tailor release"
     if ! curl -fsSL --max-time 30 -H "Accept: application/vnd.github+json" \
-        -o "$TMP/release.json" "${CVT_UPDATE_URL:-https://api.github.com/repos/$REPO/releases/latest}"; then
+        -o "$TMP/release.json" "${TAILORED_UPDATE_URL:-https://api.github.com/repos/$REPO/releases/latest}"; then
       manual_fallback
       exit 1
     fi
@@ -198,7 +198,7 @@ d = json.load(open(sys.argv[1]))
 print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     case "$URL" in
       https://*) ;;
-      file://*) [ -n "${CVT_UPDATE_URL:-}" ] || { manual_fallback; exit 1; } ;;  # test override only
+      file://*) [ -n "${TAILORED_UPDATE_URL:-}" ] || { manual_fallback; exit 1; } ;;  # test override only
       *) manual_fallback; exit 1 ;;
     esac
     case "$TAG" in
@@ -212,7 +212,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     SRC=$(unpack "$TMP/release.tar.gz" "$TMP") || die "the downloaded release is not a safe CV Tailor archive"
   fi
 
-  [ -f "$SRC/src/cvtailor/__init__.py" ] || die "the package src/cvtailor is missing"
+  [ -f "$SRC/src/tailored/__init__.py" ] || die "the package src/tailored is missing"
   [ -f "$SRC/requirements.txt" ] || die "requirements.txt is missing"
   [ -f "$SRC/bootstrap/launch.py" ] || die "bootstrap/launch.py is missing"
   find "$SRC" -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null
@@ -253,7 +253,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
   # Run against the new code before anything is swapped in. webview.platforms.cocoa
   # is imported too because plain "import webview" does not load pyobjc yet.
   if ! CHECK_OUT=$(cd "$TMP" && PYTHONPATH="$SRC/src" "$VPY" -c \
-      'import webview, docx, pypdf, cvtailor; import webview.platforms.cocoa' 2>&1); then
+      'import webview, docx, pypdf, tailored; import webview.platforms.cocoa' 2>&1); then
     printf '%s\n' "$CHECK_OUT" >>"$LOG"
     printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
     cat >&2 <<EOF
@@ -298,7 +298,7 @@ EOF
 # Starts CV Tailor through its launcher, which looks for updates first.
 # Each launcher copy is tried only after it passes its own --check, so a
 # damaged launcher falls back to the previous copy instead of doing nothing.
-DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
 RUNTIME="$DATA/runtime"
 PY="$RUNTIME/venv/bin/python"
 # Ask macOS for its real version: some Python builds on macOS 11 see "10.16".
@@ -340,14 +340,14 @@ EOF
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
     || say "Could not sign the app on this Mac; it should still open."
 
-  # Show the app in Finder. Best effort; CVT_NO_REVEAL=1 skips it (tests).
-  if [ "${CVT_NO_REVEAL:-}" != "1" ]; then
+  # Show the app in Finder. Best effort; TAILORED_NO_REVEAL=1 skips it (tests).
+  if [ "${TAILORED_NO_REVEAL:-}" != "1" ]; then
     open -R "$APP" >/dev/null 2>&1 || true
   fi
   say ""
   say "Installed CV Tailor ${TAG:-from $from}."
   say ""
-  if [ "${CVT_NO_REVEAL:-}" != "1" ]; then
+  if [ "${TAILORED_NO_REVEAL:-}" != "1" ]; then
     say "To open it: double-click $APP_NAME in the Finder window that just opened."
   else
     say "To open it: double-click $APP_NAME in the Applications folder inside your Home folder."

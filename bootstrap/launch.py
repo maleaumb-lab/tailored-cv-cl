@@ -1,7 +1,7 @@
 """CV Tailor launcher.
 
 Standard library only, Python 3.9. It must work before any app code is
-installed, so it never imports ``cvtailor``.
+installed, so it never imports ``tailored``.
 
 At every launch it asks GitHub for the latest release. If that release is
 newer than the installed one it downloads it, checks it, swaps the code and
@@ -30,9 +30,9 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
-REPO = "maleaumb-lab/cv-tailor"
+REPO = "maleaumb-lab/tailored-cv-cl"
 API_URL = "https://api.github.com/repos/%s/releases/latest"
-USER_AGENT = "cv-tailor-launcher"
+USER_AGENT = "tailored-cv-cl-launcher"
 
 CHECK_TIMEOUT = 3.0  # seconds to wait for the release information
 DOWNLOAD_TIMEOUT = 30.0
@@ -57,8 +57,8 @@ class BrokenInstall(Exception):
 
 
 def runtime_dir() -> Path:
-    """Same rule as ``cvtailor.paths.runtime_dir()`` (which we cannot import)."""
-    env = os.environ.get("CVT_DATA_DIR")
+    """Same rule as ``tailored.paths.runtime_dir()`` (which we cannot import)."""
+    env = os.environ.get("TAILORED_DATA_DIR")
     if env:
         base = Path(env)
     else:
@@ -109,8 +109,8 @@ def show_error(message: str) -> None:
 
 
 def notify(message: str) -> None:
-    """Best-effort macOS notification; never fatal, silenced by CVT_NO_NOTIFY=1."""
-    if os.environ.get("CVT_NO_NOTIFY") == "1":
+    """Best-effort macOS notification; never fatal, silenced by TAILORED_NO_NOTIFY=1."""
+    if os.environ.get("TAILORED_NO_NOTIFY") == "1":
         return
     try:
         subprocess.run(
@@ -210,7 +210,7 @@ def is_allowed_tarball_url(url: object, overridden: bool) -> bool:
 
 def latest_release(repo: str, timeout: float = CHECK_TIMEOUT) -> Optional[Dict[str, str]]:
     """``{"tag": ..., "tarball_url": ...}`` for the latest release, or None on any problem."""
-    override = os.environ.get("CVT_UPDATE_URL")
+    override = os.environ.get("TAILORED_UPDATE_URL")
     url = override or (API_URL % repo)
     try:
         data = json.loads(fetch(url, timeout, MAX_JSON_BYTES).decode("utf-8"))
@@ -278,8 +278,8 @@ def safe_extract(tar_path: Path, dest: Path) -> Path:
             plan.append((m, rel))
 
         files = {rel for m, rel in plan if m.isfile()}
-        if ("src", "cvtailor", "__init__.py") not in files:
-            raise UpdateError("archive does not contain src/cvtailor/__init__.py")
+        if ("src", "tailored", "__init__.py") not in files:
+            raise UpdateError("archive does not contain src/tailored/__init__.py")
 
         try:
             dest.mkdir(parents=True)
@@ -319,7 +319,7 @@ def installed_version(current: Path) -> Tuple[int, ...]:
     except OSError:
         pass
     try:
-        text = (current / "src" / "cvtailor" / "__init__.py").read_text(encoding="utf-8")
+        text = (current / "src" / "tailored" / "__init__.py").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return ()
     m = re.search(r"""^__version__\s*=\s*["']([^"']+)["']""", text, re.MULTILINE)
@@ -399,7 +399,7 @@ def build_launch(
 ) -> Tuple[str, List[str], Dict[str, str]]:
     """The interpreter, argument list and environment that start the app.
 
-    ``src`` is the folder holding the ``cvtailor`` package (default: the installed one).
+    ``src`` is the folder holding the ``tailored`` package (default: the installed one).
     """
     runtime = Path(runtime)
     python = str(venv_python(runtime))
@@ -409,15 +409,15 @@ def build_launch(
     env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
     # Ask macOS for its real version: some Python builds on macOS 11 see "10.16".
     env["SYSTEM_VERSION_COMPAT"] = "0"
-    return python, [python, "-m", "cvtailor"], env
+    return python, [python, "-m", "tailored"], env
 
 
 def import_ok(runtime: Path, src: Optional[Path] = None) -> bool:
-    """True when ``python -c "import cvtailor"`` works against ``src`` (default: installed code)."""
+    """True when ``python -c "import tailored"`` works against ``src`` (default: installed code)."""
     python, _, env = build_launch(runtime, os.environ, src)
     try:
         done = subprocess.run(
-            [python, "-c", "import cvtailor"],
+            [python, "-c", "import tailored"],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -612,14 +612,14 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     runtime = runtime_dir()
     python = venv_python(runtime)
-    if not python.exists() or not (runtime / "current" / "src" / "cvtailor").is_dir():
+    if not python.exists() or not (runtime / "current" / "src" / "tailored").is_dir():
         show_error(
             "CV Tailor is not installed correctly.\n\n"
             "Please run the install line from the README again (it keeps your data)."
         )
         sys.exit(1)
 
-    if os.environ.get("CVT_NO_UPDATE") != "1":
+    if os.environ.get("TAILORED_NO_UPDATE") != "1":
         try:
             update_if_newer(runtime)
         except BrokenInstall as exc:

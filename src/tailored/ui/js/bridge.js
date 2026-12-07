@@ -13,7 +13,7 @@
 // ?pdf=wrong (the PDF export test makes a PDF with the wrong page count),
 // ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check),
 // ?splash=0 (no opening screen at launch), ?splash_at=<ms> (hold the opening screen at that moment).
-// window.cvtMockCalls counts the calls per method, for checks driven from DevTools.
+// window.tailoredMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
 const READY_TIMEOUT_MS = 30000;
@@ -419,7 +419,7 @@ function createMock() {
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};
   const counts = {};
-  window.cvtMockCalls = counts;
+  window.tailoredMockCalls = counts;
   for (const name of Object.keys(api)) {
     delayed[name] = (...args) => {
       counts[name] = (counts[name] || 0) + 1;

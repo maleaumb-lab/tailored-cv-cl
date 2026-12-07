@@ -5,8 +5,8 @@ import time
 
 import pytest
 
-from cvtailor.ai import copy_paste, registry
-from cvtailor.ai.copy_paste import AnswerError
+from tailored.ai import copy_paste, registry
+from tailored.ai.copy_paste import AnswerError
 
 TASK = registry.get("ping")
 GOOD = {"ok": True, "assistant": "Claude", "greeting": "Hi"}

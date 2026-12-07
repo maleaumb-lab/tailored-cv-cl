@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
-from cvtailor.ai import claude_code
-from cvtailor.ai.claude_code import ClaudeError
+from tailored.ai import claude_code
+from tailored.ai.claude_code import ClaudeError
 
 FAKE = str(Path(__file__).with_name("fake_claude.py"))
 
 
 @pytest.fixture
 def fake(monkeypatch):
-    monkeypatch.setenv("CVT_CLAUDE_BIN", FAKE)
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", FAKE)
 
     def set_mode(mode):
         monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
@@ -55,7 +55,7 @@ def test_status_timeout(fake, monkeypatch):
 
 
 def test_status_not_installed(monkeypatch, tmp_path):
-    monkeypatch.delenv("CVT_CLAUDE_BIN", raising=False)
+    monkeypatch.delenv("TAILORED_CLAUDE_BIN", raising=False)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(claude_code, "_FIXED_PATHS", [])
@@ -67,13 +67,13 @@ def test_status_unrunnable_binary(monkeypatch, tmp_path):
     bad = tmp_path / "claude"
     bad.write_text("not a program")
     bad.chmod(0o755)
-    monkeypatch.setenv("CVT_CLAUDE_BIN", str(bad))
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", str(bad))
     s = claude_code.status()
     assert s["logged_in"] is False
 
 
 def test_find_claude_in_fake_home(monkeypatch, tmp_path):
-    monkeypatch.delenv("CVT_CLAUDE_BIN", raising=False)
+    monkeypatch.delenv("TAILORED_CLAUDE_BIN", raising=False)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(claude_code, "_FIXED_PATHS", [])
@@ -86,7 +86,7 @@ def test_find_claude_in_fake_home(monkeypatch, tmp_path):
 
 
 def test_find_claude_env_override(monkeypatch):
-    monkeypatch.setenv("CVT_CLAUDE_BIN", "/some/where")
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", "/some/where")
     assert claude_code.find_claude() == "/some/where"
 
 
@@ -135,7 +135,7 @@ def test_complete_error_codes(fake, mode, code):
 
 
 def test_complete_not_installed(monkeypatch, tmp_path):
-    monkeypatch.delenv("CVT_CLAUDE_BIN", raising=False)
+    monkeypatch.delenv("TAILORED_CLAUDE_BIN", raising=False)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(claude_code, "_FIXED_PATHS", [])
@@ -186,7 +186,7 @@ def test_login_opens_command_file(fake, monkeypatch):
 
 
 def test_login_not_installed(monkeypatch, tmp_path):
-    monkeypatch.delenv("CVT_CLAUDE_BIN", raising=False)
+    monkeypatch.delenv("TAILORED_CLAUDE_BIN", raising=False)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(claude_code, "_FIXED_PATHS", [])

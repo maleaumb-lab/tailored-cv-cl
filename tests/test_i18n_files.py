@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from cvtailor import api
+from tailored import api
 
-UI = Path(__file__).resolve().parents[1] / "src" / "cvtailor" / "ui"
+UI = Path(__file__).resolve().parents[1] / "src" / "tailored" / "ui"
 
 # Keys produced by Python code (registry labels and task stages).
 PYTHON_KEYS = (

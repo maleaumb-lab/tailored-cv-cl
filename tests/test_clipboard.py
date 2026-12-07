@@ -7,9 +7,9 @@ import threading
 
 import pytest
 
-from cvtailor import api as api_module
-from cvtailor import clipboard
-from cvtailor.api import Api
+from tailored import api as api_module
+from tailored import clipboard
+from tailored.api import Api
 
 STRING_TYPE = "public.utf8-plain-text"
 

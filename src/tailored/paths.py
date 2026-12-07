@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 def data_dir() -> Path:
-    env = os.environ.get("CVT_DATA_DIR")
+    env = os.environ.get("TAILORED_DATA_DIR")
     if env:
         p = Path(env)
     else:

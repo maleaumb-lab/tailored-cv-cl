@@ -6,18 +6,18 @@ from pathlib import Path
 
 import pytest
 
-from cvtailor import api as api_module
-from cvtailor import pdf_export
-from cvtailor.ai.claude_code import ClaudeError
-from cvtailor.api import Api
-from cvtailor.pdf_export import ExportError
+from tailored import api as api_module
+from tailored import pdf_export
+from tailored.ai.claude_code import ClaudeError
+from tailored.api import Api
+from tailored.pdf_export import ExportError
 
 FAKE = str(Path(__file__).parent / "ai" / "fake_claude.py")
 
 
 @pytest.fixture
 def fake(monkeypatch):
-    monkeypatch.setenv("CVT_CLAUDE_BIN", FAKE)
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", FAKE)
 
     def set_mode(mode):
         monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
@@ -122,7 +122,7 @@ def write_pdf(path, sizes):
 def lock_free_from_another_thread():
     import threading
 
-    from cvtailor import db
+    from tailored import db
 
     seen = []
 

@@ -24,7 +24,7 @@ if [ "$width" -lt 1024 ]; then
   printf 'Note: %s is %s x %s; 1024 x 1024 gives a sharper icon.\n' "$SRC" "$width" "$height"
 fi
 
-TMP=$(mktemp -d "${TMPDIR:-/tmp}/cvtailor-icon.XXXXXX") || die "cannot create a temporary folder"
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/tailored-icon.XXXXXX") || die "cannot create a temporary folder"
 trap 'rm -rf "$TMP"' EXIT
 SET="$TMP/icon.iconset"
 mkdir "$SET" || die "cannot create $SET"

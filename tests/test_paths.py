@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from cvtailor import paths
+from tailored import paths
 
 
 def test_data_dir_env(data_dir):
@@ -25,6 +25,6 @@ def test_runtime_dir(data_dir):
 
 
 def test_default_location(monkeypatch):
-    monkeypatch.delenv("CVT_DATA_DIR", raising=False)
+    monkeypatch.delenv("TAILORED_DATA_DIR", raising=False)
     monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: None)
     assert str(paths.data_dir()).endswith("Library/Application Support/CV Tailor")

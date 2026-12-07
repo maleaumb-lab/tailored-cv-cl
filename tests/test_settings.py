@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cvtailor import settings
+from tailored import settings
 
 
 def test_default_when_missing(conn):

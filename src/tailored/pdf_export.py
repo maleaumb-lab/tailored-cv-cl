@@ -78,9 +78,9 @@ def _print_delegate_class() -> Any:
         import objc
         from Foundation import NSObject
 
-        class CVTailorPrintDelegate(NSObject):
+        class TailoredPrintDelegate(NSObject):
             def initWithCallback_(self, callback):
-                self = objc.super(CVTailorPrintDelegate, self).init()
+                self = objc.super(TailoredPrintDelegate, self).init()
                 if self is None:
                     return None
                 self.callback = callback
@@ -90,7 +90,7 @@ def _print_delegate_class() -> Any:
             def printOperationDidRun_success_contextInfo_(self, operation, success, info):
                 self.callback(bool(success))
 
-        _delegate_class = CVTailorPrintDelegate
+        _delegate_class = TailoredPrintDelegate
     return _delegate_class
 
 

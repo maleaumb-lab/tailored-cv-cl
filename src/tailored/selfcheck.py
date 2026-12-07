@@ -1,6 +1,6 @@
 """Self-check: what this Mac runs and whether the app's parts work.
 
-``python -m cvtailor.selfcheck`` prints the report as JSON and saves it as
+``python -m tailored.selfcheck`` prints the report as JSON and saves it as
 ``selfcheck.json`` in the data folder, for the user to send back. ``run()``
 never raises: a probe that fails becomes a value in the report.
 """

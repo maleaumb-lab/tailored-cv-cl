@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from cvtailor.ai import prompting, registry
+from tailored.ai import prompting, registry
 
 
 def test_registry():

@@ -32,7 +32,7 @@ def _is_executable(path: Path) -> bool:
 
 
 def find_claude() -> Optional[str]:
-    override = os.environ.get("CVT_CLAUDE_BIN")
+    override = os.environ.get("TAILORED_CLAUDE_BIN")
     if override:
         return override
     found = shutil.which("claude")
@@ -111,7 +111,7 @@ def login() -> None:
     binary = find_claude()
     if not binary:
         raise ClaudeError("not_installed")
-    fd, name = tempfile.mkstemp(prefix="cvtailor-login-", suffix=".command")
+    fd, name = tempfile.mkstemp(prefix="tailored-login-", suffix=".command")
     with os.fdopen(fd, "w") as handle:
         handle.write("#!/bin/bash\n%s auth login\n" % shlex.quote(binary))
     os.chmod(name, stat.S_IRWXU)

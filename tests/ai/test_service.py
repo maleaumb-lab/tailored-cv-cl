@@ -4,16 +4,16 @@ from pathlib import Path
 
 import pytest
 
-from cvtailor import settings
-from cvtailor.ai import claude_code, service
-from cvtailor.ai.claude_code import ClaudeError
+from tailored import settings
+from tailored.ai import claude_code, service
+from tailored.ai.claude_code import ClaudeError
 
 FAKE = str(Path(__file__).with_name("fake_claude.py"))
 
 
 @pytest.fixture
 def fake(monkeypatch):
-    monkeypatch.setenv("CVT_CLAUDE_BIN", FAKE)
+    monkeypatch.setenv("TAILORED_CLAUDE_BIN", FAKE)
 
     def set_mode(mode):
         monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
@@ -43,7 +43,7 @@ def test_ai_state(conn, fake, claude_mode, setting, expected):
 
 
 def test_ai_state_not_installed(conn, monkeypatch, tmp_path):
-    monkeypatch.delenv("CVT_CLAUDE_BIN", raising=False)
+    monkeypatch.delenv("TAILORED_CLAUDE_BIN", raising=False)
     monkeypatch.setenv("PATH", "")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(claude_code, "_FIXED_PATHS", [])

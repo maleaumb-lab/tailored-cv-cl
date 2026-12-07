@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from cvtailor import paths, profiles
+from tailored import paths, profiles
 
 
 def _code(exc_info):

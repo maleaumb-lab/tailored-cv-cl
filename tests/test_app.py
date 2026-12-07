@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from cvtailor import app
+from tailored import app
 
 
 @pytest.mark.parametrize(

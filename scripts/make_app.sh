@@ -29,7 +29,7 @@ done
 
 REPO_DIR=$(cd "$(dirname "$0")/.." && pwd) || die "cannot find the repo folder"
 
-CVT_NO_REVEAL=1 bash "$REPO_DIR/scripts/install.sh" --from "$REPO_DIR" || die "the install did not finish (see above)"
+TAILORED_NO_REVEAL=1 bash "$REPO_DIR/scripts/install.sh" --from "$REPO_DIR" || die "the install did not finish (see above)"
 
 APP="$HOME/Applications/$APP_NAME.app"
 [ -d "$APP" ] || die "$APP was not built"

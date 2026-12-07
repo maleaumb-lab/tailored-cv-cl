@@ -20,7 +20,7 @@ LAUNCH_PATH = Path(__file__).resolve().parent.parent / "bootstrap" / "launch.py"
 
 @pytest.fixture(scope="module")
 def launch():
-    spec = importlib.util.spec_from_file_location("cvt_launch", LAUNCH_PATH)
+    spec = importlib.util.spec_from_file_location("tailored_launch", LAUNCH_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -28,14 +28,14 @@ def launch():
 
 @pytest.fixture(autouse=True)
 def no_notifications(monkeypatch):
-    monkeypatch.setenv("CVT_NO_NOTIFY", "1")
+    monkeypatch.setenv("TAILORED_NO_NOTIFY", "1")
 
 
 # ---------- helpers -------------------------------------------------------
 
 
 def make_release_tree(root: Path, version: str, requirements: str = "pypdf\n", broken: bool = False) -> Path:
-    pkg = root / "src" / "cvtailor"
+    pkg = root / "src" / "tailored"
     pkg.mkdir(parents=True)
     if broken:
         (pkg / "__init__.py").write_text("def broken(:\n")
@@ -100,20 +100,20 @@ def test_parse_version_orders_numerically(launch):
 
 
 def test_runtime_dir_follows_env(launch, tmp_path, monkeypatch):
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
     assert launch.runtime_dir() == tmp_path / "runtime"
 
 
 def test_runtime_dir_matches_paths_module(launch, tmp_path, monkeypatch):
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
     monkeypatch.syspath_prepend(str(LAUNCH_PATH.parent.parent / "src"))
-    from cvtailor import paths
+    from tailored import paths
 
     assert launch.runtime_dir() == paths.runtime_dir()
 
 
 def test_runtime_dir_default_is_application_support(launch, tmp_path, monkeypatch):
-    monkeypatch.delenv("CVT_DATA_DIR", raising=False)
+    monkeypatch.delenv("TAILORED_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     expected = tmp_path / "Library" / "Application Support" / "CV Tailor" / "runtime"
     assert launch.runtime_dir() == expected
@@ -125,12 +125,12 @@ def test_runtime_dir_default_is_application_support(launch, tmp_path, monkeypatc
 def test_latest_release_reads_local_json(launch, tmp_path, monkeypatch):
     url = "https://example.invalid/tarball/v0.2.0"
     f = write_release_json(tmp_path / "rel.json", "v0.2.0", url)
-    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", f.as_uri())
     assert launch.latest_release("o/r") == {"tag": "v0.2.0", "tarball_url": url}
 
 
 def test_latest_release_unreachable_is_none_and_fast(launch, monkeypatch):
-    monkeypatch.setenv("CVT_UPDATE_URL", "http://127.0.0.1:1/releases/latest")
+    monkeypatch.setenv("TAILORED_UPDATE_URL", "http://127.0.0.1:1/releases/latest")
     start = time.monotonic()
     assert launch.latest_release("o/r") is None
     assert time.monotonic() - start < 4
@@ -139,7 +139,7 @@ def test_latest_release_unreachable_is_none_and_fast(launch, monkeypatch):
 def test_latest_release_malformed_json_is_none(launch, tmp_path, monkeypatch):
     f = tmp_path / "rel.json"
     f.write_text("{not json")
-    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", f.as_uri())
     assert launch.latest_release("o/r") is None
 
 
@@ -156,19 +156,19 @@ def test_latest_release_malformed_json_is_none(launch, tmp_path, monkeypatch):
 def test_latest_release_wrong_shape_is_none(launch, tmp_path, monkeypatch, payload):
     f = tmp_path / "rel.json"
     f.write_text(json.dumps(payload))
-    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", f.as_uri())
     assert launch.latest_release("o/r") is None
 
 
 def test_latest_release_missing_file_is_none(launch, tmp_path, monkeypatch):
-    monkeypatch.setenv("CVT_UPDATE_URL", (tmp_path / "nope.json").as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", (tmp_path / "nope.json").as_uri())
     assert launch.latest_release("o/r") is None
 
 
 def test_latest_release_refuses_non_https_tarball_without_override(launch, tmp_path, monkeypatch):
     """The override URL is only for tests; a real API answer must point at https."""
     f = write_release_json(tmp_path / "rel.json", "v0.2.0", "http://example.invalid/t.tgz")
-    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", f.as_uri())
     # Override set: allowed (tests use file:// tarballs).
     assert launch.latest_release("o/r") is not None
     assert launch.is_allowed_tarball_url("http://example.invalid/t.tgz", overridden=False) is False
@@ -196,7 +196,7 @@ def test_safe_extract_strips_top_folder(launch, tmp_path):
     tar = make_tarball(tmp_path / "r.tgz", tree)
     out = launch.safe_extract(tar, tmp_path / "new")
     assert out == tmp_path / "new"
-    assert (out / "src" / "cvtailor" / "__init__.py").read_text() == '__version__ = "0.2.0"\n'
+    assert (out / "src" / "tailored" / "__init__.py").read_text() == '__version__ = "0.2.0"\n'
     assert (out / "requirements.txt").exists()
     assert (out / "bootstrap" / "launch.py").exists()
 
@@ -204,7 +204,7 @@ def test_safe_extract_strips_top_folder(launch, tmp_path):
 def test_safe_extract_refuses_parent_segment(launch, tmp_path):
     tar = tmp_path / "bad.tgz"
     with tarfile.open(tar, "w:gz") as tf:
-        add_member(tf, "top/src/cvtailor/__init__.py")
+        add_member(tf, "top/src/tailored/__init__.py")
         add_member(tf, "top/../x")
     with pytest.raises(launch.UpdateError):
         launch.safe_extract(tar, tmp_path / "new")
@@ -231,7 +231,7 @@ def test_safe_extract_refuses_absolute_path(launch, tmp_path):
 def test_safe_extract_refuses_symlink(launch, tmp_path):
     tar = tmp_path / "bad.tgz"
     with tarfile.open(tar, "w:gz") as tf:
-        add_member(tf, "top/src/cvtailor/__init__.py")
+        add_member(tf, "top/src/tailored/__init__.py")
         info = tarfile.TarInfo("top/link")
         info.type = tarfile.SYMTYPE
         info.linkname = "/etc/passwd"
@@ -244,10 +244,10 @@ def test_safe_extract_refuses_symlink(launch, tmp_path):
 def test_safe_extract_refuses_hard_link(launch, tmp_path):
     tar = tmp_path / "bad.tgz"
     with tarfile.open(tar, "w:gz") as tf:
-        add_member(tf, "top/src/cvtailor/__init__.py")
+        add_member(tf, "top/src/tailored/__init__.py")
         info = tarfile.TarInfo("top/hard")
         info.type = tarfile.LNKTYPE
-        info.linkname = "top/src/cvtailor/__init__.py"
+        info.linkname = "top/src/tailored/__init__.py"
         tf.addfile(info)
     with pytest.raises(launch.UpdateError):
         launch.safe_extract(tar, tmp_path / "new")
@@ -265,7 +265,7 @@ def test_safe_extract_requires_the_package(launch, tmp_path):
 def test_safe_extract_refuses_two_top_level_folders(launch, tmp_path):
     tar = tmp_path / "two.tgz"
     with tarfile.open(tar, "w:gz") as tf:
-        add_member(tf, "a/src/cvtailor/__init__.py")
+        add_member(tf, "a/src/tailored/__init__.py")
         add_member(tf, "b/other")
     with pytest.raises(launch.UpdateError):
         launch.safe_extract(tar, tmp_path / "new")
@@ -376,7 +376,7 @@ def publish(tmp_path: Path, monkeypatch, tag: str, version: str, requirements: s
     tree = make_release_tree(tmp_path / ("tree-" + tag), version, requirements, broken=broken)
     tar = make_tarball(tmp_path / ("rel-" + tag + ".tgz"), tree)
     rel = write_release_json(tmp_path / "rel.json", tag, tar.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
 
 
 def test_newer_release_is_applied(launch, tmp_path, monkeypatch):
@@ -410,7 +410,7 @@ def test_unparsable_tag_is_not_applied(launch, tmp_path, monkeypatch):
 
 def test_no_release_available_changes_nothing(launch, tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path)
-    monkeypatch.setenv("CVT_UPDATE_URL", "http://127.0.0.1:1/x")
+    monkeypatch.setenv("TAILORED_UPDATE_URL", "http://127.0.0.1:1/x")
     assert launch.update_if_newer(runtime, "o/r") is False
     assert launch.installed_version(runtime / "current") == (0, 1, 0)
 
@@ -420,7 +420,7 @@ def test_corrupt_download_keeps_current(launch, tmp_path, monkeypatch):
     bad = tmp_path / "bad.tgz"
     bad.write_bytes(b"garbage")
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", bad.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is False
     assert launch.installed_version(runtime / "current") == (0, 1, 0)
     assert not (runtime / "incoming").exists()
@@ -483,7 +483,7 @@ def test_update_refreshes_launcher_copy(launch, tmp_path, monkeypatch):
     (tree / "bootstrap" / "launch.py").write_text("# new launcher\nx = 1\n")
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True
     assert (runtime / "launch.py").read_text() == "# new launcher\nx = 1\n"
 
@@ -495,7 +495,7 @@ def test_update_does_not_install_a_broken_launcher_copy(launch, tmp_path, monkey
     (tree / "bootstrap" / "launch.py").write_text("def broken(:\n")
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True
     assert (runtime / "launch.py").read_text() == "# old launcher\n"
 
@@ -507,7 +507,7 @@ def test_build_launch_uses_venv_python_and_pythonpath(launch, tmp_path):
     runtime = make_runtime(tmp_path)
     python, argv, env = launch.build_launch(runtime, {"HOME": "/h"})
     assert python == str(runtime / "venv" / "bin" / "python")
-    assert argv == [python, "-m", "cvtailor"]
+    assert argv == [python, "-m", "tailored"]
     assert env["PYTHONPATH"] == str(runtime / "current" / "src")
     assert env["HOME"] == "/h"
 
@@ -532,26 +532,26 @@ def test_import_ok_true_for_good_install(launch, tmp_path):
 
 def test_import_ok_false_for_broken_install(launch, tmp_path):
     runtime = make_runtime(tmp_path)
-    (runtime / "current" / "src" / "cvtailor" / "__init__.py").write_text("def broken(:\n")
+    (runtime / "current" / "src" / "tailored" / "__init__.py").write_text("def broken(:\n")
     assert launch.import_ok(runtime) is False
 
 
 def test_main_starts_current_when_update_disabled(launch, tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path)
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("CVT_NO_UPDATE", "1")
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_NO_UPDATE", "1")
     monkeypatch.setattr(launch, "update_if_newer", lambda *a, **k: pytest.fail("update must be skipped"))
     seen = {}
     monkeypatch.setattr(launch.os, "execve", lambda path, argv, env: seen.update(path=path, argv=argv, env=env))
     launch.main()
     assert seen["path"] == str(runtime / "venv" / "bin" / "python")
-    assert seen["argv"][1:] == ["-m", "cvtailor"]
+    assert seen["argv"][1:] == ["-m", "tailored"]
     assert seen["env"]["PYTHONPATH"].startswith(str(runtime / "current" / "src"))
 
 
 def test_main_reports_when_nothing_is_installed(launch, tmp_path, monkeypatch):
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("CVT_NO_UPDATE", "1")
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_NO_UPDATE", "1")
     shown = []
     monkeypatch.setattr(launch, "show_error", lambda msg: shown.append(msg))
     monkeypatch.setattr(launch.os, "execve", lambda *a: pytest.fail("must not start"))
@@ -563,8 +563,8 @@ def test_main_reports_when_nothing_is_installed(launch, tmp_path, monkeypatch):
 
 def test_update_error_never_stops_launch(launch, tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path)
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("CVT_NO_UPDATE", raising=False)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("TAILORED_NO_UPDATE", raising=False)
 
     def explode(*a, **k):
         raise RuntimeError("unexpected")
@@ -689,8 +689,8 @@ def test_installed_version_that_no_longer_imports_raises_after_failed_update(lau
 
 def test_main_shows_dialog_and_stops_when_install_is_broken(launch, tmp_path, monkeypatch):
     make_runtime(tmp_path)
-    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
-    monkeypatch.delenv("CVT_NO_UPDATE", raising=False)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("TAILORED_NO_UPDATE", raising=False)
 
     def broken(*a, **k):
         raise launch.BrokenInstall("x")
@@ -720,14 +720,14 @@ def test_notify_uses_osascript_unless_silenced(launch, monkeypatch):
     ran = []
     monkeypatch.setattr(launch.subprocess, "run", lambda args, **k: ran.append(args))
     launch.notify("Updating CV Tailor...")
-    assert ran == []  # CVT_NO_NOTIFY=1 from the autouse fixture
-    monkeypatch.delenv("CVT_NO_NOTIFY")
+    assert ran == []  # TAILORED_NO_NOTIFY=1 from the autouse fixture
+    monkeypatch.delenv("TAILORED_NO_NOTIFY")
     launch.notify("Updating CV Tailor...")
     assert len(ran) == 1 and ran[0][0] == "osascript" and "Updating CV Tailor..." in ran[0]
 
 
 def test_notify_never_raises(launch, monkeypatch):
-    monkeypatch.delenv("CVT_NO_NOTIFY")
+    monkeypatch.delenv("TAILORED_NO_NOTIFY")
 
     def boom(*a, **k):
         raise OSError("no osascript")
@@ -737,7 +737,7 @@ def test_notify_never_raises(launch, monkeypatch):
 
 
 def test_check_mode_exits_zero(launch, tmp_path):
-    env = dict(os.environ, CVT_DATA_DIR=str(tmp_path))
+    env = dict(os.environ, TAILORED_DATA_DIR=str(tmp_path))
     done = subprocess.run([sys.executable, str(LAUNCH_PATH), "--check"], env=env, capture_output=True, timeout=30)
     assert done.returncode == 0, done.stderr
 
@@ -749,7 +749,7 @@ def test_new_launcher_failing_check_is_not_installed(launch, tmp_path, monkeypat
     (tree / "bootstrap" / "launch.py").write_text("import module_that_does_not_exist_xyz\n")  # compiles, fails at import
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True  # the app update itself is fine
     assert (runtime / "launch.py").read_text() == "# old launcher\n"
     assert not (runtime / "launch.py.new").exists()
@@ -763,7 +763,7 @@ def test_old_launcher_is_kept_as_previous_after_self_replace(launch, tmp_path, m
     (tree / "bootstrap" / "launch.py").write_text("# new launcher\n")
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
-    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True
     assert (runtime / "launch.py").read_text() == "# new launcher\n"
     assert (runtime / "launch.py.previous").read_text() == "# old launcher\n"

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from cvtailor import db, profiles, tasks
+from tailored import db, profiles, tasks
 
 WAIT = 10
 

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from cvtailor import profiles
-from cvtailor.ai import proposals
+from tailored import profiles
+from tailored.ai import proposals
 
 
 def test_round_trip(conn):
