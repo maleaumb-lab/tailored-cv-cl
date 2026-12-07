@@ -69,6 +69,10 @@ class ApiError(Exception):
         self.data = data
 
 
+class TaskFailed(Exception):
+    """Raised by a task worker; its text is only the error code."""
+
+
 def reduce_language(preferred: Iterable[str]) -> str:
     """First of the user's languages that the app speaks, else English."""
     for tag in preferred:
@@ -186,10 +190,17 @@ class Api:
         proposal_id = input.get("proposal_id") if isinstance(input, dict) else None
 
         def run(report: Callable[[str, Optional[float]], None]) -> dict:
-            proposal = proposals.get(self._conn, proposal_id)
-            value = service.run_connected(proposal["task"], proposal["request"], report)
-            proposals.record_answer(self._conn, proposal_id, json.dumps(value), value)
-            return value
+            # TaskRunner stores str(exc) as the task error: keep it a code the UI translates.
+            try:
+                proposal = proposals.get(self._conn, proposal_id)
+                value = service.run_connected(proposal["task"], proposal["request"], report)
+                proposals.record_answer(self._conn, proposal_id, json.dumps(value), value)
+                return value
+            except ClaudeError as exc:
+                raise TaskFailed(exc.code) from exc
+            except Exception as exc:
+                log.exception("AI task failed")
+                raise TaskFailed("internal") from exc
 
         return run
 
