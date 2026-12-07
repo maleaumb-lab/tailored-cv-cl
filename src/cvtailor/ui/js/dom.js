@@ -15,6 +15,15 @@ const ICONS = {
   trash: ['M4.5 7h15', 'M9.5 7V4.5h5V7', 'M6.5 7l.8 12.5h9.4L17.5 7', 'M10 11v5', 'M14 11v5'],
   layers: ['M12 3.5 20.5 8 12 12.5 3.5 8z', 'm3.5 12 8.5 4.5 8.5-4.5', 'm3.5 16 8.5 4.5 8.5-4.5'],
   mark: ['M7 4.5h7l3.5 3.5v11.5h-10.5z', 'M14 4.5V8h3.5', 'm9.5 14 1.8 1.8 3.5-3.6'],
+  close: ['m6.5 6.5 11 11', 'm17.5 6.5-11 11'],
+  copy: ['M9.5 8.5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z', 'M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3'],
+  check: ['m5 12.5 4.5 4.5 9.5-10'],
+  back: ['M19 12H5.5', 'm11 6-6 6 6 6'],
+  upload: ['M12 15V4.5', 'm7.5 9 4.5-4.5L16.5 9', 'M4.5 14.5v4a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4'],
+  external: ['M13.5 4.5h6v6', 'm19.5 4.5-8.5 8.5', 'M17.5 14v4.5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1H10'],
+  alert: ['M10.3 4.6 3.2 17.5a1.9 1.9 0 0 0 1.7 2.9h14.2a1.9 1.9 0 0 0 1.7-2.9L13.7 4.6a1.9 1.9 0 0 0-3.4 0z', 'M12 9.5v4', 'M12 17h.01'],
+  spark: ['M12 3.5 13.9 9l5.6 1.9-5.6 1.9L12 18.5l-1.9-5.7-5.6-1.9L10.1 9z', 'M18.5 3.5v3', 'M17 5h3'],
+  retry: ['M19.5 12a7.5 7.5 0 1 1-2.3-5.4', 'M19.5 4.5v4h-4'],
 };
 
 export function icon(name) {
@@ -27,6 +36,7 @@ export function icon(name) {
     const path = document.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', d);
     if (name === 'more') path.setAttribute('stroke-width', '3.2');
+    else if (d.endsWith('h.01')) path.setAttribute('stroke-width', '2.6'); // a dot, as in "alert"
     svg.appendChild(path);
   }
   return svg;
@@ -65,4 +75,20 @@ const FOCUSABLE =
 
 export function focusables(root) {
   return Array.from(root.querySelectorAll(FOCUSABLE)).filter((el) => el.offsetParent !== null);
+}
+
+// For a keydown on a modal: keeps Tab and Shift+Tab cycling inside `container`.
+export function keepTabInside(container, event) {
+  if (event.key !== 'Tab') return;
+  const items = focusables(container);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && (document.activeElement === last || !container.contains(document.activeElement))) {
+    event.preventDefault();
+    first.focus();
+  }
 }

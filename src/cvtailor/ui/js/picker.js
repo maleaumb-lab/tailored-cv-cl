@@ -2,7 +2,7 @@
 // sidebar chip. It closes only when a profile is opened (or created, which opens it).
 
 import { call } from './bridge.js';
-import { focusables, h, icon, initial } from './dom.js';
+import { h, icon, initial, keepTabInside } from './dom.js';
 import { errorText, relativeTime, t } from './i18n.js';
 
 // options: { root, appRoot, profiles, activeId, onOpened({profile, interrupted}), onProfilesChanged(list) }
@@ -350,18 +350,7 @@ export function openPicker(options) {
       else if (editing) stopEditing(editing.id);
       return;
     }
-    if (event.key !== 'Tab' || menu) return;
-    const items = focusables(card);
-    if (!items.length) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (event.shiftKey && (document.activeElement === first || !card.contains(document.activeElement))) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (!menu) keepTabInside(card, event);
   });
 
   function focusDefault() {

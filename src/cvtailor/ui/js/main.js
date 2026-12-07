@@ -3,6 +3,7 @@
 import { call } from './bridge.js';
 import { h, icon, initial } from './dom.js';
 import * as i18n from './i18n.js';
+import { renderHome } from './home.js';
 import { openPicker } from './picker.js';
 import { renderPlaceholder } from './placeholder.js';
 import { createRouter } from './router.js';
@@ -40,20 +41,18 @@ function onSystemThemeChange() {
 if (darkQuery.addEventListener) darkQuery.addEventListener('change', onSystemThemeChange);
 else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
 
+// A file dropped anywhere outside a drop zone must not replace the app with the file.
+window.addEventListener('dragover', (event) => {
+  event.preventDefault();
+  const zone = event.target && event.target.closest ? event.target.closest('.dropzone') : null;
+  if (!zone && event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+});
+window.addEventListener('drop', (event) => event.preventDefault());
+
 // ---------- views ----------
 
-function renderHome() {
-  // Task 7 fills #home-body: AI banner, import zones, interrupted tasks.
-  return h(
-    'section',
-    { class: 'view view-home' },
-    h('header', { class: 'view-head' }, h('h1', { class: 'view-title', tabindex: '-1', text: t('nav.home') })),
-    h('div', { class: 'home-body', id: 'home-body' })
-  );
-}
-
 function renderView(view) {
-  if (view === 'home') return renderHome();
+  if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
   if (view === 'settings') {
     return renderSettings({ state, setLanguage, setTheme, setAi });
   }

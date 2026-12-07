@@ -36,6 +36,15 @@ export function t(key, vars) {
   return text;
 }
 
+// 1234 -> "1,234" (en) or "1 234" (fr).
+export function formatNumber(n) {
+  try {
+    return new Intl.NumberFormat(current).format(n);
+  } catch (ignored) {
+    return String(n);
+  }
+}
+
 // A readable message for an error thrown by bridge.call().
 export function errorText(error) {
   const code = error && error.code;

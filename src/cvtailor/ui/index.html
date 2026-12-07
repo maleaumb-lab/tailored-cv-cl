@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Everything is local: no remote scripts, styles, fonts or images.
-       'unsafe-eval' is only there because pywebview builds its bridge with new Function(). -->
+       'unsafe-eval' is only there because pywebview builds its bridge with the Function constructor. -->
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
   <title>CV Tailor</title>

@@ -5,7 +5,9 @@
 // Opened in a plain browser (python -m http.server inside ui/), there is no Python:
 // a small in-memory mock answers instead, so the screens can be viewed and clicked.
 // Mock options in the query string: ?seed=1 (two sample profiles), ?claude=on|off|absent,
-// ?os=old (macOS too old for Claude Code), ?lang=fr (system language), ?fail=1 (AI runs fail).
+// ?os=old (macOS too old for Claude Code), ?lang=fr (system language), ?fail=1 (AI runs fail),
+// ?measured=1 (AI runs report measured progress, to see the running and finishing states),
+// ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails).
 
 const DESKTOP = window.location.hash === '#desktop';
 const READY_TIMEOUT_MS = 30000;
@@ -127,12 +129,17 @@ function createMock() {
 
   const owns = (profileId) => profileId === null || profileId === db.active;
 
+  // Same curve as tasks.display_fill in Python.
+  const displayFill = (p) => (p <= 0.5 ? p * 1.6 : p < 0.8 ? 0.8 + (p - 0.5) * (0.2 / 0.3) : 1);
+  const measured = Boolean(params.get('measured'));
+  const runFor = measured ? 4200 : 2200;
+
   function taskView(task) {
     const elapsed = Date.now() - task.started;
     let status = task.status;
     let stage = 'ai.stage.sending';
     if (status === 'running' && elapsed > 1200) stage = 'ai.stage.reading_answer';
-    if (status === 'running' && elapsed > 2200) {
+    if (status === 'running' && elapsed > runFor) {
       if (params.get('fail')) {
         task.status = 'failed';
         task.error = 'not_logged_in';
@@ -144,15 +151,21 @@ function createMock() {
     }
     if (status !== 'running') stage = 'ai.stage.reading_answer';
     const states = { done: 'complete', failed: 'failed', interrupted: 'interrupted' };
+    let progress = status === 'done' ? 1 : null;
+    let state = states[status] || 'indeterminate';
+    if (measured && status === 'running') {
+      progress = Math.min(1, elapsed / (runFor - 600));
+      state = progress >= 0.8 ? 'finishing' : 'running';
+    }
     return {
       id: task.id,
       kind: task.kind,
       profile_id: task.profile_id,
       status,
       stage,
-      progress: status === 'done' ? 1 : null,
-      fill: status === 'done' ? 1 : 0,
-      state: states[status] || 'indeterminate',
+      progress,
+      fill: progress === null ? 0 : displayFill(progress),
+      state,
       result: task.result || null,
       error: task.error || null,
       input: task.input,
@@ -171,6 +184,16 @@ function createMock() {
     db.tasks[task.id] = task;
     return task.id;
   }
+
+  if (params.get('interrupted')) {
+    const task = { id: uid(), kind: 'ai', profile_id: null, status: 'interrupted', started: Date.now(), input: { proposal_id: 'seed' } };
+    db.tasks[task.id] = task;
+    db.proposals.seed = { id: 'seed', profile_id: null, task: 'ping', payload: { language: 'en' }, status: 'pending', parsed: null };
+  }
+  const interruptedList = () =>
+    Object.values(db.tasks)
+      .filter((task) => task.status === 'interrupted' && owns(task.profile_id))
+      .map((task) => taskView(task));
 
   function findTask(id) {
     const task = db.tasks[id];
@@ -204,7 +227,7 @@ function createMock() {
         profiles: copy(sorted()),
         active_profile: null,
         ai: aiState(),
-        interrupted: [],
+        interrupted: interruptedList(),
         data_dir: '~/Library/Application Support/CV Tailor (mock)',
       });
     },
@@ -222,7 +245,7 @@ function createMock() {
       if (!profile) return fail('not_found');
       profile.last_opened_at = now();
       db.active = id;
-      return ok({ profile: copy(profile), interrupted: [] });
+      return ok({ profile: copy(profile), interrupted: interruptedList() });
     },
     profile_rename(id, name) {
       const profile = db.profiles.find((p) => p.id === id);
@@ -314,6 +337,26 @@ function createMock() {
       if (taskView(task).status === 'running') return fail('task_running');
       delete db.tasks[id];
       return ok(null);
+    },
+    selfcheck() {
+      return ok({
+        macos: params.get('os') === 'old' ? '11.7.10' : '15.5',
+        arch: params.get('os') === 'old' ? 'x86_64' : 'arm64',
+        python: '3.9.13',
+        pywebview: '6.2.1',
+        data_dir: '~/Library/Application Support/CV Tailor (mock)',
+        db_ok: true,
+        claude: { ...claude },
+        pdf_export: params.get('pdf') === 'fail'
+          ? { ok: false, pages: 0, page_size: null, error: 'print_failed' }
+          : { ok: true, pages: 3, page_size: [595, 842], error: null },
+      });
+    },
+    export_pdf_proof() {
+      if (params.get('pdf') === 'fail') {
+        return fail('export_failed', 'print_failed: the print operation returned no file');
+      }
+      return ok({ path: '~/Library/Application Support/CV Tailor (mock)/files/pdf-proof.pdf', pages: 3, page_size: [595, 842] });
     },
     open_external(target) {
       const urls = {
