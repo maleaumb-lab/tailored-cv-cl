@@ -4,7 +4,8 @@ The page uses tests/js/harness.js, which writes {"done", "passed", "failed", "re
 JSON into document.title. A local HTTP server serves /tests/<file> from tests/js (falling back
 to src/tailored/ui) and every other path from src/tailored/ui, so a test page imports the real modules (/js/doc/render.js).
 Chrome is found at the usual macOS places or through TAILORED_CHROME; without it the test is
-skipped. The server and the browser are always stopped, and Chrome's profile folder removed.
+skipped. The server and the browser (its whole process group) are always stopped, and Chrome's
+profile folder removed.
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import threading
@@ -74,6 +76,13 @@ class _Handler(SimpleHTTPRequestHandler):
         pass
 
 
+def _kill_group(proc: "subprocess.Popen[bytes]") -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass  # the whole group has already exited
+
+
 def run_js_page(page: str, budget_ms: int = 20000) -> Dict[str, Any]:
     chrome = find_chrome()
     if chrome is None:
@@ -94,17 +103,20 @@ def run_js_page(page: str, budget_ms: int = 20000) -> Dict[str, Any]:
                 "--virtual-time-budget=%d" % budget_ms, "--dump-dom", url,
             ],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            start_new_session=True,  # its own process group: its helpers are stopped with it
         )
         try:
             out, _ = proc.communicate(timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            _kill_group(proc)
             proc.communicate()
             pytest.fail("Chrome did not finish %s within %d s" % (page, TIMEOUT))
     finally:
-        if proc is not None and proc.poll() is None:
-            proc.kill()
-            proc.wait()
+        if proc is not None:
+            _kill_group(proc)  # helper processes can outlive the main one
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
         server.shutdown()
         server.server_close()
         thread.join(5)
