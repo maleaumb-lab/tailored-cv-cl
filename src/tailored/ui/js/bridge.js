@@ -15,6 +15,9 @@
 // ?splash=0 (no opening screen at launch), ?splash_at=<ms> (hold the opening screen at that moment).
 // ?docs=empty (a profile starts without the sample résumé; otherwise every profile opens with one,
 // invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
+// ?source=cancel|slow|<error code> ("Choose a file" is cancelled, takes 4 s, or fails with that code;
+// without it, each choice adds the next invented sample file), ?sources=two (a profile starts with
+// two files in each zone).
 // window.tailoredMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -103,7 +106,8 @@ function createMock() {
   const uid = () => Math.random().toString(16).slice(2) + Date.now().toString(16);
   const later = (value, ms = 90) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 
-  const db = { profiles: [], settings: {}, aiMode: 'auto', proposals: {}, tasks: {}, active: null, documents: [], seeded: {} };
+  const db = { profiles: [], settings: {}, aiMode: 'auto', proposals: {}, tasks: {}, active: null, documents: [], seeded: {},
+    sources: [], sourcePicks: 0, sourcesSeeded: {} };
 
   const claudeParam = params.get('claude') || 'off';
   const claude = {
@@ -151,6 +155,42 @@ function createMock() {
   let signInAfter = 0; // ?signin=late: status checks left before the pretend sign-in lands
 
   const owns = (profileId) => profileId === null || profileId === db.active;
+
+  // ----- source files (same rules as source_files.py; nothing persisted, nothing copied) -----
+  const SOURCE_KINDS = ['resume', 'letter'];
+  const SAMPLE_SOURCES = [
+    { name: 'Camille Durand - Résumé.docx', size: 48210 },
+    { name: 'Camille Durand - Résumé 2026.pdf', size: 1536000 },
+    { name: 'Camille Durand - Résumé.pages', size: 9400000 },
+  ];
+  const publicSource = ({ id, kind, original_name, extension, size, created_at }) => ({
+    id, kind, original_name, extension, size, created_at,
+  });
+  // `fingerprint` stands for the content hash: the same one in the same zone is a duplicate.
+  function addSource(kind, name, size, fingerprint, profileId = db.active) {
+    const same = db.sources.find(
+      (s) => s.profile_id === profileId && s.kind === kind && s.fingerprint === fingerprint
+    );
+    if (same) return ok({ ...publicSource(same), duplicate: true });
+    const row = {
+      id: uid(), profile_id: profileId, kind, original_name: name.trim().slice(0, 200),
+      extension: name.slice(name.lastIndexOf('.')).toLowerCase(), size, created_at: now(), fingerprint,
+    };
+    db.sources.push(row);
+    return ok({ ...publicSource(row), duplicate: false });
+  }
+  function seedSources() {
+    if (params.get('sources') !== 'two' || db.sourcesSeeded[db.active]) return;
+    db.sourcesSeeded[db.active] = true;
+    const day = 86400000;
+    SAMPLE_SOURCES.slice(0, 2).forEach((sample, i) => {
+      addSource('resume', sample.name, sample.size, sample.name);
+      db.sources[db.sources.length - 1].created_at = new Date(Date.now() - (2 - i) * day).toISOString();
+    });
+    addSource('letter', 'Lettre de motivation - Camille Durand.docx', 31800, 'letter-1');
+    db.sources[db.sources.length - 1].created_at = new Date(Date.now() - 3 * day).toISOString();
+    addSource('letter', 'Cover letter (draft).pdf', 212000, 'letter-2');
+  }
 
   // ----- documents (same rules as documents.py; nothing persisted) -----
   const LANGS = ['en', 'fr'];
@@ -359,6 +399,7 @@ function createMock() {
       if (String(typed == null ? '' : typed).trim() !== profile.name) return fail('confirm_mismatch');
       db.profiles = db.profiles.filter((p) => p.id !== id);
       db.documents = db.documents.filter((d) => d.profile_id !== id);
+      db.sources = db.sources.filter((s) => s.profile_id !== id);
       if (db.active === id) db.active = null;
       return ok(null);
     },
@@ -458,6 +499,46 @@ function createMock() {
       const version = doc.versions.find((v) => v.id === versionId);
       if (!version) return fail('not_found');
       return ok(copy(version));
+    },
+    // ---- source files: "Choose a file" has no Mac file window here, so it picks invented samples ----
+    source_choose(kind) {
+      if (needProfile()) return needProfile();
+      if (!SOURCE_KINDS.includes(kind)) return fail('bad_request');
+      const mode = params.get('source');
+      if (mode && mode !== 'slow') return fail(mode === 'cancel' ? 'cancelled' : mode);
+      seedSources();
+      const sample = SAMPLE_SOURCES[db.sourcePicks % SAMPLE_SOURCES.length];
+      db.sourcePicks += 1;
+      return later(addSource(kind, sample.name, sample.size, sample.name), mode === 'slow' ? 4000 : 0);
+    },
+    source_add_dropped(kind, name, dataBase64) {
+      if (needProfile()) return needProfile();
+      if (!SOURCE_KINDS.includes(kind) || typeof name !== 'string') return fail('bad_request');
+      const clean = name.split('/').pop();
+      if (!/\.(docx|pdf|pages)$/i.test(clean)) return fail('bad_type');
+      if (typeof dataBase64 !== 'string' || /[^A-Za-z0-9+/=]/.test(dataBase64)) return fail('bad_payload');
+      const size = Math.floor((dataBase64.replace(/=+$/, '').length * 3) / 4);
+      if (size > 25 * 1024 * 1024) return fail('too_big');
+      if (!size) return fail('empty_file');
+      return addSource(kind, clean, size, clean + ':' + dataBase64.slice(0, 64));
+    },
+    source_list() {
+      if (needProfile()) return needProfile();
+      seedSources();
+      return ok(db.sources.filter((s) => s.profile_id === db.active).map(publicSource).reverse());
+    },
+    source_delete(id) {
+      if (needProfile()) return needProfile();
+      const found = db.sources.find((s) => s.id === id && s.profile_id === db.active);
+      if (!found) return fail('not_found');
+      db.sources = db.sources.filter((s) => s !== found);
+      return ok(null);
+    },
+    source_reveal(id) {
+      if (needProfile()) return needProfile();
+      if (!db.sources.some((s) => s.id === id && s.profile_id === db.active)) return fail('not_found');
+      console.info('[mock] would show the file in Finder');
+      return ok(null);
     },
     settings_set(key, value) {
       const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'], splash: [true, false] }[key];

@@ -107,7 +107,7 @@
   "source.more": "More actions for {name}",
   "source.show_in_finder": "Show in Finder",
   "source.remove": "Remove",
-  "source.remove_confirm": "Remove this file from Tailored CV + CL? The original on your Mac is not touched.",
+  "source.remove_confirm": "Remove {name} from Tailored CV + CL? The original on your Mac is not touched.",
   "source.cancel": "Cancel",
   "source.add_another": "Add another file",
   "source.next_version": "Turning this file into an editable document arrives in the next version.",

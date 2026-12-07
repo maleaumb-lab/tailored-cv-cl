@@ -1587,3 +1587,63 @@ textarea.field {
   .splash { transition: none; }
   .splash.is-playing * { animation: none !important; }
 }
+
+/* ---------- Home drop zones with files (home_sources.js) ---------- */
+
+.zones { align-items: start; }
+.dropzone { cursor: default; }
+.dropzone:active { transform: none; }
+.dropzone .btn-primary { margin: 6px 0 4px; }
+.dropzone.is-busy { border-color: var(--accent); }
+.source-progress { width: 100%; max-width: 280px; margin-top: 14px; }
+.source-note {
+  max-width: 320px;
+  margin: 12px 0 0;
+  font-size: var(--fs);
+  color: var(--ink-2);
+}
+.source-note.is-error { color: var(--error-ink); }
+.source-files {
+  align-self: stretch;
+  margin-top: 18px;
+  padding-top: 6px;
+  text-align: left;
+  border-top: 1px solid var(--border);
+}
+.source-list { margin: 0; padding: 0; list-style: none; }
+.source-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 4px 6px 6px;
+  border-radius: 10px;
+}
+.source-row + .source-row { margin-top: 2px; }
+.source-row:hover { background: var(--hover); }
+.source-row.is-confirming { display: block; padding: 10px 8px; background: var(--error-soft); }
+.source-row-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.source-row-icon svg.icon { width: 17px; height: 17px; }
+.source-row-text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.source-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-meta { font-size: var(--fs-sm); color: var(--ink-3); }
+.source-row .icon-btn svg.icon { width: 18px; height: 18px; }
+.source-confirm-text { margin: 0 0 10px; color: var(--ink); }
+.source-confirm-error { display: block; margin: 0 0 8px; font-size: var(--fs-sm); color: var(--error-ink); }
+.source-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.source-next { margin: 10px 6px 4px; font-size: var(--fs-sm); color: var(--ink-3); }
