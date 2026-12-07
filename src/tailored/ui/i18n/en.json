@@ -299,8 +299,8 @@
   "data.log.ai_request": "Asked the AI: {task}",
   "data.log.notes_added": "Added notes to your data: {added} new, {skipped} already there",
   "data.log.notes_captured": "Kept a note to sort later ({source})",
-  "data.log.data_exported": "Downloaded your data as {file} ({notes} notes, {documents} résumés)",
-  "data.log.data_imported": "Imported {file} ({notes} notes, {documents} résumés added)",
+  "data.log.data_exported": "Downloaded your data as {file} ({notes}, {documents})",
+  "data.log.data_imported": "Imported {file}: added {notes} and {documents}",
   "data.kind_filter.profile_opened": "Profile opened",
   "data.kind_filter.document_created": "Document created",
   "data.kind_filter.document_saved": "Document saved",
@@ -389,5 +389,8 @@
   "data.import.warning.bad_document": "Skipped {name}: not a résumé the app can read.",
   "data.import.warning.photo_dropped": "{name}: imported without its photo, which is not in this profile.",
   "data.import.warning.note_too_long": "{name}: a note over 5,000 characters was not imported.",
-  "data.import.warning.topic_full": "{name}: the topic file is full (2 MB), so none of its notes were imported."
+  "data.import.warning.topic_full": "{name}: the topic file is full (2 MB), so none of its notes were imported.",
+  "data.review.too_many": "{count} notes is more than the {max} that can be added at a time. Remove some, or go back and add the text in two parts.",
+  "data.review.removed_inbox": "A note you remove stays in the waiting list.",
+  "data.review.removed_add": "A note you remove is not saved."
 }

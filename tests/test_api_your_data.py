@@ -182,6 +182,31 @@ def test_capture_inbox_and_sorting(api):
     assert kinds(api).count("notes_captured") == 2
 
 
+def test_sorting_the_inbox_keeps_notes_whose_pieces_were_removed(api):
+    open_new(api)
+    ok(api.notes_capture("I love building small tools.", "hook"))
+    ok(api.notes_capture("Remote work only.", "notes"))
+    ok(api.notes_capture("Mention the food bank.", "emphasis"))
+    inbox = ok(api.notes_inbox())
+    pieces = ok(api.notes_prepare(inbox["text"]))["pieces"]
+    assert [p["text"] for p in pieces] == [
+        "I love building small tools.", "Remote work only.", "Mention the food bank.",
+    ]
+    # the user removed the second piece and emptied the third (the UI drops emptied pieces)
+    assert ok(api.notes_confirm([pieces[0]], "notes", inbox["ids"])) == {"added": 1, "skipped": 0}
+    left = ok(api.notes_inbox())
+    assert [b["text"] for b in left["blocks"]] == ["Remote work only.", "Mention the food bank."]
+    assert [b["source"] for b in left["blocks"]] == ["notes", "emphasis"]
+
+
+def test_sorting_the_inbox_with_nothing_confirmed_keeps_everything(api):
+    open_new(api)
+    ok(api.notes_capture("Remote work only.", "notes"))
+    inbox = ok(api.notes_inbox())
+    assert ok(api.notes_confirm([], "notes", inbox["ids"])) == {"added": 0, "skipped": 0}
+    assert ok(api.notes_inbox())["count"] == 1
+
+
 def test_inbox_text_is_capped_and_says_how_many_wait(api, monkeypatch):
     open_new(api)
     monkeypatch.setattr(notes, "MAX_INPUT", 50)
@@ -265,6 +290,33 @@ def test_answer_that_rewrites_the_user_is_refused(api):
     assert problem["code"] == "bad_answer"
     assert problem["data"]["pieces"] == [1]
     assert err(api.notes_from_answer(prepared["proposal_id"]))["code"] == "not_pending"
+
+
+def test_answer_with_too_many_pieces_is_refused_like_the_local_path(api, monkeypatch):
+    open_new(api)
+    api._ai_cache = dict(COPY_PASTE)
+    monkeypatch.setattr(notes, "MAX_PIECES", 3)
+    text = "One.\n\nTwo.\n\nThree.\n\nFour."
+    local = err(api.notes_prepare(text))
+    assert local["code"] == "too_many_pieces"
+    prepared = ok(api.ai_prepare("label_notes", {"language": "en", "text": text}))
+    ok(api.ai_submit_answer(prepared["proposal_id"], _answer([
+        {"topic": "other", "text": "One."}, {"topic": "other", "text": "Two."},
+    ])))  # two pieces from the AI and two left out: four in all
+    problem = err(api.notes_from_answer(prepared["proposal_id"]))
+    assert problem["code"] == "too_many_pieces"
+    assert problem["message"] == local["message"]
+
+
+def test_label_notes_request_text_is_checked(api):
+    open_new(api)
+    api._ai_cache = dict(COPY_PASTE)
+    assert err(api.ai_prepare("label_notes", {"language": "en", "text": 42}))["code"] == "bad_payload"
+    assert err(api.ai_prepare("label_notes", {"language": "en"}))["code"] == "bad_payload"
+    too_long = {"language": "en", "text": "x" * (notes.MAX_INPUT + 1)}
+    assert err(api.ai_prepare("label_notes", too_long))["code"] == "notes_too_long"
+    assert ok(api.ai_prepare("label_notes", {"language": "en", "text": "x" * notes.MAX_INPUT}))["proposal_id"]
+    assert ok(api.ai_prepare("ping", {"language": "en"}))["proposal_id"]  # other tasks unchanged
 
 
 def test_from_answer_checks_ownership_task_and_answer(api):

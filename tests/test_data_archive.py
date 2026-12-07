@@ -307,6 +307,35 @@ def test_hand_edited_md_in_archive_is_read_like_a_topic_file(conn, tmp_path):
     assert [b["text"] for b in notes.read_topic(pid, "skills")["blocks"]] == ["Loose text typed by hand.", "Python."]
 
 
+def test_long_inbox_note_survives_download_and_import(conn, tmp_path_factory):
+    out = tmp_path_factory.mktemp("out")
+    a = _profile(conn, "A")
+    b = _profile(conn, "B")
+    long_note = ("A long thing I typed while making a letter. " * 140).strip()  # about 6,000 characters
+    assert notes.MAX_PIECE < len(long_note) <= notes.MAX_INPUT
+    notes.capture(a, long_note, "notes")
+    path = Path(data_archive.export_zip(conn, a, out / "a.zip")["path"])
+    result = data_archive.import_zip(conn, b, path)
+    assert result["warnings"] == [] and result["notes_added"] == 1
+    assert [x["text"] for x in notes.read_topic(b, "_inbox")["blocks"]] == [long_note]
+    # still the 5,000-character limit for a topic
+    topic = _zip(out / "t.zip", [("notes/skills.md", BLOCK % ("z" * (notes.MAX_PIECE + 1)))])
+    assert data_archive.import_zip(conn, b, topic)["warnings"] == [{"code": "note_too_long", "name": "notes/skills.md"}]
+
+
+def test_file_bigger_than_the_total_limit_is_refused_before_reading(conn, tmp_path, monkeypatch):
+    pid = _profile(conn)
+    path = _zip(tmp_path / "big.zip", [("notes/skills.md", BLOCK % ("x" * 4000))])
+    monkeypatch.setattr(data_archive, "MAX_TOTAL", path.stat().st_size - 1)
+    opened = []
+    real = zipfile.ZipFile
+    monkeypatch.setattr(data_archive.zipfile, "ZipFile", lambda *a, **k: (opened.append(a), real(*a, **k))[1])
+    with pytest.raises(ArchiveError) as exc:
+        data_archive.import_zip(conn, pid, path)
+    assert exc.value.code == "archive_too_big"
+    assert opened == []
+
+
 def test_note_over_the_piece_limit_is_reported(conn, tmp_path):
     pid = _profile(conn)
     path = _zip(tmp_path / "long.zip", [("notes/skills.md", BLOCK % ("z" * (notes.MAX_PIECE + 1)))])

@@ -7,6 +7,7 @@ import { formatNumber, t } from '../i18n.js';
 
 export const PAGE_SIZE = 50;
 export const MAX_PIECE = 5000;
+export const MAX_PIECES = 400; // as notes.MAX_PIECES: Confirm all sends at most this many
 export const TOPICS = [
   'identity', 'experience', 'education', 'skills', 'projects', 'achievements',
   'languages', 'interests', 'motivations', 'stories', 'preferences', 'other',
@@ -51,9 +52,9 @@ function rowsFor(text) {
   return Math.min(8, Math.max(2, lines));
 }
 
-// options: { pieces, onConfirm(payload) -> Promise, onCancel() }.
-// Returns { element, model, focus() }.
-export function renderReview({ pieces, onConfirm, onCancel }) {
+// options: { pieces, removedHint, onConfirm(payload) -> Promise, onCancel() }. removedHint: one
+// sentence on what becomes of removed pieces, added to the lead. Returns { element, model, focus() }.
+export function renderReview({ pieces, removedHint = '', onConfirm, onCancel }) {
   const model = createReviewModel(pieces);
   let page = 0;
   let busy = false;
@@ -65,6 +66,7 @@ export function renderReview({ pieces, onConfirm, onCancel }) {
   const next = h('button', { type: 'button', class: 'btn btn-quiet', text: t('data.pager.next') });
   const pager = h('nav', { class: 'pager', 'aria-label': t('data.pager.label') }, prev, pageLabel, next);
   const problem = h('p', { class: 'field-error', role: 'alert' });
+  const limit = h('p', { class: 'field-error review-limit', role: 'status', hidden: true });
   const cancel = h('button', { type: 'button', class: 'btn btn-quiet', text: t('data.review.cancel') });
   const confirm = h('button', { type: 'button', class: 'btn btn-primary' });
   const element = h(
@@ -73,6 +75,7 @@ export function renderReview({ pieces, onConfirm, onCancel }) {
     lead,
     list,
     pager,
+    limit,
     problem,
     h('footer', { class: 'dialog-actions' }, cancel, confirm)
   );
@@ -81,9 +84,16 @@ export function renderReview({ pieces, onConfirm, onCancel }) {
     const kept = model.payload().length;
     const n = model.count();
     const notes = t(n === 1 ? 'data.count.note_one' : 'data.count.note_many', { count: formatNumber(n) });
-    lead.textContent = n ? t('data.review.lead', { notes }) : t('data.review.none_left');
+    lead.textContent = n
+      ? [t('data.review.lead', { notes }), removedHint].filter(Boolean).join(' ')
+      : t('data.review.none_left');
     confirm.textContent = t('data.review.confirm', { count: formatNumber(kept) });
-    confirm.disabled = busy || kept === 0 || model.problems().length > 0;
+    const tooMany = kept > MAX_PIECES;
+    limit.hidden = !tooMany;
+    limit.textContent = tooMany
+      ? t('data.review.too_many', { count: formatNumber(kept), max: formatNumber(MAX_PIECES) })
+      : '';
+    confirm.disabled = busy || kept === 0 || tooMany || model.problems().length > 0;
     const pages = model.pages();
     pager.hidden = pages <= 1;
     const first = page * PAGE_SIZE + 1;

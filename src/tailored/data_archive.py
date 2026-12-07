@@ -215,15 +215,22 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
     """Append the archive's notes to the same topics and add its résumés as new documents.
 
     Refused as a whole (``ArchiveError``): not a zip, more than MAX_MEMBERS members, more than
-    MAX_TOTAL bytes, no manifest of this app. Skipped with a warning ``{"code", "name"}``: any
+    MAX_TOTAL bytes (on disk or unpacked), no manifest of this app. Skipped with a warning ``{"code", "name"}``: any
     other member that is unsafe, unknown, a link, too big, not text, or not a résumé.
     Notes already there (same text) and résumés already there (same title and content) are
     skipped, so importing the same file twice adds nothing.
     """
+    unreadable = ArchiveError("bad_archive", "This file is not a .zip archive that can be read")
+    try:
+        size = os.path.getsize(str(zip_path))
+    except OSError:
+        raise unreadable
+    if size > MAX_TOTAL:  # refused before zipfile reads anything
+        raise ArchiveError("archive_too_big", "The archive is bigger than 50 MB")
     try:
         zf = zipfile.ZipFile(str(zip_path))
     except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile, ValueError):
-        raise ArchiveError("bad_archive", "This file is not a .zip archive that can be read")
+        raise unreadable
     warnings: List[Dict[str, str]] = []
     note_items: List[Tuple[str, str, str]] = []
     doc_items: List[Tuple[str, str, Any]] = []
@@ -291,15 +298,17 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
     result = {"notes_added": 0, "notes_skipped": 0, "documents_added": 0, "documents_skipped": 0}
     today = date.today().isoformat()
     for key, name, text in note_items:
+        # The inbox keeps whole captured fields (up to MAX_INPUT), a topic notes of MAX_PIECE.
+        limit = notes.MAX_INPUT if key == notes.INBOX else notes.MAX_PIECE
         items = []
         for block in notes.parse(text, key, today):
-            if len(notes.clean_text(block["text"])) > notes.MAX_PIECE:
+            if len(notes.clean_text(block["text"])) > limit:
                 if {"code": "note_too_long", "name": name} not in warnings:
                     warnings.append({"code": "note_too_long", "name": name})
                 continue
             items.append((block["text"], "import"))
         try:
-            added = notes.append_many(profile_id, key, items)  # one write per file
+            added = notes.append_many(profile_id, key, items, limit=limit)  # one write per file
         except NotesError as exc:
             if exc.code != "topic_full":
                 raise

@@ -505,9 +505,17 @@ function eventText(event) {
     case 'notes_captured':
       return t('data.log.notes_captured', { source: d.source ? t(`data.source.${d.source}`) : '' });
     case 'data_exported':
-      return t('data.log.data_exported', { file: d.file || '', notes: n(d.notes), documents: n(d.documents) });
+      return t('data.log.data_exported', {
+        file: d.file || '',
+        notes: count(Number(d.notes) || 0, 'data.count.note'),
+        documents: count(Number(d.documents) || 0, 'data.count.resume'),
+      });
     case 'data_imported':
-      return t('data.log.data_imported', { file: d.file || '', notes: n(d.notes_added), documents: n(d.documents_added) });
+      return t('data.log.data_imported', {
+        file: d.file || '',
+        notes: count(Number(d.notes_added) || 0, 'data.count.note'),
+        documents: count(Number(d.documents_added) || 0, 'data.count.resume'),
+      });
     default:
       return t('data.log.profile_opened');
   }
@@ -864,11 +872,12 @@ async function sortInbox(ctx, reload) {
 function openNotesDialog({ ctx, reload, inbox = null }) {
   let text = inbox ? inbox.text : '';
   let box = null;
+  let stage = 'write'; // write | review
   const dialog = openDialog({
     title: inbox ? t('data.sort.title') : t('data.add.title'),
     wide: true,
-    // A stray Escape never throws away what the user typed.
-    canEscape: () => inbox !== null || !(box && box.isConnected && box.value.trim()),
+    // A stray Escape never throws away the review, nor what the user typed.
+    canEscape: () => stage !== 'review' && (inbox !== null || !(box && box.isConnected && box.value.trim())),
   });
 
   function finish(result) {
@@ -885,10 +894,12 @@ function openNotesDialog({ ctx, reload, inbox = null }) {
   }
 
   function review(pieces) {
+    stage = 'review';
     dialog.hold();
     dialog.setTitle(t('data.review.title'));
     const view = renderReview({
       pieces,
+      removedHint: inbox ? t('data.review.removed_inbox') : t('data.review.removed_add'),
       onCancel: () => write(),
       onConfirm: async (payload) => {
         let result;
@@ -905,6 +916,7 @@ function openNotesDialog({ ctx, reload, inbox = null }) {
   }
 
   function write(problem = '') {
+    stage = 'write';
     dialog.setTitle(inbox ? t('data.sort.title') : t('data.add.title'));
     box = h('textarea', {
       class: 'field add-box',

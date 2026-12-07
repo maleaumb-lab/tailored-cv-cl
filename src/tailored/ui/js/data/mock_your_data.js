@@ -204,6 +204,8 @@ export function installYourDataMock(api, env) {
   api.ai_prepare = (task, payload) => {
     if (task !== 'label_notes') return prepare(task, payload);
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return fail('bad_payload');
+    if (typeof payload.text !== 'string' || !payload.text.trim()) return fail('bad_payload');
+    if (payload.text.trim().length > MAX_INPUT) return fail('notes_too_long');
     const { mode } = aiState();
     if (mode === 'none') return fail('no_ai');
     const proposal = { id: uid(), profile_id: db.active, task, payload, status: 'pending', parsed: null };
@@ -302,12 +304,13 @@ export function installYourDataMock(api, env) {
         const errors = bad.map((n) => `Piece ${n} is not the text as you wrote it.`);
         return fail('bad_answer', errors.join('\n'), { pieces: bad, errors });
       }
-      proposal.status = 'accepted';
       const covered = items.map((p) => squash(p.text));
       const missing = split(proposal.payload.text).filter((p) => !covered.some((c) => c.includes(squash(p))));
       const pieces = items
         .map((p) => ({ text: p.text.trim(), topic: TOPICS.includes(p.topic) ? p.topic : 'other', left_out: false }))
         .concat(missing.map((p) => ({ text: p, topic: suggest(p), left_out: true })));
+      proposal.status = pieces.length > MAX_PIECES ? 'rejected' : 'accepted';
+      if (pieces.length > MAX_PIECES) return fail('too_many_pieces', `This text makes ${pieces.length} notes`);
       return ok({ pieces, left_out: missing.length });
     },
     notes_confirm(pieces, source, inboxIds = null) {
@@ -326,8 +329,10 @@ export function installYourDataMock(api, env) {
       let added = 0;
       let skipped = 0;
       const topics = new Set();
+      const used = new Set(); // inbox notes a confirmed piece comes from: only those leave the inbox
       for (const piece of pieces) {
         const origin = sorted.find((b) => squash(b.text).includes(squash(piece.text)));
+        if (origin) used.add(origin);
         if (append(db.active, piece.topic, piece.text, origin ? origin.source : source)) {
           added += 1;
           topics.add(piece.topic);
@@ -335,7 +340,7 @@ export function installYourDataMock(api, env) {
           skipped += 1;
         }
       }
-      notesOf(db.active)._inbox = inbox.filter((b) => !sorted.includes(b));
+      notesOf(db.active)._inbox = inbox.filter((b) => !used.has(b));
       if (pieces.length) log(db.active, 'notes_added', null, { added, skipped, source, topics: Array.from(topics).sort() });
       return ok({ added, skipped });
     },

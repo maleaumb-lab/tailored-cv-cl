@@ -299,8 +299,8 @@
   "data.log.ai_request": "Demande à l'IA : {task}",
   "data.log.notes_added": "Notes ajoutées à vos données : {added} nouvelles, {skipped} déjà présentes",
   "data.log.notes_captured": "Note gardée pour plus tard ({source})",
-  "data.log.data_exported": "Données téléchargées dans {file} ({notes} notes, {documents} CV)",
-  "data.log.data_imported": "Import de {file} ({notes} notes, {documents} CV ajoutés)",
+  "data.log.data_exported": "Données téléchargées dans {file} ({notes}, {documents})",
+  "data.log.data_imported": "Import de {file} : ajout de {notes} et de {documents}",
   "data.kind_filter.profile_opened": "Profil ouvert",
   "data.kind_filter.document_created": "Document créé",
   "data.kind_filter.document_saved": "Document enregistré",
@@ -389,5 +389,8 @@
   "data.import.warning.bad_document": "{name} ignoré : ce n'est pas un CV lisible par l'app.",
   "data.import.warning.photo_dropped": "{name} : importé sans sa photo, absente de ce profil.",
   "data.import.warning.note_too_long": "{name} : une note de plus de 5 000 caractères n'a pas été importée.",
-  "data.import.warning.topic_full": "{name} : le fichier du thème est plein (2 Mo), aucune de ses notes n'a été importée."
+  "data.import.warning.topic_full": "{name} : le fichier du thème est plein (2 Mo), aucune de ses notes n'a été importée.",
+  "data.review.too_many": "{count} notes, c'est plus que les {max} qu'on peut ajouter à la fois. Retirez-en, ou revenez en arrière pour ajouter le texte en deux fois.",
+  "data.review.removed_inbox": "Une note retirée reste dans la liste d'attente.",
+  "data.review.removed_add": "Une note retirée n'est pas enregistrée."
 }

@@ -127,7 +127,7 @@ globalThis.document = {
 };
 globalThis.Node = FakeNode;
 
-const { createReviewModel, renderReview, PAGE_SIZE, MAX_PIECE } = await import('../../src/tailored/ui/js/data/notes_review.js');
+const { createReviewModel, renderReview, PAGE_SIZE, MAX_PIECE, MAX_PIECES } = await import('../../src/tailored/ui/js/data/notes_review.js');
 const { paragraphs, renderNoteText } = await import('../../src/tailored/ui/js/data/md_view.js');
 
 const results = [];
@@ -254,6 +254,25 @@ await test('render: Back calls onCancel', () => {
   const footer = view.element.querySelectorAll('footer')[0];
   footer.querySelectorAll('button')[0].click();
   assert.equal(cancelled, true);
+});
+
+await test('render: above the 400-piece limit Confirm all is disabled and says why', () => {
+  const view = renderReview({ pieces: pieces(MAX_PIECES + 2), onConfirm: async () => {}, onCancel: () => {} });
+  const confirm = view.element.querySelector('.btn-primary');
+  const limit = view.element.querySelector('.review-limit');
+  assert.equal(confirm.disabled, true);
+  assert.equal(limit.hidden, false);
+  assert.ok(limit.textContent.includes('data.review.too_many'));
+  view.element.querySelectorAll('.review-remove')[0].click();
+  assert.equal(confirm.disabled, true);
+  view.element.querySelectorAll('.review-remove')[0].click();
+  assert.equal(confirm.disabled, false);
+  assert.equal(limit.hidden, true);
+});
+
+await test('render: the lead says what happens to removed pieces', () => {
+  const view = renderReview({ pieces: pieces(2), removedHint: 'Removed pieces stay in the inbox.', onConfirm: async () => {}, onCancel: () => {} });
+  assert.ok(view.element.querySelector('.review-lead').textContent.endsWith('Removed pieces stay in the inbox.'));
 });
 
 // ---------- note text ----------

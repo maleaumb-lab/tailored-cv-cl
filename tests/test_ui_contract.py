@@ -183,6 +183,22 @@ def test_your_data_keys_built_at_run_time_exist(en, fr):
     assert [k for k in activity.KINDS if "'%s'" % k not in view] == []
 
 
+def test_your_data_fix_round_strings(en, fr):
+    for lang in (en, fr):
+        # counts arrive already worded ("1 note", "3 notes"), never "{notes} notes"
+        for key in ("data.log.data_exported", "data.log.data_imported"):
+            assert "{notes}" in lang[key] and "{documents}" in lang[key]
+            assert "{notes} notes" not in lang[key] and "{documents} résumés" not in lang[key]
+            assert "{documents} CV" not in lang[key]
+        for key in ("data.review.too_many", "data.review.removed_inbox", "data.review.removed_add"):
+            assert key in lang
+    view = (DATA_JS / "your_data.js").read_text(encoding="utf-8")
+    assert "count(Number(d.notes) || 0, 'data.count.note')" in view
+    assert "count(Number(d.notes_added) || 0, 'data.count.note')" in view
+    # Escape never closes the dialog while the review list is shown
+    assert "stage !== 'review'" in view
+
+
 def test_notes_are_shown_as_text_only():
     md_view = (DATA_JS / "md_view.js").read_text(encoding="utf-8")
     assert "text: part" in md_view
