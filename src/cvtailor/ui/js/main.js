@@ -1,7 +1,7 @@
 // Entry point: boot, theme, language, sidebar, views and the profile picker.
 
 import { call } from './bridge.js';
-import { h, icon, initial } from './dom.js';
+import { brandMark, h, icon, initial } from './dom.js';
 import * as i18n from './i18n.js';
 import { leaveHome, renderHome } from './home.js';
 import { openPicker } from './picker.js';
@@ -113,6 +113,7 @@ function fillIcons() {
   for (const slot of document.querySelectorAll('[data-icon]')) {
     slot.replaceChildren(icon(slot.getAttribute('data-icon')));
   }
+  $('brand-mark').replaceChildren(brandMark());
 }
 
 // ---------- profiles ----------

@@ -2,7 +2,7 @@
 // sidebar chip. It closes only when a profile is opened (or created, which opens it).
 
 import { call } from './bridge.js';
-import { h, icon, initial, keepTabInside } from './dom.js';
+import { brandMark, h, icon, initial, keepTabInside } from './dom.js';
 import { errorText, relativeTime, t } from './i18n.js';
 
 // options: { root, appRoot, profiles, activeId, onOpened({profile, interrupted}), onProfilesChanged(list) }
@@ -50,7 +50,7 @@ export function openPicker(options) {
       'aria-labelledby': 'picker-title',
       'aria-describedby': 'picker-subtitle',
     },
-    h('header', { class: 'picker-head' }, h('span', { class: 'picker-mark' }, icon('mark')), title, subtitle),
+    h('header', { class: 'picker-head' }, h('span', { class: 'picker-mark', 'aria-hidden': 'true' }, brandMark()), title, subtitle),
     list,
     listError,
     createForm

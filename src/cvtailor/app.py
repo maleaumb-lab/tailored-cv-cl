@@ -15,7 +15,7 @@ UI_INDEX = Path(__file__).resolve().parent / "ui" / "index.html"
 # fetch() of the i18n files work.
 START_URL = str(UI_INDEX) + "#desktop"
 
-BACKGROUND = {"light": "#F5F7F6", "dark": "#101514"}
+BACKGROUND = {"light": "#F6F1E7", "dark": "#1E1712"}
 
 PREFERRED_SIZE = (1180, 780)
 MIN_SIZE = (900, 600)

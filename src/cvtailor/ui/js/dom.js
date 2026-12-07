@@ -14,7 +14,6 @@ const ICONS = {
   pencil: ['M4.5 19.5h4l10-10-4-4-10 10z', 'm13 7 4 4'],
   trash: ['M4.5 7h15', 'M9.5 7V4.5h5V7', 'M6.5 7l.8 12.5h9.4L17.5 7', 'M10 11v5', 'M14 11v5'],
   layers: ['M12 3.5 20.5 8 12 12.5 3.5 8z', 'm3.5 12 8.5 4.5 8.5-4.5', 'm3.5 16 8.5 4.5 8.5-4.5'],
-  mark: ['M7 4.5h7l3.5 3.5v11.5h-10.5z', 'M14 4.5V8h3.5', 'm9.5 14 1.8 1.8 3.5-3.6'],
   close: ['m6.5 6.5 11 11', 'm17.5 6.5-11 11'],
   copy: ['M9.5 8.5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z', 'M15.5 8.5v-3a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3'],
   check: ['m5 12.5 4.5 4.5 9.5-10'],
@@ -40,6 +39,47 @@ export function icon(name) {
     svg.appendChild(path);
   }
   return svg;
+}
+
+// The CV Tailor symbol, drawn in vector after the owner's icon: a cream page with a folded
+// corner and two text lines, a gold needle from lower left to upper right with its eye at the
+// top, and the thread looping down from the eye and running under the page to the left.
+// Coordinates follow the 1024 x 1024 icon artwork. Colours come from CSS: --mark-paper,
+// --mark-gold and --mark-knock (the colour behind the symbol, used for the thin gaps).
+// The parts carry classes (mark-page, mark-needle, mark-thread) so the opening screen can
+// animate them. `tile`: the view box of the whole app-icon tile, else of the symbol alone.
+const MARK_THREAD = 'M772 350C758 385 740 430 740 468C740 505 772 540 780 575C788 610 756 630 732 612C710 596 702 560 678 544C654 528 626 538 606 560C590 578 570 590 548 594L238 654';
+const MARK_NEEDLE = 'M538 582L753 331.1A24 24 0 0 1 787 364.9Z';
+const MARK_EYE = 'M754.5 356.5L772.9 338.1A5 5 0 0 1 780 345.1L761.6 363.5A5 5 0 0 1 754.5 356.5Z';
+
+function svgEl(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  for (const key of Object.keys(attrs)) el.setAttribute(key, attrs[key]);
+  for (const child of children) el.appendChild(child);
+  return el;
+}
+
+export function brandMark({ tile = false } = {}) {
+  return svgEl(
+    'svg',
+    { viewBox: tile ? '97 82 830 830' : '212 200 600 600', class: 'brand-mark', 'aria-hidden': 'true', focusable: 'false' },
+    svgEl(
+      'g',
+      { class: 'mark-page' },
+      svgEl('path', { class: 'mark-paper', d: 'M330 252H516V352Q516 388 552 388H648V703Q648 745 606 745H330Q288 745 288 703V294Q288 252 330 252Z' }),
+      svgEl('path', { class: 'mark-paper', d: 'M546 268L636 360H566Q546 360 546 340Z' }),
+      svgEl('path', { class: 'mark-line', d: 'M366 418H500' }),
+      svgEl('path', { class: 'mark-line', d: 'M366 470H452' })
+    ),
+    svgEl('path', { class: 'mark-thread-knock', d: MARK_THREAD }),
+    svgEl('path', { class: 'mark-thread', d: MARK_THREAD }),
+    svgEl(
+      'g',
+      { class: 'mark-needle' },
+      svgEl('path', { class: 'mark-needle-knock', d: MARK_NEEDLE }),
+      svgEl('path', { class: 'mark-needle-body', d: MARK_NEEDLE + MARK_EYE })
+    )
+  );
 }
 
 // h('button', {class: 'btn', type: 'button', text: 'Save', on: {click: fn}}, ...children)

@@ -59,8 +59,9 @@ export async function copyText(text) {
   return done;
 }
 
-// A button that copies getText() and says "Copied" for a moment. onFail runs when copying failed.
-function copyButton({ label, getText, onFail }) {
+// A button that copies getText() and says "Copied" for a moment. onFail runs when copying failed,
+// onDone when it worked.
+function copyButton({ label, getText, onFail, onDone }) {
   const text = h('span', { text: label });
   const glyph = h('span', { class: 'btn-glyph', 'aria-hidden': 'true' }, icon('copy'));
   const button = h('button', { type: 'button', class: 'btn' }, glyph, text);
@@ -72,6 +73,7 @@ function copyButton({ label, getText, onFail }) {
       if (onFail) onFail();
       return;
     }
+    if (onDone) onDone();
     clearTimeout(timer);
     button.classList.add('is-done');
     glyph.replaceChildren(icon('check'));
@@ -244,6 +246,15 @@ export function openAiPanel({ task, payload, onResult }) {
   }
 
   function showCopyPaste() {
+    // The step to do now is marked (in copper): copy, then open, then paste.
+    let steps = [];
+    const markStep = (n) =>
+      steps.forEach((li, i) => {
+        li.classList.toggle('is-current', i === n - 1);
+        if (i === n - 1) li.setAttribute('aria-current', 'step');
+        else li.removeAttribute('aria-current');
+      });
+
     // Step 1: copy the request. If copying fails, the request appears selected for Command + C.
     const requestText = h('textarea', {
       class: 'field request-text',
@@ -256,6 +267,7 @@ export function openAiPanel({ task, payload, onResult }) {
     const copyRequest = copyButton({
       label: t('ai.paste.copy'),
       getText: () => prepared.prompt,
+      onDone: () => markStep(2),
       onFail() {
         requestText.hidden = false;
         copyError.textContent = t('ai.paste.copy_failed');
@@ -274,6 +286,7 @@ export function openAiPanel({ task, payload, onResult }) {
           class: 'btn',
           on: {
             click: async () => {
+              markStep(3);
               openError.textContent = '';
               try {
                 await call('open_external', target);
@@ -299,6 +312,7 @@ export function openAiPanel({ task, payload, onResult }) {
     const problem = h('div', { class: 'paste-problem', id: 'ai-paste-problem', role: 'alert', hidden: true });
     const check = h('button', { type: 'submit', class: 'btn btn-primary', text: t('ai.paste.check'), props: { disabled: true } });
     pasteBox.addEventListener('input', () => {
+      if (pasteBox.value.trim()) markStep(3);
       check.disabled = busy || !pasteBox.value.trim();
     });
 
@@ -384,6 +398,25 @@ export function openAiPanel({ task, payload, onResult }) {
       if (!closed) finish(result.value);
     });
 
+    steps = [
+      step(
+        1,
+        t('ai.paste.step1'),
+        t('ai.paste.step1_hint'),
+        h('div', { class: 'step-actions' }, copyRequest.button, copyRequest.live),
+        copyError,
+        requestText
+      ),
+      step(
+        2,
+        t('ai.paste.step2'),
+        t('ai.paste.step2_hint'),
+        h('div', { class: 'step-actions' }, openButton('claude', 'ai.paste.open_claude'), openButton('chatgpt', 'ai.paste.open_chatgpt')),
+        openError
+      ),
+      step(3, t('ai.paste.step3'), t('ai.paste.step3_hint'), form),
+    ];
+    markStep(1);
     show(
       h(
         'p',
@@ -391,26 +424,7 @@ export function openAiPanel({ task, payload, onResult }) {
         h('span', { class: 'paste-stage-dot', 'aria-hidden': 'true' }),
         h('span', { text: t('ai.stage.waiting_paste') })
       ),
-      h(
-        'ol',
-        { class: 'steps' },
-        step(
-          1,
-          t('ai.paste.step1'),
-          t('ai.paste.step1_hint'),
-          h('div', { class: 'step-actions' }, copyRequest.button, copyRequest.live),
-          copyError,
-          requestText
-        ),
-        step(
-          2,
-          t('ai.paste.step2'),
-          t('ai.paste.step2_hint'),
-          h('div', { class: 'step-actions' }, openButton('claude', 'ai.paste.open_claude'), openButton('chatgpt', 'ai.paste.open_chatgpt')),
-          openError
-        ),
-        step(3, t('ai.paste.step3'), t('ai.paste.step3_hint'), form)
-      )
+      h('ol', { class: 'steps' }, steps)
     );
     copyRequest.button.focus();
   }
