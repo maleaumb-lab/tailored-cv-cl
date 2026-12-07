@@ -363,6 +363,26 @@ def test_reserve_export_path_creates_the_file_and_skips_taken_names(data_dir):
     assert first.read_bytes() == b"" and second.read_bytes() == b""
 
 
+@pytest.mark.parametrize("predicted, warned", [(3, True), (2, False), (None, False)])
+def test_export_warns_when_the_printed_pages_differ_from_the_prediction(api, conn, monkeypatch, caplog, predicted, warned):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def export_page(html_path, out_path, report=None, **kw):
+        if report is not None and predicted is not None:
+            report["predicted_pages"] = predicted
+        write_pdf(out_path, 2)
+        return Path(out_path)
+
+    monkeypatch.setattr(pdf_export, "export_page", export_page)
+    with caplog.at_level("WARNING", logger="tailored.api"):
+        assert ok(api.document_export_pdf(doc["id"]))["pages"] == 2  # never fails the export
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and r.name == "tailored.api"]
+    assert bool(warnings) is warned
+    if warned:
+        assert "predicted 3" in warnings[0].getMessage() and "printed 2" in warnings[0].getMessage()
+
+
 def test_export_reveals_the_file_unless_told_not_to(api, conn, fake_export, monkeypatch):
     pid = open_profile(api)
     doc = make_doc(conn, pid)
@@ -390,13 +410,16 @@ def test_reveal_failure_does_not_fail_the_export(api, conn, fake_export, monkeyp
 # ---------- the print page hand-off (pdf_export) ----------
 
 class FakeWindow:
-    def __init__(self, answers):
+    def __init__(self, answers, print_pages=None):
         self.answers = list(answers)
+        self.print_pages = print_pages
         self.destroyed = False
         self.events = type("E", (), {"loaded": threading.Event()})()
         self.events.loaded.set()
 
     def evaluate_js(self, script):
+        if script == pdf_export.PRINT_PAGES_SCRIPT:
+            return self.print_pages
         assert "__tailoredPrintReady" in script
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
@@ -446,6 +469,19 @@ def test_export_page_opens_a_hidden_window_with_the_bridge(monkeypatch, tmp_path
     assert created["hidden"] is True and created["js_api"] is marker
     assert window.destroyed
     assert not pdf_export._EXPORT_LOCK.locked()
+
+
+@pytest.mark.parametrize("answer, expected", [(2, 2), (None, None), ("2", None), (True, None), (0, None)])
+def test_export_page_reports_the_pages_the_print_page_predicted(monkeypatch, tmp_path, answer, expected):
+    import webview
+
+    window = FakeWindow(["ready"], print_pages=answer)
+    monkeypatch.setattr(pdf_export, "_loop_running", lambda: True)
+    monkeypatch.setattr(webview, "create_window", lambda title, url, **kw: window)
+    monkeypatch.setattr(pdf_export, "_export_pdf", lambda win, out, paper, timeout: (write_pdf(out, 1), Path(out))[1])
+    report = {}
+    pdf_export.export_page(doc_export.PRINT_PAGE, tmp_path / "x.pdf", wait_ready=True, report=report)
+    assert report == {"predicted_pages": expected}
 
 
 def test_export_page_keeps_an_unexpected_error_detail_out_of_the_message(monkeypatch, tmp_path, caplog):

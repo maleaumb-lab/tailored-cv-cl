@@ -233,6 +233,17 @@ READY_SCRIPT = (
     "(window.__tailoredPrintReady === true ? 'ready' : ''))"
 )
 READY_POLL = 0.1
+# The page count the print page predicted (render.layoutPages), read before the window closes.
+PRINT_PAGES_SCRIPT = "window.__tailoredPrintPages"
+
+
+def predicted_pages(window: Any) -> Optional[int]:
+    """The print page's own page count, or None when it gave none (never fails the export)."""
+    try:
+        value = window.evaluate_js(PRINT_PAGES_SCRIPT)
+    except Exception:
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
 def wait_until_ready(window: Any, timeout: float = DEFAULT_TIMEOUT, poll: float = READY_POLL) -> None:
@@ -259,13 +270,15 @@ def export_page(
     wait_ready: bool = False,
     paper: str = "A4",
     timeout: float = DEFAULT_TIMEOUT,
+    report: Optional[Dict[str, Any]] = None,
 ) -> Path:
     """Open ``html_path`` + ``query`` in a hidden window, export it to ``out_path``, close it.
 
     ``js_api`` is given to the hidden window as its bridge (window.pywebview.api). With
     ``wait_ready`` the export waits up to ``timeout`` for the page's ready flag (see
-    READY_SCRIPT) after it has loaded. One export at a time: the whole run, window included,
-    holds the export lock.
+    READY_SCRIPT) after it has loaded, and a ``report`` dict gets ``predicted_pages``: the
+    page count the page predicted (PRINT_PAGES_SCRIPT), or None. One export at a time: the
+    whole run, window included, holds the export lock.
 
     Inside the app (GUI loop running) call it from a worker thread. Outside the app (command
     line) call it from the main thread: it starts the GUI loop for the export and returns
@@ -286,6 +299,8 @@ def export_page(
                 raise ExportError("timeout", "The page to export did not load in time.")
             if wait_ready:
                 wait_until_ready(window, timeout)
+                if report is not None:
+                    report["predicted_pages"] = predicted_pages(window)
             outcome["path"] = _export_pdf(window, out_path, paper, timeout)
         except ExportError as exc:
             outcome["error"] = exc
