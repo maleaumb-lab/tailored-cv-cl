@@ -1,21 +1,19 @@
 // The built-in résumé templates and what each section type shows.
 //
-// A template is data: its key, the i18n key of its name, its layout and its accent colour.
-// The look itself lives in css/doc.css under .doc-tpl-<key>; the accent is the sheet's
-// --doc-accent variable there (Classic library green, Modern deep oak).
+// A template is data: its key, the i18n key of its name and its layout. The look itself,
+// colours included, lives only in css/doc.css under .doc-tpl-<key> (the accent is the
+// sheet's --doc-accent variable there: Classic library green, Modern deep oak).
 
 const TEMPLATES = [
   {
     key: 'classic',
     nameKey: 'doc.template.classic',
     layout: 'single', // header, then every section in one column
-    accent: '#1F3D2F',
   },
   {
     key: 'modern',
     nameKey: 'doc.template.modern',
     layout: 'sidebar', // a narrow tinted side column and a wide main column
-    accent: '#5A3E28',
     // Section types shown in the side column, after the photo and contacts; every other
     // type goes in the main column, under the name.
     sideTypes: ['skills', 'languages', 'interests'],

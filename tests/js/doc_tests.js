@@ -100,6 +100,35 @@ test('inline: round trip for well-formed input', () => {
   }
 });
 
+test('inline: an italic around a bold, and a bold around an italic', () => {
+  let nodes = inline.toNodes('*a **b** c* d');
+  assertEqual(tags(nodes), ['em', '#text']);
+  assertEqual(tags(Array.from(nodes[0].childNodes)), ['#text', 'strong', '#text']);
+  nodes = inline.toNodes('**a *b* c** d *e*');
+  assertEqual(tags(nodes), ['strong', '#text', 'em']);
+  assertEqual(tags(Array.from(nodes[0].childNodes)), ['#text', 'em', '#text']);
+  nodes = inline.toNodes('*a **b c* d');
+  assertEqual(tags(nodes), ['em', '#text']);
+  assertEqual(nodes[0].textContent, 'a **b c');
+});
+
+test('inline: many unbalanced markers parse quickly and stay as text', () => {
+  const text = '*a **b '.repeat(Math.ceil(2000 / 7)).slice(0, 2000);
+  inline.toNodes(text); // warm up
+  const started = performance.now();
+  const nodes = inline.toNodes(text);
+  const took = performance.now() - started;
+  assert(took < 50, `2,000 characters took ${took.toFixed(1)} ms`);
+  assertEqual(wrap(nodes).textContent.length > 0, true);
+  for (const unit of ['**a *b ', '[a *b **c ', '***a ']) {
+    const many = unit.repeat(Math.ceil(2000 / unit.length)).slice(0, 2000);
+    const t0 = performance.now();
+    inline.toNodes(many);
+    const spent = performance.now() - t0;
+    assert(spent < 50, `${JSON.stringify(unit)} x2000 chars took ${spent.toFixed(1)} ms`);
+  }
+});
+
 test('inline: fromNode reads b, i and a[href], keeps other text, drops scripts', () => {
   const div = document.createElement('div');
   const b = document.createElement('b');
@@ -143,6 +172,18 @@ test('templates: get falls back to classic', () => {
   assertEqual(templates.get('modern').key, 'modern');
   assertEqual(templates.get('nope').key, 'classic');
   assertEqual(templates.get(undefined).key, 'classic');
+});
+
+test('templates: the accent colour has one source, doc.css', () => {
+  const stage = document.getElementById('stage');
+  for (const { key } of templates.list()) {
+    assertEqual(templates.get(key).accent, undefined, `no accent copy in templates.js (${key})`);
+    stage.textContent = '';
+    const sheet = render.renderDocument(copy(sample), key, { editable: false, showHidden: false });
+    stage.appendChild(sheet);
+    assert(/^#[0-9A-F]{6}$/i.test(getComputedStyle(sheet).getPropertyValue('--doc-accent').trim()), `--doc-accent for ${key}`);
+  }
+  stage.textContent = '';
 });
 
 // ---------- render ----------
