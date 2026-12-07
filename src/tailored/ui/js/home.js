@@ -6,6 +6,7 @@ import { h, icon } from './dom.js';
 import { errorText, language, t } from './i18n.js';
 import { openAiPanel } from './ai_panel.js';
 import { createProgress, watchTask } from './progress.js';
+import { sourceZones } from './home_sources.js';
 
 const CONNECT_POLL_MS = 3000;
 const CONNECT_POLL_FOR_MS = 120000;
@@ -191,86 +192,10 @@ function banner(ctx) {
   );
 }
 
-// ---------- (b) import zones ----------
+// ---------- (b) import zones (home_sources.js) ----------
 
 function documents() {
-  const holder = h('div', { class: 'zones' });
-  const zones = [
-    { kind: 'resume', icon: 'resume', label: t('home.zone_resume'), title: t('home.import_resume') },
-    { kind: 'letter', icon: 'letter', label: t('home.zone_letter'), title: t('home.import_letter') },
-  ];
-
-  function showZones(focusKind) {
-    holder.classList.remove('is-focused');
-    holder.replaceChildren(...zones.map(zone));
-    if (focusKind) {
-      const target = holder.querySelector(`[data-kind="${focusKind}"]`);
-      if (target) target.focus();
-    }
-  }
-
-  function zone(info) {
-    let depth = 0; // dragenter/dragleave also fire for children
-    const button = h(
-      'button',
-      { type: 'button', class: 'dropzone', dataset: { kind: info.kind } },
-      h('span', { class: 'dropzone-icon', 'aria-hidden': 'true' }, icon(info.icon), h('span', { class: 'dropzone-badge' }, icon('upload'))),
-      h('span', { class: 'dropzone-title', text: info.label }),
-      h('span', { class: 'dropzone-hint', text: t('home.zone_hint') }),
-      h('span', { class: 'dropzone-formats', text: t('home.zone_formats') })
-    );
-    button.addEventListener('click', () => showPanel(info));
-    button.addEventListener('dragenter', (event) => {
-      event.preventDefault();
-      depth += 1;
-      button.classList.add('is-over');
-    });
-    button.addEventListener('dragover', (event) => {
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
-    });
-    button.addEventListener('dragleave', () => {
-      depth = Math.max(0, depth - 1);
-      if (!depth) button.classList.remove('is-over');
-    });
-    button.addEventListener('drop', (event) => {
-      event.preventDefault(); // files are not read in this version
-      depth = 0;
-      button.classList.remove('is-over');
-      showPanel(info);
-    });
-    return button;
-  }
-
-  function showPanel(info) {
-    const back = h('button', { type: 'button', class: 'btn btn-quiet back-btn' }, icon('back'), h('span', { text: t('home.back') }));
-    back.addEventListener('click', () => showZones(info.kind));
-    const heading = h('h3', { class: 'import-title', tabindex: '-1', text: info.title });
-    const panel = h(
-      'div',
-      { class: 'card import-panel' },
-      back,
-      h(
-        'div',
-        { class: 'import-main' },
-        h('span', { class: 'dropzone-icon', 'aria-hidden': 'true' }, icon(info.icon)),
-        heading,
-        h('p', { class: 'import-text', text: t('home.import_later') })
-      )
-    );
-    panel.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        showZones(info.kind);
-      }
-    });
-    holder.classList.add('is-focused');
-    holder.replaceChildren(panel);
-    heading.focus();
-  }
-
-  showZones(null);
-  return block(t('home.documents'), holder);
+  return block(t('home.documents'), sourceZones());
 }
 
 // ---------- (c) AI connection test ----------
