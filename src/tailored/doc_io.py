@@ -80,7 +80,7 @@ def _read_json(path: str) -> Any:
         raise CliError("%s is not UTF-8 text" % path)
     try:
         return json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:  # RecursionError: nested too deeply
         raise CliError("%s is not valid JSON: %s" % (path, exc))
 
 

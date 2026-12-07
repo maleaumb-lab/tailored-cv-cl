@@ -364,6 +364,26 @@ def test_repair_keeps_valid_photo_and_blanks_unsafe_one():
     assert content.repair(clone(doc))[0]["header"]["photo"] is None
 
 
+def test_validate_rejects_id_and_photo_with_a_trailing_newline():
+    doc = minimal()
+    doc["sections"][0]["id"] = "abc\n"
+    doc["header"]["photo"] = "x.png\n"
+    errors = content.validate(doc)
+    assert any(e.startswith("sections[0].id:") for e in errors), errors
+    assert any(e.startswith("header.photo:") for e in errors), errors
+
+
+def test_repair_replaces_id_and_drops_photo_with_a_trailing_newline():
+    doc = minimal()
+    doc["sections"][0]["id"] = "abc\n"
+    doc["header"]["photo"] = "x.png\n"
+    fixed, notes = content.repair(doc)
+    assert content.validate(fixed) == []
+    assert fixed["sections"][0]["id"] != "abc\n" and "\n" not in fixed["sections"][0]["id"]
+    assert fixed["header"]["photo"] is None
+    assert notes
+
+
 def test_repair_contact_unknown_type_becomes_other():
     doc = minimal()
     doc["header"]["contacts"] = [{"id": "c1", "type": "fax", "label": "x"}]

@@ -121,7 +121,7 @@ def _load(stored: str) -> Tuple[Dict[str, Any], List[str]]:
     try:
         value = json.loads(stored)
         return content_model.repair(value)
-    except (ValueError, ContentError) as exc:
+    except (ValueError, RecursionError, ContentError) as exc:  # Recursion: nested too deeply
         raise DocumentError("invalid_content", "The stored content cannot be read: %s" % exc)
 
 

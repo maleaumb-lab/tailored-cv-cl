@@ -100,7 +100,8 @@ def test_import_repairs_old_content_and_says_so(conn, profile, tmp_path, capsys)
 
 @pytest.mark.parametrize(
     "text",
-    ["not json", "[]", '"x"', '{"no": "sections"}', ""],
+    ["not json", "[]", '"x"', '{"no": "sections"}', "", "[" * 100000],
+    ids=["not-json", "list", "string", "no-sections", "empty", "too-deep"],
 )
 def test_import_of_unusable_file_exits_1_and_creates_nothing(conn, profile, tmp_path, capsys, text):
     bad = tmp_path / "bad.json"

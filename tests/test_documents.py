@@ -169,7 +169,7 @@ def test_get_repairs_old_content_and_reports_notes(conn, pid):
 
 def test_get_unreadable_content_is_a_clear_error(conn, pid):
     created = make(conn, pid)
-    for stored in ("{not json", "[]", '"text"', '{"sections": 3}'):
+    for stored in ("{not json", "[]", '"text"', '{"sections": 3}', "[" * 100000):
         conn.execute(
             "UPDATE documents SET content_json = ? WHERE id = ?", (stored, created["id"])
         )

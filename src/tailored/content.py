@@ -40,9 +40,10 @@ BULLET_KEYS = ("id", "text")
 ENTRY_TITLE_FIELDS = ("title", "organisation", "place", "start", "end")
 ENTRY_TEXT_FIELDS = ("link", "text")
 
-_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+# Both patterns end in \Z, not $: "$" also matches before a trailing newline.
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}\Z")
 # A photo is a bare file name inside the profile's photos folder: no folders, not hidden.
-_PHOTO_RE = re.compile(r"^[^/\\\x00-\x1f.][^/\\\x00-\x1f]{0,%d}$" % (MAX_TITLE - 1))
+_PHOTO_RE = re.compile(r"^[^/\\\x00-\x1f.][^/\\\x00-\x1f]{0,%d}\Z" % (MAX_TITLE - 1))
 
 DEFAULT_TITLES = {
     "en": {
