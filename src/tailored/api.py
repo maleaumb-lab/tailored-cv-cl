@@ -636,19 +636,24 @@ class Api:
         with db.LOCK:
             profile_id = self._profile_id()
             doc = documents.get(self._conn, profile_id, document_id)
-        out = doc_export.export_path(profile_id, doc["title"], datetime.now())
         query = "?%s#desktop" % urlencode({"doc": doc["id"], "template": doc["template"]})
         try:
-            pdf_export.export_page(doc_export.PRINT_PAGE, out, query=query, js_api=self, wait_ready=True)
-            pages = pdf_export.measure(out)["pages"]
-        except Exception as exc:
-            if not isinstance(exc, pdf_export.ExportError):
-                log.exception("Document PDF export failed")
-            try:
-                out.unlink()  # no half-written file left in exports/
-            except OSError:
-                pass
+            # The file name is reserved before printing; a failure removes only this export's file.
+            report: Dict[str, Any] = {}
+            with doc_export.reserved_export(profile_id, doc["title"], datetime.now()) as (out, printed):
+                pdf_export.export_page(
+                    doc_export.PRINT_PAGE, printed, query=query, js_api=self, wait_ready=True, report=report
+                )
+                pages = pdf_export.measure(printed)["pages"]
+        except pdf_export.ExportError as exc:
             raise ApiError("export_failed", "The PDF could not be made: %s" % exc)
+        except Exception:
+            log.exception("Document PDF export failed")  # the detail can hold a file path: log only
+            raise ApiError("export_failed", "The PDF could not be made.")
+        predicted = report.get("predicted_pages")
+        if predicted is not None and predicted != pages:
+            # The screen's page guides (and Modern's tint) follow the prediction: say so in the log.
+            log.warning("PDF export: the print page predicted %d pages, printed %d", predicted, pages)
         doc_export.reveal(out)
         return {"path": str(out), "pages": pages}
 

@@ -22,50 +22,40 @@ export function isSafeUrl(url) {
 
 const isSpace = (ch) => ch === undefined || /\s/.test(ch);
 
-function runLength(text, at) {
-  let n = 0;
-  while (text[at + n] === '*') n += 1;
-  return n;
-}
-
-// Index of the "**" that closes a bold opened just before `from`, or -1.
-function closeBold(text, from) {
-  if (isSpace(text[from])) return -1;
-  let j = from + 1;
-  while (j < text.length) {
-    if (text[j] === '*') {
-      const run = runLength(text, j);
-      if (run >= 2 && !isSpace(text[j - 1])) return run === 3 ? j + 1 : j;
-      j += run;
-    } else {
-      j += 1;
-    }
+// Where each marker closes, for every position of one text, computed once from the end
+// (linear), so many unbalanced markers never make the parser rescan the rest of the text.
+//   run[p]: the number of '*' from p on.
+//   bold[p] / italic[p]: the close found by scanning from p (see closeBold / closeItalic).
+function closers(text) {
+  const n = text.length;
+  const run = new Int32Array(n + 3);
+  const bold = new Int32Array(n + 3).fill(-1);
+  const italic = new Int32Array(n + 3).fill(-1);
+  for (let p = n - 1; p >= 0; p -= 1) run[p] = text[p] === '*' ? run[p + 1] + 1 : 0;
+  for (let p = n - 1; p >= 0; p -= 1) {
+    const r = run[p];
+    if (r === 0) bold[p] = bold[p + 1];
+    else if (r >= 2 && !isSpace(text[p - 1])) bold[p] = r === 3 ? p + 1 : p;
+    else bold[p] = bold[p + r];
   }
-  return -1;
-}
-
-// Index of the "*" that closes an italic opened just before `from`, or -1.
-// A bold inside the italic is skipped as a whole.
-function closeItalic(text, from) {
-  if (isSpace(text[from])) return -1;
-  let j = from + 1;
-  while (j < text.length) {
-    if (text[j] !== '*') {
-      j += 1;
-      continue;
-    }
-    const run = runLength(text, j);
-    if (run === 1 || run === 3) {
-      if (!isSpace(text[j - 1])) return j;
-      j += run;
-    } else if (run === 2) {
-      const end = closeBold(text, j + 2);
-      j = end < 0 ? j + 2 : end + 2;
-    } else {
-      j += run;
-    }
+  const closeBoldAt = (from) => (isSpace(text[from]) ? -1 : bold[from + 1]);
+  for (let p = n - 1; p >= 0; p -= 1) {
+    const r = run[p];
+    if (r === 0) italic[p] = italic[p + 1];
+    else if (r === 1 || r === 3) italic[p] = isSpace(text[p - 1]) ? italic[p + r] : p;
+    else if (r === 2) {
+      // A bold inside the italic is skipped as a whole.
+      const end = closeBoldAt(p + 2);
+      italic[p] = italic[end < 0 ? p + 2 : end + 2];
+    } else italic[p] = italic[p + r];
   }
-  return -1;
+  return {
+    run: (at) => run[at],
+    // Index of the "**" that closes a bold opened just before `from`, or -1.
+    closeBold: closeBoldAt,
+    // Index of the "*" that closes an italic opened just before `from`, or -1.
+    closeItalic: (from) => (isSpace(text[from]) ? -1 : italic[from + 1]),
+  };
 }
 
 // {label, url, end} for a [label](url) starting at `at`, or null.
@@ -99,6 +89,7 @@ function matchLink(text, at) {
 }
 
 function parse(text, allowLinks) {
+  let marks = null; // computed on the first '*'
   const out = [];
   let buffer = '';
   const flush = () => {
@@ -122,9 +113,10 @@ function parse(text, allowLinks) {
       }
     }
     if (ch === '*') {
-      const run = runLength(text, i);
+      if (!marks) marks = closers(text);
+      const run = marks.run(i);
       if (run >= 2) {
-        const end = closeBold(text, i + 2);
+        const end = marks.closeBold(i + 2);
         if (end > 0) {
           flush();
           const strong = document.createElement('strong');
@@ -134,7 +126,7 @@ function parse(text, allowLinks) {
           continue;
         }
       } else {
-        const end = closeItalic(text, i + 1);
+        const end = marks.closeItalic(i + 1);
         if (end > 0) {
           flush();
           const em = document.createElement('em');

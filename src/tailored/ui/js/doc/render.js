@@ -24,10 +24,12 @@
 //   (see the function: replaces, places, moves or removes one section, or the header).
 //
 // layoutPages(sheet) -> {pages}: the sheet must be in the page. Moves each unbreakable block
-//   (an entry, a section title with its first entry, the header) that would cross a page edge
-//   to the next page, as the printed PDF does, sizes the sheet to whole A4 pages and draws the
-//   page-break guides. Call it after rendering and after edits (debounced); it starts over
-//   each time.
+//   (.doc-keep: the header; an entry's lead, that is its heading lines with its paragraph or,
+//   without one, its first bullet, plus the section title for a section's first entry; each
+//   other bullet; a whole compact entry) that would cross a page edge to the next page, as
+//   the printed PDF does, sizes the sheet to whole A4 pages and draws the page-break guides.
+//   A page may break between an entry's bullets. Call it after rendering and after edits
+//   (debounced); it starts over each time.
 // fitToWidth(sheet, containerWidth) -> scale: draws the sheet at the largest scale <= 1 that
 //   fits the width (CSS transform) and makes its layout box follow, so the parent's height
 //   is the drawn height.
@@ -186,15 +188,19 @@ function tagList(entry, base, ctx) {
 }
 
 // An empty bullet is left out when reading (no stray dot) and kept, with a placeholder, when editing.
-function bulletList(entry, base, ctx) {
-  const items = entry.bullets
+// A bullet never breaks across pages.
+function bulletItems(entry, base, ctx) {
+  return entry.bullets
     .map((bullet) => {
       const li = field('li', 'doc-bullet doc-keep', `${base}.bullets.${bullet.id}.text`, 'text', bullet.text, ctx, 'doc.field.bullet', true);
       if (li) li.dataset.id = bullet.id;
       return li;
     })
     .filter(Boolean);
-  return items.length ? h('ul', { class: 'doc-bullets' }, items) : null;
+}
+
+function bulletList(items, className = 'doc-bullets') {
+  return items.length ? h('ul', { class: className }, items) : null;
 }
 
 function renderEntry(section, entry, ctx) {
@@ -204,18 +210,29 @@ function renderEntry(section, entry, ctx) {
   const has = (key) => (Array.isArray(entry[key]) ? entry[key].length > 0 : Boolean(entry[key]));
   const show = (key) => has(key) || (ctx.editable && fields.includes(key));
   const compact = templates.COMPACT_TYPES.includes(section.type);
+  // A compact entry is one unbreakable line; a longer one may break between its bullets.
   const el = h('article', {
-    class: `doc-entry doc-keep${compact ? ' doc-compact' : ''}${entry.visible ? '' : ' is-hidden'}`,
+    class: `doc-entry${compact ? ' doc-keep doc-compact' : ''}${entry.visible ? '' : ' is-hidden'}`,
     'data-id': entry.id,
   });
   const text = show('text') ? field(compact ? 'span' : 'div', 'doc-entry-text', `${base}.text`, 'text', entry.text, ctx, 'doc.field.text', true) : null;
   if (compact) {
     const title = show('title') ? field('span', 'doc-entry-title', `${base}.title`, 'title', entry.title, ctx, 'doc.field.title') : null;
-    el.append(...[title, text, tagList(entry, base, ctx), bulletList(entry, base, ctx)].filter(Boolean));
+    el.append(...[title, text, tagList(entry, base, ctx), bulletList(bulletItems(entry, base, ctx))].filter(Boolean));
     return el;
   }
   const linkField = ctx.editable && show('link') ? field('div', 'doc-entry-link', `${base}.link`, 'link', entry.link, ctx, 'doc.field.link') : null;
-  el.append(...[entryHead(entry, base, show, ctx), linkField, text, tagList(entry, base, ctx), bulletList(entry, base, ctx)].filter(Boolean));
+  // The lead never breaks: the heading lines travel with the paragraph or, without one, with
+  // the first bullet. The other bullets follow, each its own unit. (An empty paragraph shown
+  // only for editing does not count, so the page breaks match the printed ones.)
+  const bullets = bulletItems(entry, base, ctx);
+  const first = entry.text ? [] : bullets.splice(0, 1);
+  const lead = h(
+    'div',
+    { class: 'doc-entry-lead doc-keep' },
+    [entryHead(entry, base, show, ctx), linkField, text, tagList(entry, base, ctx), bulletList(first)].filter(Boolean)
+  );
+  el.append(...[lead, bulletList(bullets, first.length ? 'doc-bullets doc-bullets-more' : 'doc-bullets')].filter(Boolean));
   return el;
 }
 
@@ -228,9 +245,18 @@ function renderSection(section, ctx) {
   });
   const title = field('h2', 'doc-section-title', `sections.${section.id}.title`, 'title', section.title, ctx, 'doc.field.section_title');
   const entries = section.entries.map((entry) => renderEntry(section, entry, ctx)).filter(Boolean);
-  // The title travels with the first entry: never alone at the bottom of a page.
-  const start = h('div', { class: 'doc-section-start doc-keep' }, title, entries.shift() || null);
-  el.append(start, ...entries);
+  // The title travels with the first entry, never alone at the bottom of a page: inside the
+  // entry's lead, or with the whole entry when it is compact (or when there is none).
+  const lead = entries.length ? entries[0].querySelector('.doc-entry-lead') : null;
+  if (lead) {
+    if (title) {
+      lead.prepend(title);
+      lead.classList.add('doc-section-start');
+    }
+    el.append(...entries);
+  } else {
+    el.append(h('div', { class: 'doc-section-start doc-keep' }, title, entries.shift() || null), ...entries);
+  }
   return el;
 }
 
@@ -348,6 +374,14 @@ function applyScaleMargins(sheet) {
   sheet.style.marginBottom = scale < 1 ? `${-(1 - scale) * sheet.offsetHeight}px` : '';
 }
 
+// The pages a column fills when it ends at `bottom` (from the first page's top margin). A
+// column whose box reaches into a page's bottom margin spills onto the next page in print,
+// even when that is only padding, so that page counts too.
+function pagesFilled(bottom, stride, usable) {
+  const page = Math.floor(Math.max(0, bottom) / stride);
+  return bottom - page * stride > usable + 1 ? page + 2 : page + 1;
+}
+
 export function layoutPages(sheet) {
   for (const el of sheet.querySelectorAll('[data-pushed]')) {
     el.style.marginTop = '';
@@ -367,7 +401,7 @@ export function layoutPages(sheet) {
   }
 
   const pushes = [];
-  let end = 0;
+  let pages = 1;
   for (const flow of sheet.querySelectorAll('.doc-flow')) {
     let shift = 0;
     const place = (units) => {
@@ -388,14 +422,13 @@ export function layoutPages(sheet) {
     };
     place(Array.from(flow.querySelectorAll('.doc-keep')).filter((el) => !keepAncestor(el, flow)));
     const r = flow.getBoundingClientRect();
-    end = Math.max(end, (r.bottom - origin) / scale + shift);
+    pages = Math.max(pages, pagesFilled((r.bottom - origin) / scale + shift, stride, usable));
   }
   for (const [unit, push] of pushes) {
     unit.style.marginTop = `${push}px`;
     unit.dataset.pushed = '';
   }
 
-  const pages = Math.max(1, Math.floor(Math.max(0, end - 1) / stride) + 1);
   sheet.style.setProperty('--doc-pages', String(pages));
   for (let n = 1; n < pages; n += 1) {
     const guide = h(

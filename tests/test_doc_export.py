@@ -74,12 +74,13 @@ def test_export_name_has_the_minute():
 
 def test_export_path_stays_in_the_exports_folder_and_never_overwrites(data_dir):
     when = datetime(2026, 12, 7, 9, 5)
-    first = doc_export.export_path("p1", "../../My CV", when)
+    first = doc_export.reserve_export_path("p1", "../../My CV", when)
     exports = (paths.profile_files_dir("p1") / "exports").resolve()
     assert first.parent == exports and first.name == "My CV-20261207-0905.pdf"
     first.write_bytes(b"%PDF")
-    second = doc_export.export_path("p1", "My CV", when)
+    second = doc_export.reserve_export_path("p1", "My CV", when)
     assert second.parent == exports and second.name == "My CV-20261207-0905-2.pdf"
+    assert first.read_bytes() == b"%PDF"
 
 
 # ---------- photo ----------
@@ -231,6 +232,157 @@ def test_export_failure_is_a_plain_export_failed(api, conn, monkeypatch):
     assert "did not load in time" in error["message"]
 
 
+def test_unexpected_export_error_gives_a_fixed_message_and_logs_the_detail(api, conn, monkeypatch, caplog):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def boom(*a, **kw):
+        raise OSError("[Errno 13] Permission denied: '/Users/someone/Library/x.pdf'")
+
+    monkeypatch.setattr(pdf_export, "export_page", boom)
+    with caplog.at_level("ERROR"):
+        error = err(api.document_export_pdf(doc["id"]))
+    assert error == {"code": "export_failed", "message": "The PDF could not be made."}
+    assert "Permission denied" in caplog.text
+
+
+class FixedNow(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 7, 9, 5)
+
+
+def exports_in(pid):
+    folder = paths.profile_files_dir(pid) / "exports"
+    return sorted(p.name for p in folder.iterdir()) if folder.is_dir() else []
+
+
+def run_in_thread(fn):
+    box = {}
+    t = threading.Thread(target=lambda: box.update(result=fn()))
+    t.start()
+    return t, box
+
+
+@pytest.fixture
+def same_minute(monkeypatch):
+    monkeypatch.setattr(api_module, "datetime", FixedNow)
+
+
+def test_two_exports_in_the_same_minute_get_two_files_that_both_survive(api, conn, monkeypatch, same_minute):
+    pid = open_profile(api)
+    doc_a = make_doc(conn, pid, title="My CV")
+    doc_b = make_doc(conn, pid, title="My CV")
+    a_started = threading.Event()
+    b_done = threading.Event()
+
+    def export_page(html_path, out_path, query="", **kw):
+        if doc_a["id"] in query:
+            a_started.set()
+            assert b_done.wait(5), "the second export did not finish"
+            write_pdf(out_path, 1)  # A finishes last
+        else:
+            write_pdf(out_path, 3)
+        return Path(out_path)
+
+    monkeypatch.setattr(pdf_export, "export_page", export_page)
+    thread, box = run_in_thread(lambda: api.document_export_pdf(doc_a["id"]))
+    try:
+        assert a_started.wait(5)  # A is printing: its file is not written yet
+        second = ok(api.document_export_pdf(doc_b["id"]))
+    finally:
+        b_done.set()
+        thread.join(5)
+    first = ok(box["result"])
+    assert first["path"] != second["path"]
+    assert Path(first["path"]).name == "My CV-20261207-0905.pdf"
+    assert Path(second["path"]).name == "My CV-20261207-0905-2.pdf"
+    assert pdf_export.measure(first["path"])["pages"] == 1
+    assert pdf_export.measure(second["path"])["pages"] == 3
+    assert exports_in(pid) == ["My CV-20261207-0905-2.pdf", "My CV-20261207-0905.pdf"]
+
+
+def test_a_failing_export_never_deletes_another_exports_file(api, conn, monkeypatch, same_minute):
+    pid = open_profile(api)
+    doc_a = make_doc(conn, pid, title="My CV")
+    doc_b = make_doc(conn, pid, title="My CV")
+    a_started = threading.Event()
+    a_may_finish = threading.Event()
+    b_started = threading.Event()
+    b_may_fail = threading.Event()
+
+    def export_page(html_path, out_path, query="", **kw):
+        if doc_a["id"] in query:
+            a_started.set()
+            assert a_may_finish.wait(5)
+            write_pdf(out_path, 2)
+            return Path(out_path)
+        b_started.set()
+        assert b_may_fail.wait(5)
+        Path(out_path).write_bytes(b"%PDF half")
+        raise pdf_export.ExportError("timeout")
+
+    monkeypatch.setattr(pdf_export, "export_page", export_page)
+    thread_a, box_a = run_in_thread(lambda: api.document_export_pdf(doc_a["id"]))
+    assert a_started.wait(5)  # B starts while A is still printing
+    thread_b, box_b = run_in_thread(lambda: api.document_export_pdf(doc_b["id"]))
+    try:
+        assert b_started.wait(5)
+        a_may_finish.set()
+        thread_a.join(5)
+        b_may_fail.set()
+        thread_b.join(5)
+    finally:
+        a_may_finish.set()
+        b_may_fail.set()
+    first = ok(box_a["result"])
+    assert err(box_b["result"])["code"] == "export_failed"
+    assert pdf_export.measure(first["path"])["pages"] == 2
+    assert exports_in(pid) == [Path(first["path"]).name], "no placeholder or half file left"
+
+
+def test_a_failed_export_leaves_no_placeholder(api, conn, monkeypatch):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def boom(html_path, out_path, **kw):
+        Path(out_path).write_bytes(b"%PDF half")
+        raise pdf_export.ExportError("timeout")
+
+    monkeypatch.setattr(pdf_export, "export_page", boom)
+    err(api.document_export_pdf(doc["id"]))
+    assert exports_in(pid) == []
+
+
+def test_reserve_export_path_creates_the_file_and_skips_taken_names(data_dir):
+    when = datetime(2026, 12, 7, 9, 5)
+    first = doc_export.reserve_export_path("p1", "My CV", when)
+    second = doc_export.reserve_export_path("p1", "My CV", when)
+    assert first.name == "My CV-20261207-0905.pdf" and first.is_file()
+    assert second.name == "My CV-20261207-0905-2.pdf" and second.is_file()
+    assert first.read_bytes() == b"" and second.read_bytes() == b""
+
+
+@pytest.mark.parametrize("predicted, warned", [(3, True), (2, False), (None, False)])
+def test_export_warns_when_the_printed_pages_differ_from_the_prediction(api, conn, monkeypatch, caplog, predicted, warned):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def export_page(html_path, out_path, report=None, **kw):
+        if report is not None and predicted is not None:
+            report["predicted_pages"] = predicted
+        write_pdf(out_path, 2)
+        return Path(out_path)
+
+    monkeypatch.setattr(pdf_export, "export_page", export_page)
+    with caplog.at_level("WARNING", logger="tailored.api"):
+        assert ok(api.document_export_pdf(doc["id"]))["pages"] == 2  # never fails the export
+    warnings = [r for r in caplog.records if r.levelname == "WARNING" and r.name == "tailored.api"]
+    assert bool(warnings) is warned
+    if warned:
+        assert "predicted 3" in warnings[0].getMessage() and "printed 2" in warnings[0].getMessage()
+
+
 def test_export_reveals_the_file_unless_told_not_to(api, conn, fake_export, monkeypatch):
     pid = open_profile(api)
     doc = make_doc(conn, pid)
@@ -258,13 +410,16 @@ def test_reveal_failure_does_not_fail_the_export(api, conn, fake_export, monkeyp
 # ---------- the print page hand-off (pdf_export) ----------
 
 class FakeWindow:
-    def __init__(self, answers):
+    def __init__(self, answers, print_pages=None):
         self.answers = list(answers)
+        self.print_pages = print_pages
         self.destroyed = False
         self.events = type("E", (), {"loaded": threading.Event()})()
         self.events.loaded.set()
 
     def evaluate_js(self, script):
+        if script == pdf_export.PRINT_PAGES_SCRIPT:
+            return self.print_pages
         assert "__tailoredPrintReady" in script
         return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
 
@@ -314,3 +469,35 @@ def test_export_page_opens_a_hidden_window_with_the_bridge(monkeypatch, tmp_path
     assert created["hidden"] is True and created["js_api"] is marker
     assert window.destroyed
     assert not pdf_export._EXPORT_LOCK.locked()
+
+
+@pytest.mark.parametrize("answer, expected", [(2, 2), (None, None), ("2", None), (True, None), (0, None)])
+def test_export_page_reports_the_pages_the_print_page_predicted(monkeypatch, tmp_path, answer, expected):
+    import webview
+
+    window = FakeWindow(["ready"], print_pages=answer)
+    monkeypatch.setattr(pdf_export, "_loop_running", lambda: True)
+    monkeypatch.setattr(webview, "create_window", lambda title, url, **kw: window)
+    monkeypatch.setattr(pdf_export, "_export_pdf", lambda win, out, paper, timeout: (write_pdf(out, 1), Path(out))[1])
+    report = {}
+    pdf_export.export_page(doc_export.PRINT_PAGE, tmp_path / "x.pdf", wait_ready=True, report=report)
+    assert report == {"predicted_pages": expected}
+
+
+def test_export_page_keeps_an_unexpected_error_detail_out_of_the_message(monkeypatch, tmp_path, caplog):
+    import webview
+
+    window = FakeWindow(["ready"])
+
+    def broken_export_pdf(win, out_path, paper, timeout):
+        raise RuntimeError("cannot write /Users/someone/secret/x.pdf")
+
+    monkeypatch.setattr(pdf_export, "_loop_running", lambda: True)
+    monkeypatch.setattr(webview, "create_window", lambda title, url, **kw: window)
+    monkeypatch.setattr(pdf_export, "_export_pdf", broken_export_pdf)
+    with caplog.at_level("ERROR"), pytest.raises(pdf_export.ExportError) as info:
+        pdf_export.export_page(doc_export.PRINT_PAGE, tmp_path / "x.pdf", wait_ready=True)
+    assert info.value.code == "print_failed"
+    assert "/Users/" not in str(info.value)
+    assert "secret" in caplog.text
+    assert window.destroyed and not pdf_export._EXPORT_LOCK.locked()
