@@ -347,6 +347,39 @@ for (const key of ['classic', 'modern']) {
   });
 }
 
+for (const key of ['classic', 'modern']) {
+  test(`render ${key}: page breaks may fall between an entry's bullets, never after its heading`, () => {
+    for (const editable of [false, true]) {
+      const content = copy(sample);
+      content.sections[1].entries[1].text = 'A short paragraph.'; // e3: heading + paragraph, then bullets
+      const sheet = render.renderDocument(content, key, { editable, showHidden: false });
+      const label = `${key} editable=${editable}`;
+      // e2 is the first entry of Experience: the section title, the heading and the first bullet are one unit.
+      const e2 = sheet.querySelector('[data-id="e2"]');
+      assert(!e2.classList.contains('doc-keep'), `${label}: the entry itself may break`);
+      const lead = e2.querySelector('.doc-entry-lead');
+      assert(lead && lead.classList.contains('doc-keep'), `${label}: e2 has a kept lead`);
+      assertEqual(lead.querySelector('.doc-section-title').dataset.path, 'sections.s2.title', `${label}: title in the lead`);
+      assert(lead.querySelector('.doc-entry-head'), `${label}: heading in the lead`);
+      assertEqual(Array.from(lead.querySelectorAll('.doc-bullet')).map((b) => b.dataset.id), ['b1'], `${label}: first bullet in the lead`);
+      const rest = Array.from(e2.querySelectorAll('.doc-bullet')).filter((b) => !lead.contains(b));
+      assertEqual(rest.length, 5, `${label}: other bullets follow the lead`);
+      for (const b of rest) assert(b.classList.contains('doc-keep') && b.parentElement.closest('.doc-keep') === null, `${label}: each bullet is its own unit`);
+      // e3 has a paragraph: the heading stays with the paragraph, every bullet is on its own.
+      const e3lead = sheet.querySelector('[data-id="e3"] .doc-entry-lead');
+      assert(e3lead.querySelector('.doc-entry-text'), `${label}: paragraph in the lead`);
+      assertEqual(e3lead.querySelectorAll('.doc-bullet').length, 0, `${label}: no bullet in a lead with a paragraph`);
+      assertEqual(e3lead.querySelectorAll('.doc-section-title').length, 0, `${label}: only the first entry carries the title`);
+      // Compact entries (skills) stay whole, the title with the first one.
+      const e7 = sheet.querySelector('[data-id="e7"]');
+      assert(e7.classList.contains('doc-keep') && e7.parentElement.classList.contains('doc-section-start'), `${label}: compact entry kept whole`);
+      // Text order and fields are unchanged by the split.
+      checkPaths(sheet, content, label);
+      assertEqual(counts(sheet), { sections: 6, entries: 12, bullets: 20 });
+    }
+  });
+}
+
 test('render: an empty bullet is left out when reading, kept when editing', () => {
   const content = copy(sample);
   content.sections[1].entries[0].bullets[0].text = '';
@@ -388,6 +421,15 @@ test('render: links in reading mode keep only safe hrefs', () => {
 
 // ---------- page layout on screen ----------
 
+// The blocks that never break (.doc-keep not inside another one), in document order.
+function topUnits(root) {
+  return Array.from(root.querySelectorAll('.doc-keep')).filter((el) => el.parentElement.closest('.doc-keep') === null);
+}
+
+function describe(el) {
+  return `${el.className} ${el.dataset.id || el.dataset.path || ''}`.trim();
+}
+
 test('layout: @page margins match the sheet page margins', () => {
   let page = null;
   for (const sheet of document.styleSheets) {
@@ -427,20 +469,68 @@ for (const key of ['classic', 'modern']) {
     const pageH = 297 * mm;
     assert(Math.abs(sheet.offsetHeight - pages * pageH) < 2, 'sheet is a whole number of pages');
     const top = sheet.getBoundingClientRect().top;
-    for (const unit of sheet.querySelectorAll('.doc-entry')) {
+    const pageOf = (y) => Math.floor((y - top) / pageH);
+    for (const unit of topUnits(sheet)) {
       const r = unit.getBoundingClientRect();
-      if (r.height > pageH * 0.8) continue;
-      const a = Math.floor((r.top - top) / pageH);
-      const b = Math.floor((r.bottom - top - 1) / pageH);
-      assertEqual(a, b, `entry ${unit.dataset.id} crosses a page edge`);
+      const a = pageOf(r.top);
+      assertEqual(a, pageOf(r.bottom - 1), `unit ${describe(unit)} crosses a page edge`);
       const inPage = r.top - top - a * pageH;
-      assert(inPage >= render.PAGE.marginTopMm * mm - 1, `entry ${unit.dataset.id} starts in the top margin`);
+      assert(inPage >= render.PAGE.marginTopMm * mm - 1, `unit ${describe(unit)} starts in the top margin`);
+      assert(inPage + r.height <= (297 - render.PAGE.marginBottomMm) * mm, `unit ${describe(unit)} ends in the bottom margin`);
+    }
+    for (const flow of sheet.querySelectorAll('.doc-flow')) {
+      const bottom = flow.getBoundingClientRect().bottom - top;
+      assert(bottom <= (pages - 1) * pageH + (297 - render.PAGE.marginBottomMm) * mm, `a column reaches past page ${pages}'s content`);
+    }
+    // Entries may break between bullets: some entry starts on one page and ends on the next.
+    const split = Array.from(sheet.querySelectorAll('.doc-entry')).filter((e) => {
+      const r = e.getBoundingClientRect();
+      return pageOf(r.top) !== pageOf(r.bottom - 1);
+    });
+    assert(split.length > 0, 'no entry breaks between its bullets');
+    for (const entry of split) {
+      const lead = entry.querySelector('.doc-entry-lead');
+      assertEqual(pageOf(lead.getBoundingClientRect().top), pageOf(lead.getBoundingClientRect().bottom - 1), `${entry.dataset.id}: heading and first bullet together`);
+    }
+    // A section title stays on the page of its first entry's heading.
+    for (const title of sheet.querySelectorAll('.doc-section-title')) {
+      const head = title.parentElement.querySelector('.doc-entry-head, .doc-compact, .doc-entry-text');
+      if (head) assertEqual(pageOf(title.getBoundingClientRect().top), pageOf(head.getBoundingClientRect().bottom - 1), `title ${title.textContent}`);
     }
     // A second layout gives the same result (pushes are reset first).
     assertEqual(render.layoutPages(sheet).pages, pages);
     stage.textContent = '';
   });
 }
+
+test('layout modern: a side column ending 3 mm above the bottom margin prints on the predicted pages', () => {
+  const stage = document.getElementById('stage');
+  stage.textContent = '';
+  const mm = 96 / 25.4;
+  const content = copy(sample);
+  content.sections = content.sections.filter((s) => ['skills', 'languages', 'interests'].includes(s.type));
+  const sheet = render.renderDocument(content, 'modern', { editable: false, showHidden: false });
+  stage.appendChild(sheet);
+  render.layoutPages(sheet);
+  const side = sheet.querySelector('.doc-side');
+  const units = topUnits(side);
+  const last = units[units.length - 1];
+  const origin = () => sheet.getBoundingClientRect().top + render.PAGE.marginTopMm * mm;
+  const contentBottom = (297 - render.PAGE.marginTopMm - render.PAGE.marginBottomMm) * mm;
+  const gap = contentBottom - 3 * mm - (last.getBoundingClientRect().bottom - origin());
+  assert(gap > 0, 'set-up: the side column is shorter than a page');
+  side.style.paddingTop = `${parseFloat(getComputedStyle(side).paddingTop) + gap}px`;
+  const { pages } = render.layoutPages(sheet);
+  const lastBottom = last.getBoundingClientRect().bottom - origin();
+  assert(Math.abs(lastBottom - (contentBottom - 3 * mm)) < 1, `set-up: the last block ends ${((contentBottom - lastBottom) / mm).toFixed(2)} mm above the margin`);
+  const flowBottom = side.getBoundingClientRect().bottom - origin();
+  assert(flowBottom <= contentBottom, `the side column reaches ${((flowBottom - contentBottom) / mm).toFixed(2)} mm into the bottom margin: print would add a blank page`);
+  assertEqual(pages, 1, 'predicted pages');
+  // Space below the last block that does reach into the margin is counted as a page, as print does.
+  side.style.paddingBottom = '6mm';
+  assertEqual(render.layoutPages(sheet).pages, 2, 'an overflowing column counts one more page');
+  stage.textContent = '';
+});
 
 test('layout: the sample fits two pages in both templates', () => {
   const stage = document.getElementById('stage');

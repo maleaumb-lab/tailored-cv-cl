@@ -2,9 +2,12 @@
 
    Pages: content flows from page to page. Every printed page has the @page top and bottom
    margins below (WebKit applies them to every page, also with @page :first, so there is
-   one rule); left and right margins are padding inside the sheet. Entries, bullets and a
-   section title with its first entry never break across pages (break-inside: avoid);
-   render.layoutPages() shows the same breaks on screen.
+   one rule); left and right margins are padding inside the sheet. The .doc-keep blocks never
+   break across pages (break-inside: avoid): an entry's lead (its heading lines with its
+   paragraph or first bullet, and the section title for a section's first entry), each other
+   bullet, a whole compact entry, the header. A page may break between an entry's bullets.
+   render.layoutPages() shows the same breaks on screen. No column may have space after its
+   last block (bottom padding): it would spill onto a blank page.
    Keep PAGE.marginTopMm / marginBottomMm in js/doc/render.js equal to the @page margins.
 
    Vertical spacing inside the document uses padding only, never vertical margins: the screen
@@ -97,11 +100,18 @@
   padding-top: 5.2mm;
 }
 
-.doc-entry {
+/* An entry's lead (heading lines + paragraph or first bullet) is one unbreakable block; the
+   other bullets follow it, each unbreakable. A section's first entry carries the section
+   title at the top of its lead (.doc-section-start). */
+.doc-entry-lead {
   padding-top: 2.8mm;
 }
 
-.doc-section-title + .doc-entry {
+.doc-entry-lead.doc-section-start {
+  padding-top: 0;
+}
+
+.doc-entry-lead > .doc-section-title + * {
   padding-top: 2.2mm;
 }
 
@@ -151,6 +161,10 @@
 
 .doc-bullets {
   padding-top: 0.7mm;
+}
+
+.doc-bullets.doc-bullets-more {
+  padding-top: 0;
 }
 
 .doc-bullet {
@@ -297,11 +311,13 @@
   display: flow-root;
 }
 
+/* No bottom padding: below the last block it would spill past a page's bottom margin, and
+   print would add a blank tinted page that the page count does not show. */
 .doc-tpl-modern .doc-side {
   float: left;
   width: 58mm;
   margin-left: 12mm;
-  padding: 7mm 6mm 6mm;
+  padding: 7mm 6mm 0;
 }
 
 .doc-tpl-modern .doc-main {
