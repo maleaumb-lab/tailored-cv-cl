@@ -9,7 +9,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 UI = ROOT / "src" / "tailored" / "ui"
-JS_FILES = sorted((UI / "js").glob("*.js"))
+JS_FILES = sorted((UI / "js").rglob("*.js"))  # js/ and its folders (js/data/ ...)
 
 # Translation calls: t('key') / t("key"). The word boundary keeps params.get('x') out.
 T_CALL = re.compile(r"""\bt\(\s*['"]([^'"]+)['"]""")
@@ -116,3 +116,75 @@ def test_readme_labels_are_the_interface_labels(en, fr):
     in_readme_en = ("Copy request", "Open Claude", "Open ChatGPT", "Copy correction request")
     assert [label for label in in_readme_en if label not in readme] == []
     assert [label for label in README_LABELS_FR if label not in readme] == []
+
+
+# ---------- Your Data ----------
+
+DATA_JS = UI / "js" / "data"
+
+
+def test_your_data_modules_exist_and_are_checked():
+    for name in ("your_data.js", "notes_review.js", "md_view.js", "mock_your_data.js"):
+        assert (DATA_JS / name).is_file(), name
+        assert DATA_JS / name in JS_FILES, name
+    html = (UI / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="css/data.css">' in html
+    assert (UI / "css" / "data.css").is_file()
+
+
+def test_your_data_names(en, fr):
+    assert en["nav.history"] == "Your Data" and fr["nav.history"] == "Vos données"
+    tabs = ("industry", "production", "log", "notes")
+    assert [en["data.tab.%s" % k] for k in tabs] == [
+        "Résumés by industry", "Production history", "App log", "Your data",
+    ]
+    assert [fr["data.tab.%s" % k] for k in tabs] == [
+        "CV par secteur", "Historique des documents", "Journal de l'app", "Vos données",
+    ]
+    for key in ("data.notes.add", "data.notes.download", "data.notes.import", "data.inbox.sort"):
+        assert key in en and key in fr
+
+
+def test_your_data_keys_built_at_run_time_exist(en, fr):
+    """Keys the view builds from a value (t(`data.topic.${key}`) ...), which the scan above misses."""
+    from tailored import activity, notes
+
+    families = {
+        "data.tab.%s": ("industry", "production", "log", "notes"),
+        "data.topic.%s": [k for k, _ in notes.TOPICS],
+        "data.source.%s": notes.SOURCES,
+        "data.log.%s": activity.KINDS,
+        "data.kind_filter.%s": activity.KINDS,
+        "data.category.%s": ("generic", "specific", "industry"),
+        "data.meta.%s": ("category", "company", "role", "industry"),
+        "data.language.%s": ("en", "fr"),
+        "data.kind.%s": ("resume", "letter"),
+        "data.production.%s": ("document", "created", "saves", "exports"),
+        "data.import.warning.%s": (
+            "unsafe_name", "unknown_file", "symlink", "too_big", "unreadable", "not_text",
+            "bad_document", "photo_dropped", "note_too_long", "topic_full",
+        ),
+        "data.count.%s": ("note_one", "note_many", "resume_one", "resume_many", "event_one", "event_many"),
+        "data.inbox.%s": ("waiting_one", "waiting_many"),
+        "data.sort.%s": ("more_one", "more_many"),
+        "ai.task.%s": ("ping", "label_notes"),
+    }
+    missing = [
+        pattern % value
+        for pattern, values in families.items()
+        for value in values
+        if pattern % value not in en or pattern % value not in fr
+    ]
+    assert missing == []
+    # the interface lists the same topics and event kinds as Python
+    review = (DATA_JS / "notes_review.js").read_text(encoding="utf-8")
+    view = (DATA_JS / "your_data.js").read_text(encoding="utf-8")
+    assert [k for k, _ in notes.TOPICS if "'%s'" % k not in review] == []
+    assert [k for k in activity.KINDS if "'%s'" % k not in view] == []
+
+
+def test_notes_are_shown_as_text_only():
+    md_view = (DATA_JS / "md_view.js").read_text(encoding="utf-8")
+    assert "text: part" in md_view
+    for name in ("innerHTML", "DOMParser", "createContextualFragment", "srcdoc", "marked"):
+        assert name not in md_view

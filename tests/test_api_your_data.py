@@ -98,7 +98,9 @@ def test_local_prepare_confirm_and_read(api):
     topic = ok(api.notes_topic("interests"))
     assert [b["text"] for b in topic["blocks"]] == ["Blue is my favourite colour."]
     overview = ok(api.notes_overview())
-    assert overview["inbox"] == 0
+    assert overview["inbox"] == 0 and overview["documents"] == 0
+    ok(api.document_create("resume", "CV", "en"))
+    assert ok(api.notes_overview())["documents"] == 1
     assert {t["key"]: t["blocks"] for t in overview["topics"]}["languages"] == 1
     added = [e for e in ok(api.activity_list("notes_added", 1))["events"]]
     assert [e["data"]["added"] for e in added] == [0, 3]

@@ -18,6 +18,7 @@ const MAX_ERRORS_SHOWN = 6;
 
 function taskTitle(task) {
   if (task === 'ping') return t('ai.task.ping');
+  if (task === 'label_notes') return t('ai.task.label_notes');
   return t('ai.task.other');
 }
 
@@ -89,7 +90,7 @@ function copyButton({ label, getText, onFail, onDone }) {
   return { button, live };
 }
 
-// options: { task, payload, onResult(value) }. Returns { close() }.
+// options: { task, payload, onResult(value, proposalId) }. Returns { close() }.
 export function openAiPanel({ task, payload, onResult }) {
   const appRoot = document.getElementById('app');
   const returnFocus = document.activeElement;
@@ -136,7 +137,7 @@ export function openAiPanel({ task, payload, onResult }) {
     const holder = h('div', { class: 'dialog-done' });
     show(holder);
     createProgress(holder).update({ state: 'complete', fill: 1 });
-    if (onResult) onResult(value);
+    if (onResult) onResult(value, prepared.proposal_id);
     closeTimer = setTimeout(close, CLOSE_AFTER_MS);
   }
 

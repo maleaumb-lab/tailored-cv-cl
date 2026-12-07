@@ -9,6 +9,7 @@ import { renderPlaceholder } from './placeholder.js';
 import { createRouter } from './router.js';
 import { renderSettings } from './settings.js';
 import { showSplash } from './splash.js';
+import { renderYourData } from './data/your_data.js';
 
 const t = i18n.t;
 
@@ -66,6 +67,10 @@ function renderView(view) {
   leaveHome();
   if (view === 'settings') {
     return renderSettings({ state, setLanguage, setTheme, setSplash, setAi });
+  }
+  // Your Data keeps the route key "history" (the sidebar item it replaced).
+  if (view === 'history') {
+    return renderYourData({ state, go: (target, params) => router.go(target, { params }) });
   }
   return renderPlaceholder(view);
 }

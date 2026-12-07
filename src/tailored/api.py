@@ -561,7 +561,8 @@ class Api:
     def notes_overview(self) -> Dict[str, Any]:
         profile_id = self._profile_id()
         inbox = notes.read_topic(profile_id, notes.INBOX)["blocks"]
-        return {"topics": notes.overview(profile_id), "inbox": len(inbox)}
+        resumes = len(documents.list_all(self._conn, profile_id, "resume"))  # also downloadable
+        return {"topics": notes.overview(profile_id), "inbox": len(inbox), "documents": resumes}
 
     @_endpoint()
     def notes_topic(self, key: Any) -> Dict[str, Any]:
