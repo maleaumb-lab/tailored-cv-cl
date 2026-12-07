@@ -1,6 +1,6 @@
 {
-  "app.name": "CV Tailor",
-  "app.boot_failed": "CV Tailor could not start.",
+  "app.name": "Tailored CV + CL",
+  "app.boot_failed": "Tailored CV + CL could not start.",
   "app.boot_failed_hint": "Quit the app and open it again. If this keeps happening, restart your Mac.",
   "splash.tagline": "Your CV and cover letter, tailored to each job.",
   "splash.by": "by",
@@ -92,14 +92,14 @@
   "home.zone_formats": "Word or PDF",
   "home.import_resume": "Import your résumé",
   "home.import_letter": "Import your cover letter",
-  "home.import_later": "Importing files arrives in the next version of CV Tailor. Nothing was read or saved.",
+  "home.import_later": "Importing files arrives in the next version of Tailored CV + CL. Nothing was read or saved.",
   "home.back": "Back",
   "home.test_ai": "Test the AI connection",
   "home.test_hint": "Sends a short hello to the AI and shows its answer here.",
   "home.test_result": "{assistant} answered:",
   "home.test_result_unnamed": "The AI answered:",
   "home.interrupted": "Unfinished tasks",
-  "home.interrupted_hint": "These stopped when CV Tailor closed. Retry them or discard them.",
+  "home.interrupted_hint": "These stopped when Tailored CV + CL closed. Retry them or discard them.",
 
   "task.kind_ai": "AI request",
   "task.kind_other": "Task",
@@ -110,7 +110,7 @@
   "progress.finishing": "Finishing…",
   "progress.complete": "Complete",
   "progress.failed": "This step did not finish.",
-  "progress.interrupted": "This task stopped when CV Tailor closed.",
+  "progress.interrupted": "This task stopped when Tailored CV + CL closed.",
 
   "ai.task.ping": "Test the AI connection",
   "ai.task.other": "AI request",
@@ -119,7 +119,7 @@
   "ai.continue": "Continue",
   "ai.sent.title": "What will be sent",
   "ai.sent.intro": "This request contains:",
-  "ai.sent.instructions": "Instructions from CV Tailor for the AI",
+  "ai.sent.instructions": "Instructions from Tailored CV + CL for the AI",
   "ai.sent.char_one": "1 character",
   "ai.sent.chars": "{count} characters",
   "ai.sent.total": "Whole request: {size}",
@@ -207,6 +207,6 @@
   "error.too_long": "This text is too long to copy.",
   "error.copy_failed": "Copying to the clipboard did not work.",
   "error.internal": "Something went wrong. Please try again.",
-  "error.no_bridge": "The window lost contact with CV Tailor. Quit the app and open it again.",
-  "startup.crash_dialog": "CV Tailor could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app."
+  "error.no_bridge": "The window lost contact with Tailored CV + CL. Quit the app and open it again.",
+  "startup.crash_dialog": "Tailored CV + CL could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app."
 }

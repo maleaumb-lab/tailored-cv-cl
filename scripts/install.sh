@@ -1,5 +1,5 @@
 #!/bin/bash
-# CV Tailor installer.
+# Tailored CV + CL installer.
 #
 #   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
 #   bash scripts/install.sh --from <folder or .tar.gz>     (test from a copied folder)
@@ -15,7 +15,7 @@
 # shell has read all of it before anything runs.
 
 REPO="maleaumb-lab/tailored-cv-cl"
-APP_NAME="CV Tailor"
+APP_NAME="Tailored CV + CL"
 BUNDLE_ID="io.github.maleaumb-lab.tailored-cv-cl"
 PYTHON_URL="https://www.python.org/downloads/macos/"
 
@@ -23,7 +23,7 @@ say() { printf '%s\n' "$*"; }
 step() { printf '==> %s\n' "$*"; }
 die() { printf '\nSomething went wrong: %s\n' "$*" >&2; exit 1; }
 
-# Python versions CV Tailor works with, best first. 3.12 is the one to install.
+# Python versions Tailored CV + CL works with, best first. 3.12 is the one to install.
 PY_PREFERRED="3.12 3.11 3.10 3.9 3.13"
 PY_FRAMEWORKS="/Library/Frameworks/Python.framework/Versions"
 
@@ -140,13 +140,13 @@ main() {
   if [ -z "$PY" ]; then
     others=$(other_pythons)
     if [ -n "$others" ]; then
-      found="This Mac has Python $others, which CV Tailor cannot use (it works with 3.9 to 3.13)."
+      found="This Mac has Python $others, which Tailored CV + CL cannot use (it works with 3.9 to 3.13)."
     else
       found="This Mac does not have Python yet."
     fi
     cat >&2 <<EOF
 
-CV Tailor needs Python 3.12. $found
+Tailored CV + CL needs Python 3.12. $found
 1. Download the Python 3.12 macOS installer from $PYTHON_URL
 2. Open it and click Continue until it is done.
 3. Run the install line again.
@@ -155,7 +155,7 @@ EOF
   fi
   say "Using $("$PY" --version 2>&1) ($PY)"
 
-  DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+  DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/Tailored CV + CL}"
   RUNTIME="$DATA/runtime"
   APP="$HOME/Applications/$APP_NAME.app"
 
@@ -165,11 +165,11 @@ EOF
   TAG=""
   SRC=""
   if [ -n "$from" ]; then
-    step "Reading CV Tailor from $from"
+    step "Reading Tailored CV + CL from $from"
     if [ -d "$from" ]; then
       folder=$(cd "$from" && pwd) || die "cannot open $from"
       mkdir -p "$TMP/new"
-      [ -d "$folder/src" ] && [ -f "$folder/requirements.txt" ] || die "$from does not look like a CV Tailor folder"
+      [ -d "$folder/src" ] && [ -f "$folder/requirements.txt" ] || die "$from does not look like a Tailored CV + CL folder"
       cp -R "$folder/src" "$folder/requirements.txt" "$TMP/new/" || die "cannot copy $from"
       if [ -d "$folder/bootstrap" ]; then
         cp -R "$folder/bootstrap" "$TMP/new/" || die "cannot copy $from"
@@ -179,12 +179,12 @@ EOF
       fi
       SRC="$TMP/new"
     elif [ -f "$from" ]; then
-      SRC=$(unpack "$from" "$TMP") || die "$from is not a safe CV Tailor archive"
+      SRC=$(unpack "$from" "$TMP") || die "$from is not a safe Tailored CV + CL archive"
     else
       die "$from does not exist"
     fi
   else
-    step "Downloading the latest CV Tailor release"
+    step "Downloading the latest Tailored CV + CL release"
     if ! curl -fsSL --max-time 30 -H "Accept: application/vnd.github+json" \
         -o "$TMP/release.json" "${TAILORED_UPDATE_URL:-https://api.github.com/repos/$REPO/releases/latest}"; then
       manual_fallback
@@ -209,7 +209,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
       manual_fallback
       exit 1
     fi
-    SRC=$(unpack "$TMP/release.tar.gz" "$TMP") || die "the downloaded release is not a safe CV Tailor archive"
+    SRC=$(unpack "$TMP/release.tar.gz" "$TMP") || die "the downloaded release is not a safe Tailored CV + CL archive"
   fi
 
   [ -f "$SRC/src/tailored/__init__.py" ] || die "the package src/tailored is missing"
@@ -224,7 +224,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
   LOG="$RUNTIME/install.log"
   : > "$LOG"
 
-  step "Preparing CV Tailor's own Python environment"
+  step "Preparing Tailored CV + CL's own Python environment"
   VPY="$RUNTIME/venv/bin/python"
   # Reuse the environment only if it runs and was made by the same Python version as $PY;
   # otherwise a Mac that installed with another Python would keep it for ever.
@@ -232,7 +232,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     want=$(py_version "$PY")
     have=$(py_version "$VPY")
     if [ -z "$have" ] || [ "$have" != "$want" ]; then
-      say "Rebuilding CV Tailor's Python environment for Python $want"
+      say "Rebuilding Tailored CV + CL's Python environment for Python $want"
       rm -rf "$RUNTIME/venv"
     fi
   fi
@@ -258,7 +258,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
     cat >&2 <<EOF
 
-CV Tailor's libraries were updated, but they do not load with this Python
+Tailored CV + CL's libraries were updated, but they do not load with this Python
 ($("$VPY" --version 2>&1)). The program itself was not replaced and the app was
 not rebuilt.
 - If that is not Python 3.12, install Python 3.12 from
@@ -295,10 +295,10 @@ EOF
   mkdir -p "$APP/Contents/MacOS" || die "cannot create $APP"
   cat > "$APP/Contents/MacOS/$APP_NAME" <<'EOF'
 #!/bin/bash
-# Starts CV Tailor through its launcher, which looks for updates first.
+# Starts Tailored CV + CL through its launcher, which looks for updates first.
 # Each launcher copy is tried only after it passes its own --check, so a
 # damaged launcher falls back to the previous copy instead of doing nothing.
-DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/Tailored CV + CL}"
 RUNTIME="$DATA/runtime"
 PY="$RUNTIME/venv/bin/python"
 # Ask macOS for its real version: some Python builds on macOS 11 see "10.16".
@@ -308,7 +308,7 @@ for LAUNCHER in "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"; do
     exec "$PY" "$LAUNCHER"
   fi
 done
-osascript -e 'display dialog "CV Tailor could not start. Please run the install line from the README again. It keeps your data." with title "CV Tailor" buttons {"OK"} default button "OK" with icon stop' >/dev/null 2>&1
+osascript -e 'display dialog "Tailored CV + CL could not start. Please run the install line from the README again. It keeps your data." with title "Tailored CV + CL" buttons {"OK"} default button "OK" with icon stop' >/dev/null 2>&1
 exit 1
 EOF
   chmod 755 "$APP/Contents/MacOS/$APP_NAME"
@@ -345,7 +345,7 @@ EOF
     open -R "$APP" >/dev/null 2>&1 || true
   fi
   say ""
-  say "Installed CV Tailor ${TAG:-from $from}."
+  say "Installed Tailored CV + CL ${TAG:-from $from}."
   say ""
   if [ "${TAILORED_NO_REVEAL:-}" != "1" ]; then
     say "To open it: double-click $APP_NAME in the Finder window that just opened."

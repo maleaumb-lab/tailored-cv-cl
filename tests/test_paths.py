@@ -27,4 +27,4 @@ def test_runtime_dir(data_dir):
 def test_default_location(monkeypatch):
     monkeypatch.delenv("TAILORED_DATA_DIR", raising=False)
     monkeypatch.setattr(Path, "mkdir", lambda self, *a, **k: None)
-    assert str(paths.data_dir()).endswith("Library/Application Support/CV Tailor")
+    assert str(paths.data_dir()).endswith("Library/Application Support/Tailored CV + CL")

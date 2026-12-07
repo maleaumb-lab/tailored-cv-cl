@@ -1,4 +1,4 @@
-/* CV Tailor: one stylesheet, no build step. Tokens first, then layout, then parts. */
+/* Tailored CV + CL: one stylesheet, no build step. Tokens first, then layout, then parts. */
 
 /* The "library" palette (owner, 2026-12-07): green leather, oak, cream paper.
    Gold and copper are rare: gold only for thin lines (the selected menu section, the ring of
@@ -1394,7 +1394,7 @@ textarea.field {
 .switch:checked::before { transform: translateX(16px); }
 .switch:disabled { opacity: 0.55; }
 
-/* ---------- the CV Tailor symbol (vector, js/dom.js brandMark) ---------- */
+/* ---------- the Tailored CV + CL symbol (vector, js/dom.js brandMark) ---------- */
 
 .brand-mark {
   --mark-paper: #F6F1E7;
@@ -1472,9 +1472,10 @@ textarea.field {
   white-space: nowrap;
 }
 .splash-name {
-  top: calc(var(--u) * 30.6);
+  top: calc(var(--u) * 31.2);
   font-family: var(--serif);
-  font-size: calc(var(--u) * 6.6);
+  /* "Tailored CV + CL" is longer than the working name was: smaller, so it stays one line at 900 x 600. */
+  font-size: calc(var(--u) * 5.6);
   font-weight: 400;
   line-height: 1.2;
   letter-spacing: 0.01em;

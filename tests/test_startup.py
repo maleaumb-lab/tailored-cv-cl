@@ -63,11 +63,11 @@ def test_crash_writes_crash_log_shows_dialog_and_exits_nonzero(data_dir, calls, 
     text = (data_dir / "crash.log").read_text(encoding="utf-8")
     assert "RuntimeError: the web view library is broken" in text
     assert "Traceback" in text
-    assert "CV Tailor %s" % __version__ in text
+    assert "Tailored CV + CL %s" % __version__ in text
     assert "macOS" in text
     assert "Python 3." in text
     message = osascript_message(calls)
-    assert "CV Tailor could not start" in message
+    assert "Tailored CV + CL could not start" in message
     assert "crash.log" in message
     assert str(data_dir) in message
 
@@ -84,7 +84,7 @@ def test_crash_dialog_follows_a_french_system(data_dir, calls, monkeypatch):
     calls.lang = "fr-FR"
     crash_with(monkeypatch, RuntimeError("x"))
     message = osascript_message(calls)
-    assert "CV Tailor n'a pas pu démarrer" in message
+    assert "Tailored CV + CL n'a pas pu démarrer" in message
     assert "crash.log" in message
     assert "—" not in message
 

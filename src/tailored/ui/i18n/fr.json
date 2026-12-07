@@ -1,6 +1,6 @@
 {
-  "app.name": "CV Tailor",
-  "app.boot_failed": "CV Tailor n'a pas pu démarrer.",
+  "app.name": "Tailored CV + CL",
+  "app.boot_failed": "Tailored CV + CL n'a pas pu démarrer.",
   "app.boot_failed_hint": "Quittez l'app et rouvrez-la. Si le problème continue, redémarrez votre Mac.",
   "splash.tagline": "Votre CV et votre lettre de motivation, adaptés à chaque offre.",
   "splash.by": "par",
@@ -92,14 +92,14 @@
   "home.zone_formats": "Word ou PDF",
   "home.import_resume": "Importer votre CV",
   "home.import_letter": "Importer votre lettre de motivation",
-  "home.import_later": "L'import de fichiers arrive dans la prochaine version de CV Tailor. Rien n'a été lu ni enregistré.",
+  "home.import_later": "L'import de fichiers arrive dans la prochaine version de Tailored CV + CL. Rien n'a été lu ni enregistré.",
   "home.back": "Retour",
   "home.test_ai": "Tester la connexion à l'IA",
   "home.test_hint": "Envoie un court bonjour à l'IA et affiche sa réponse ici.",
   "home.test_result": "Réponse de {assistant} :",
   "home.test_result_unnamed": "Réponse de l'IA :",
   "home.interrupted": "Tâches non terminées",
-  "home.interrupted_hint": "Elles se sont arrêtées à la fermeture de CV Tailor. Relancez-les ou abandonnez-les.",
+  "home.interrupted_hint": "Elles se sont arrêtées à la fermeture de Tailored CV + CL. Relancez-les ou abandonnez-les.",
 
   "task.kind_ai": "Demande à l'IA",
   "task.kind_other": "Tâche",
@@ -110,7 +110,7 @@
   "progress.finishing": "Finalisation…",
   "progress.complete": "Terminé",
   "progress.failed": "Cette étape n'a pas abouti.",
-  "progress.interrupted": "Cette tâche s'est arrêtée à la fermeture de CV Tailor.",
+  "progress.interrupted": "Cette tâche s'est arrêtée à la fermeture de Tailored CV + CL.",
 
   "ai.task.ping": "Tester la connexion à l'IA",
   "ai.task.other": "Demande à l'IA",
@@ -119,7 +119,7 @@
   "ai.continue": "Continuer",
   "ai.sent.title": "Ce qui sera envoyé",
   "ai.sent.intro": "Cette demande contient :",
-  "ai.sent.instructions": "Les instructions de CV Tailor pour l'IA",
+  "ai.sent.instructions": "Les instructions de Tailored CV + CL pour l'IA",
   "ai.sent.char_one": "1 caractère",
   "ai.sent.chars": "{count} caractères",
   "ai.sent.total": "Demande complète : {size}",
@@ -207,6 +207,6 @@
   "error.too_long": "Ce texte est trop long pour être copié.",
   "error.copy_failed": "La copie dans le presse-papiers n'a pas fonctionné.",
   "error.internal": "Un problème est survenu. Réessayez.",
-  "error.no_bridge": "La fenêtre a perdu le contact avec CV Tailor. Quittez l'app et rouvrez-la.",
-  "startup.crash_dialog": "CV Tailor n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."
+  "error.no_bridge": "La fenêtre a perdu le contact avec Tailored CV + CL. Quittez l'app et rouvrez-la.",
+  "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."
 }

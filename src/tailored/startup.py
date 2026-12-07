@@ -38,7 +38,7 @@ I18N_DIR = Path(__file__).resolve().parent / "ui" / "i18n"
 DIALOG_KEY = "startup.crash_dialog"
 # Used only when the translation files themselves cannot be read.
 DIALOG_FALLBACK = (
-    "CV Tailor could not start. A file named crash.log was saved in {folder}. "
+    "Tailored CV + CL could not start. A file named crash.log was saved in {folder}. "
     "Please send it to the person who gave you the app."
 )
 
@@ -88,7 +88,7 @@ def write_crash_log(exc: BaseException) -> Path:
     path = _folder() / CRASH_NAME
     lines = [
         "==== %s ====" % time.strftime("%Y-%m-%d %H:%M:%S"),
-        "CV Tailor %s" % __version__,
+        "Tailored CV + CL %s" % __version__,
         "macOS %s" % _macos_version(),
         "Python %s" % sys.version.replace("\n", " "),
         "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).rstrip(),
@@ -172,7 +172,7 @@ def show_crash_dialog(folder: Path) -> None:
             [
                 "osascript",
                 "-e", "on run argv",
-                "-e", 'display dialog (item 1 of argv) with title "CV Tailor" buttons {"OK"} default button "OK" with icon stop',
+                "-e", 'display dialog (item 1 of argv) with title "Tailored CV + CL" buttons {"OK"} default button "OK" with icon stop',
                 "-e", "end run",
                 message,
             ],

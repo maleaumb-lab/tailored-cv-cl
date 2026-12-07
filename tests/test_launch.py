@@ -115,7 +115,7 @@ def test_runtime_dir_matches_paths_module(launch, tmp_path, monkeypatch):
 def test_runtime_dir_default_is_application_support(launch, tmp_path, monkeypatch):
     monkeypatch.delenv("TAILORED_DATA_DIR", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
-    expected = tmp_path / "Library" / "Application Support" / "CV Tailor" / "runtime"
+    expected = tmp_path / "Library" / "Application Support" / "Tailored CV + CL" / "runtime"
     assert launch.runtime_dir() == expected
 
 
@@ -719,11 +719,11 @@ def test_notification_is_shown_before_download_and_can_be_silenced(launch, tmp_p
 def test_notify_uses_osascript_unless_silenced(launch, monkeypatch):
     ran = []
     monkeypatch.setattr(launch.subprocess, "run", lambda args, **k: ran.append(args))
-    launch.notify("Updating CV Tailor...")
+    launch.notify("Updating Tailored CV + CL...")
     assert ran == []  # TAILORED_NO_NOTIFY=1 from the autouse fixture
     monkeypatch.delenv("TAILORED_NO_NOTIFY")
-    launch.notify("Updating CV Tailor...")
-    assert len(ran) == 1 and ran[0][0] == "osascript" and "Updating CV Tailor..." in ran[0]
+    launch.notify("Updating Tailored CV + CL...")
+    assert len(ran) == 1 and ran[0][0] == "osascript" and "Updating Tailored CV + CL..." in ran[0]
 
 
 def test_notify_never_raises(launch, monkeypatch):

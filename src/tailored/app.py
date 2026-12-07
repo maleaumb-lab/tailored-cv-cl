@@ -79,7 +79,7 @@ def main() -> None:
         language = system_language()
     width, height = initial_size(visible_screen_size())
     window = webview.create_window(
-        "CV Tailor",
+        "Tailored CV + CL",
         start_url(splash, language),
         js_api=api,
         width=width,

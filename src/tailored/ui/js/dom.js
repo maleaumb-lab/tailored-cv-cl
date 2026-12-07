@@ -41,7 +41,7 @@ export function icon(name) {
   return svg;
 }
 
-// The CV Tailor symbol, drawn in vector after the owner's icon: a cream page with a folded
+// The Tailored CV + CL symbol, drawn in vector after the owner's icon: a cream page with a folded
 // corner and two text lines, a gold needle from lower left to upper right with its eye at the
 // top, and the thread looping down from the eye and running under the page to the left.
 // Coordinates follow the 1024 x 1024 icon artwork. Colours come from CSS: --mark-paper,

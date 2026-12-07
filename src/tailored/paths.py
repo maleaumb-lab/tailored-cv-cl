@@ -9,7 +9,7 @@ def data_dir() -> Path:
     if env:
         p = Path(env)
     else:
-        p = Path.home() / "Library" / "Application Support" / "CV Tailor"
+        p = Path.home() / "Library" / "Application Support" / "Tailored CV + CL"
     p.mkdir(parents=True, exist_ok=True)
     return p
 

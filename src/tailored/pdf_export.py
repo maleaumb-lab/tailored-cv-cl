@@ -255,7 +255,7 @@ def export_html_file(
         if not gui_session_available():
             raise ExportError("no_webview", "No graphical session is available.")
     window = webview.create_window(
-        "CV Tailor export", str(html_path), hidden=True, width=820, height=1100
+        "Tailored CV + CL export", str(html_path), hidden=True, width=820, height=1100
     )
     if in_app:
         run(window)

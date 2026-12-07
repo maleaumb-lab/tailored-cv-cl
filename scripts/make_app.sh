@@ -1,13 +1,13 @@
 #!/bin/bash
-# Installs CV Tailor on the owner's Mac from this working folder, then puts a
+# Installs Tailored CV + CL on the owner's Mac from this working folder, then puts a
 # shortcut to it on the Desktop.
 #
 #   bash scripts/make_app.sh              install, then make the Desktop alias
 #   bash scripts/make_app.sh --no-alias   install only
 #
 # It runs scripts/install.sh --from <this folder>, which copies the program to
-# ~/Library/Application Support/CV Tailor/runtime and builds
-# ~/Applications/CV Tailor.app. An app opened from Finder cannot read the
+# ~/Library/Application Support/Tailored CV + CL/runtime and builds
+# ~/Applications/Tailored CV + CL.app. An app opened from Finder cannot read the
 # Desktop folder, so an app that ran straight from this folder (and its .venv)
 # would not start; the installed copy does. Run this again after a change to
 # see it in the app. Your data is kept.
@@ -15,7 +15,7 @@
 # The installed app checks GitHub for a newer release at each launch, like a
 # friend's copy: a published release newer than this folder's version replaces it.
 
-APP_NAME="CV Tailor"
+APP_NAME="Tailored CV + CL"
 
 die() { printf 'Something went wrong: %s\n' "$*" >&2; exit 1; }
 

@@ -1,4 +1,4 @@
-# CV Tailor
+# Tailored CV + CL
 
 > **Preview.** This first version lets you create profiles, connect Claude or use copy-paste mode, and run the
 > AI connection test and the diagnostics. Importing your documents, tailoring them and the editors arrive in the
@@ -14,7 +14,7 @@ English first, then [français](#français).
 
 ### What it does
 
-CV Tailor is being built to help you adapt your résumé and your cover letter to each job ad. When it is
+Tailored CV + CL is being built to help you adapt your résumé and your cover letter to each job ad. When it is
 complete, you will bring your own documents, the app will keep them organised in profiles on your Mac, and it
 will prepare a tailored version for every job you apply to, which you read and edit before you use it. See the
 Preview note above for what works today.
@@ -35,8 +35,8 @@ You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You 
    curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
    ```
 
-3. **Open the app.** At the end, the install line opens a Finder window with **CV Tailor** selected:
-   double-click it. Later, press Command + Space, type `CV Tailor` and press Return. You can also drag it to the
+3. **Open the app.** At the end, the install line opens a Finder window with **Tailored CV + CL** selected:
+   double-click it. Later, press Command + Space, type `Tailored CV + CL` and press Return. You can also drag it to the
    Dock to keep it close.
 
    The app is in the **Applications** folder inside your Home folder, which is not the Applications folder shown
@@ -47,18 +47,18 @@ macOS does not show an "unidentified developer" warning.
 
 ### Updates
 
-Each time you open CV Tailor, it checks for a newer version and installs it by itself before starting. If you
+Each time you open Tailored CV + CL, it checks for a newer version and installs it by itself before starting. If you
 have no internet at that moment, it simply starts the version you already have. An update never changes your
 documents. To repair an installation, paste the install line again: your data is kept.
 
 ### Copy-paste mode
 
-Some older Macs cannot run Claude Code, the tool that lets an app talk to Claude directly. CV Tailor works
+Some older Macs cannot run Claude Code, the tool that lets an app talk to Claude directly. Tailored CV + CL works
 without it, using **Copy-paste mode**, which needs only a Claude or ChatGPT account in your web browser:
 
 1. When the app needs the AI, it shows a **request**. Click **Copy request**.
 2. Click **Open Claude** (or **Open ChatGPT**), paste the request in a new conversation and send it.
-3. Copy the answer, come back to CV Tailor and paste it in the box.
+3. Copy the answer, come back to Tailored CV + CL and paste it in the box.
 
 The app checks the answer. If something is wrong with it, it tells you and offers a **Copy correction request**
 button to send back. Before the first request of each kind, the app shows exactly what will be sent.
@@ -67,7 +67,7 @@ Profiles, settings and the diagnostics work without any AI.
 
 ### Where your data lives
 
-In the folder `~/Library/Application Support/CV Tailor` on your Mac:
+In the folder `~/Library/Application Support/Tailored CV + CL` on your Mac:
 
 - `app.db` holds your profiles and settings (and, in later versions, your documents and history).
 - `files` will hold your imported files and your exports.
@@ -75,15 +75,15 @@ In the folder `~/Library/Application Support/CV Tailor` on your Mac:
   send these files to the person who gave you the app.
 - `runtime` holds the program itself and can always be rebuilt by the install line.
 
-To open it: in Finder, choose **Go > Go to Folder...**, paste `~/Library/Application Support/CV Tailor` and
+To open it: in Finder, choose **Go > Go to Folder...**, paste `~/Library/Application Support/Tailored CV + CL` and
 press Return. Copy `app.db` and `files` somewhere safe to make a backup.
 
 ### Uninstall
 
-1. Quit CV Tailor, then drag **CV Tailor** from your **Applications** folder (inside your Home folder) to the
+1. Quit Tailored CV + CL, then drag **Tailored CV + CL** from your **Applications** folder (inside your Home folder) to the
    Trash. This removes the app and keeps your data.
 2. To remove everything, including your documents, also move the folder
-   `~/Library/Application Support/CV Tailor` to the Trash. This cannot be undone, so back up first if you are
+   `~/Library/Application Support/Tailored CV + CL` to the Trash. This cannot be undone, so back up first if you are
    unsure.
 
 ### Privacy
@@ -102,7 +102,7 @@ The program is open source under the MIT licence, so anyone can read what it doe
 
 ### À quoi ça sert
 
-CV Tailor est en cours de construction pour vous aider à adapter votre CV et votre lettre de motivation à chaque
+Tailored CV + CL est en cours de construction pour vous aider à adapter votre CV et votre lettre de motivation à chaque
 offre d'emploi. Une fois terminée, vous apporterez vos propres documents, l'application les rangera par profil
 sur votre Mac et préparera une version adaptée à chaque offre, que vous relirez et modifierez avant de
 l'utiliser. Voyez la note Aperçu en haut de la page pour ce qui fonctionne aujourd'hui.
@@ -126,8 +126,8 @@ technicien.
    curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/tailored-cv-cl/main/scripts/install.sh | bash
    ```
 
-3. **Ouvrez l'application.** À la fin, la ligne d'installation ouvre une fenêtre du Finder où **CV Tailor** est
-   sélectionnée : double-cliquez dessus. Plus tard, appuyez sur Commande + Espace, tapez `CV Tailor` et appuyez
+3. **Ouvrez l'application.** À la fin, la ligne d'installation ouvre une fenêtre du Finder où **Tailored CV + CL** est
+   sélectionnée : double-cliquez dessus. Plus tard, appuyez sur Commande + Espace, tapez `Tailored CV + CL` et appuyez
    sur Entrée. Vous pouvez aussi la glisser dans le Dock pour l'avoir sous la main.
 
    L'application se trouve dans le dossier **Applications** de votre dossier personnel, qui n'est pas le dossier
@@ -139,7 +139,7 @@ c'est pourquoi macOS n'affiche pas d'avertissement de « développeur non identi
 
 ### Mises à jour
 
-À chaque ouverture, CV Tailor cherche une version plus récente et l'installe tout seul avant de démarrer. Sans
+À chaque ouverture, Tailored CV + CL cherche une version plus récente et l'installe tout seul avant de démarrer. Sans
 internet à ce moment-là, il démarre simplement la version que vous avez déjà. Une mise à jour ne modifie jamais
 vos documents. Pour réparer une installation, collez de nouveau la ligne d'installation : vos données sont
 conservées.
@@ -147,13 +147,13 @@ conservées.
 ### Mode copier-coller
 
 Certains Mac anciens ne peuvent pas faire tourner Claude Code, l'outil qui permet à une application de parler
-directement à Claude. CV Tailor fonctionne sans lui grâce au **mode copier-coller**, qui demande seulement un
+directement à Claude. Tailored CV + CL fonctionne sans lui grâce au **mode copier-coller**, qui demande seulement un
 compte Claude ou ChatGPT dans votre navigateur :
 
 1. Quand l'application a besoin de l'IA, elle affiche une **demande**. Cliquez sur **Copier la demande**.
 2. Cliquez sur **Ouvrir Claude** (ou **Ouvrir ChatGPT**), collez la demande dans une nouvelle conversation et
    envoyez-la.
-3. Copiez la réponse, revenez dans CV Tailor et collez-la dans la zone prévue.
+3. Copiez la réponse, revenez dans Tailored CV + CL et collez-la dans la zone prévue.
 
 L'application vérifie la réponse. Si quelque chose ne va pas, elle vous l'explique et propose un bouton
 **Copier la demande de correction** à renvoyer. Avant la première demande de chaque type, l'application montre
@@ -163,7 +163,7 @@ Les profils, les réglages et les diagnostics fonctionnent sans aucune IA.
 
 ### Où sont vos données
 
-Dans le dossier `~/Library/Application Support/CV Tailor` de votre Mac :
+Dans le dossier `~/Library/Application Support/Tailored CV + CL` de votre Mac :
 
 - `app.db` contient vos profils et vos réglages (et, dans les prochaines versions, vos documents et votre
   historique).
@@ -173,15 +173,15 @@ Dans le dossier `~/Library/Application Support/CV Tailor` de votre Mac :
 - `runtime` contient le programme lui-même et peut toujours être refait avec la ligne d'installation.
 
 Pour l'ouvrir : dans le Finder, choisissez **Aller > Aller au dossier...**, collez
-`~/Library/Application Support/CV Tailor` et appuyez sur Entrée. Copiez `app.db` et `files` dans un endroit sûr
+`~/Library/Application Support/Tailored CV + CL` et appuyez sur Entrée. Copiez `app.db` et `files` dans un endroit sûr
 pour faire une sauvegarde.
 
 ### Désinstaller
 
-1. Quittez CV Tailor, puis glissez **CV Tailor** depuis votre dossier **Applications** (dans votre dossier
+1. Quittez Tailored CV + CL, puis glissez **Tailored CV + CL** depuis votre dossier **Applications** (dans votre dossier
    personnel) vers la Corbeille. Cela retire l'application et garde vos données.
 2. Pour tout supprimer, y compris vos documents, mettez aussi le dossier
-   `~/Library/Application Support/CV Tailor` à la Corbeille. C'est irréversible : faites d'abord une sauvegarde
+   `~/Library/Application Support/Tailored CV + CL` à la Corbeille. C'est irréversible : faites d'abord une sauvegarde
    en cas de doute.
 
 ### Confidentialité

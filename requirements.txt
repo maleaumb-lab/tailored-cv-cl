@@ -1,4 +1,4 @@
-# The exact versions CV Tailor was tested with. pywebview needs the pyobjc
+# The exact versions Tailored CV + CL was tested with. pywebview needs the pyobjc
 # packages on macOS; they are pinned here so every Mac gets the same ones.
 pywebview==6.2.1
 python-docx==1.2.0

@@ -250,7 +250,7 @@ function createMock() {
         active_profile: null,
         ai: aiState(),
         interrupted: interruptedList(),
-        data_dir: '~/Library/Application Support/CV Tailor (mock)',
+        data_dir: '~/Library/Application Support/Tailored CV + CL (mock)',
       });
     },
     profiles_list: () => ok(copy(sorted())),
@@ -381,7 +381,7 @@ function createMock() {
         arch: params.get('os') === 'old' ? 'x86_64' : 'arm64',
         python: '3.9.13',
         pywebview: '6.2.1',
-        data_dir: '~/Library/Application Support/CV Tailor (mock)',
+        data_dir: '~/Library/Application Support/Tailored CV + CL (mock)',
         db_ok: true,
         claude: { ...claude },
         pdf_export: params.get('pdf') === 'fail'
@@ -396,7 +396,7 @@ function createMock() {
       if (params.get('pdf') === 'wrong') {
         return fail('export_failed', 'The PDF came out wrong: it has 2 pages, first page 595.28 x 841.89 pt; expected 3 pages of 595 x 842 pt.');
       }
-      return ok({ path: '~/Library/Application Support/CV Tailor (mock)/files/pdf-proof.pdf', pages: 3, page_size: [595, 842] });
+      return ok({ path: '~/Library/Application Support/Tailored CV + CL (mock)/files/pdf-proof.pdf', pages: 3, page_size: [595, 842] });
     },
     copy_text(text) {
       if (typeof text !== 'string') return fail('bad_request');
@@ -426,6 +426,6 @@ function createMock() {
       return later(api[name](...args));
     };
   }
-  console.info('[CV Tailor] No Python bridge: using the in-memory browser mock.');
+  console.info('[Tailored CV + CL] No Python bridge: using the in-memory browser mock.');
   return delayed;
 }

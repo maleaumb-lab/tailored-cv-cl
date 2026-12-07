@@ -1,4 +1,4 @@
-"""CV Tailor launcher.
+"""Tailored CV + CL launcher.
 
 Standard library only, Python 3.9. It must work before any app code is
 installed, so it never imports ``tailored``.
@@ -62,7 +62,7 @@ def runtime_dir() -> Path:
     if env:
         base = Path(env)
     else:
-        base = Path.home() / "Library" / "Application Support" / "CV Tailor"
+        base = Path.home() / "Library" / "Application Support" / "Tailored CV + CL"
     return base / "runtime"
 
 
@@ -95,7 +95,7 @@ def show_error(message: str) -> None:
             [
                 "osascript",
                 "-e", "on run argv",
-                "-e", 'display dialog (item 1 of argv) with title "CV Tailor" buttons {"OK"} default button "OK" with icon stop',
+                "-e", 'display dialog (item 1 of argv) with title "Tailored CV + CL" buttons {"OK"} default button "OK" with icon stop',
                 "-e", "end run",
                 message,
             ],
@@ -117,7 +117,7 @@ def notify(message: str) -> None:
             [
                 "osascript",
                 "-e", "on run argv",
-                "-e", 'display notification (item 1 of argv) with title "CV Tailor"',
+                "-e", 'display notification (item 1 of argv) with title "Tailored CV + CL"',
                 "-e", "end run",
                 message,
             ],
@@ -553,7 +553,7 @@ def _update_locked(runtime: Path, repo: str) -> bool:
         return False
 
     log(runtime, "updating to %s" % tag)
-    notify("Updating CV Tailor\u2026")
+    notify("Updating Tailored CV + CL\u2026")
     incoming = runtime / "incoming"
     shutil.rmtree(str(incoming), ignore_errors=True)
     try:
@@ -614,7 +614,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     python = venv_python(runtime)
     if not python.exists() or not (runtime / "current" / "src" / "tailored").is_dir():
         show_error(
-            "CV Tailor is not installed correctly.\n\n"
+            "Tailored CV + CL is not installed correctly.\n\n"
             "Please run the install line from the README again (it keeps your data)."
         )
         sys.exit(1)
@@ -625,7 +625,7 @@ def main(argv: Optional[List[str]] = None) -> None:
         except BrokenInstall as exc:
             log(runtime, str(exc))
             show_error(
-                "CV Tailor could not start after an update attempt.\n\n"
+                "Tailored CV + CL could not start after an update attempt.\n\n"
                 "Please run the install line from the README again (it keeps your data)."
             )
             sys.exit(1)
