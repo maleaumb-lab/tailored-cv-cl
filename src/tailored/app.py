@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Callable, Optional, Tuple
 
 from . import db, settings
 from .api import LANGUAGES, Api, system_language
@@ -67,6 +68,33 @@ def window_background(splash: bool, theme: object) -> str:
     return BACKGROUND.get(theme, BACKGROUND["light"]) if isinstance(theme, str) else BACKGROUND["light"]
 
 
+# Run in the page when the window is asked to close while the editor holds unsaved changes:
+# it asks Save / Discard / Cancel and calls Api.app_quit for the first two.
+CONFIRM_QUIT_SCRIPT = "window.__tailoredConfirmQuit && window.__tailoredConfirmQuit()"
+
+
+def _in_background(fn: Callable[[], Any]) -> None:
+    threading.Thread(target=fn, daemon=True).start()
+
+
+def guard_closing(window: Any, api: Api, run: Callable[[Callable[[], Any]], None] = _in_background) -> None:
+    """Closing the window (or Command+Q) with unsaved editor changes asks the page first.
+
+    pywebview runs the closing handlers on the main thread and waits for them, so the page
+    cannot be asked from inside one (evaluate_js would wait for that same thread). The page
+    tells Api whether it holds unsaved changes as they come and go; the handler reads that
+    flag, cancels the close, and asks the page from another thread once it has returned.
+    """
+
+    def on_closing() -> bool:
+        if api._close_allowed():
+            return True
+        run(lambda: window.evaluate_js(CONFIRM_QUIT_SCRIPT))
+        return False
+
+    window.events.closing += on_closing
+
+
 def main() -> None:
     import webview
 
@@ -88,4 +116,5 @@ def main() -> None:
         background_color=window_background(splash, theme),
     )
     api.attach_window(window)
+    guard_closing(window, api)
     webview.start(debug=os.environ.get("TAILORED_DEBUG") == "1")

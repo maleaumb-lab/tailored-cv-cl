@@ -98,3 +98,26 @@ def reveal(path: Path) -> None:
         _run_reveal(["open", "-R", str(path)])
     except Exception:
         pass
+
+
+class ExportFileError(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def existing_export(profile_id: str, path: Any) -> Path:
+    """``path`` resolved, when it is a PDF directly inside the profile's exports folder.
+
+    ExportFileError codes: ``bad_request`` (anything else: another folder, another profile's
+    exports, not a PDF), ``not_found`` (the file is no longer there).
+    """
+    if not isinstance(path, str) or not path:
+        raise ExportFileError("bad_request", "Only an exported PDF can be shown")
+    folder = (paths.profile_files_dir(profile_id) / "exports").resolve()
+    real = Path(path).resolve()
+    if real.parent != folder or real.suffix.lower() != ".pdf":
+        raise ExportFileError("bad_request", "Only an exported PDF can be shown")
+    if not real.is_file():
+        raise ExportFileError("not_found", "The exported file is no longer there")
+    return real

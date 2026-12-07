@@ -64,3 +64,30 @@ export function docWord(key, language) {
   const words = DOC_WORDS[language] || DOC_WORDS.en;
   return words[key] || '';
 }
+
+// ---------------------------------------------------------------------------
+// The content model's lists, as content.py has them (tests/test_editor_hooks.py compares them).
+
+export const SECTION_TYPES = ['summary', 'experience', 'education', 'projects', 'skills', 'languages', 'certificates', 'achievements', 'interests', 'references', 'custom'];
+export const CONTACT_TYPES = ['email', 'phone', 'city', 'linkedin', 'github', 'website', 'other'];
+
+// A new section's title, in the document's language (content.DEFAULT_TITLES).
+const DEFAULT_TITLES = {
+  en: {
+    summary: "Summary", experience: "Experience", education: "Education",
+    projects: "Projects", skills: "Skills", languages: "Languages",
+    certificates: "Certificates", achievements: "Achievements",
+    interests: "Interests", references: "References", custom: "",
+  },
+  fr: {
+    summary: "Profil", experience: "Expérience", education: "Formation",
+    projects: "Projets", skills: "Compétences", languages: "Langues",
+    certificates: "Certifications", achievements: "Réalisations",
+    interests: "Centres d'intérêt", references: "Références", custom: "",
+  },
+};
+
+export function defaultTitle(type, language) {
+  const titles = DEFAULT_TITLES[language] || DEFAULT_TITLES.en;
+  return Object.prototype.hasOwnProperty.call(titles, type) ? titles[type] : '';
+}

@@ -651,3 +651,29 @@ class Api:
             raise ApiError("export_failed", "The PDF could not be made: %s" % exc)
         doc_export.reveal(out)
         return {"path": str(out), "pages": pages}
+
+    # ---------- the Résumé Editor: Show in Finder, and quitting with unsaved changes ----------
+
+    @_endpoint(locked=False)
+    def document_reveal_export(self, path: Any) -> None:
+        """Show an exported PDF in Finder again; only files of the profile's exports folder."""
+        try:
+            real = doc_export.existing_export(self._profile_id(), path)
+        except doc_export.ExportFileError as exc:
+            raise ApiError(exc.code, str(exc))
+        doc_export.reveal(real)
+
+    @_endpoint(locked=False)
+    def editor_set_unsaved(self, unsaved: Any) -> None:
+        """The page says whether the editor holds changes that are not saved (app.py asks)."""
+        self._editor_unsaved = unsaved is True
+
+    @_endpoint(locked=False)
+    def app_quit(self) -> None:
+        """The page answered "Save" or "Discard" to the quit question: close for good."""
+        self._quit_confirmed = True
+        if self._window is not None:
+            self._window.destroy()
+
+    def _close_allowed(self) -> bool:
+        return getattr(self, "_quit_confirmed", False) or not getattr(self, "_editor_unsaved", False)

@@ -9,6 +9,7 @@ import { renderPlaceholder } from './placeholder.js';
 import { createRouter } from './router.js';
 import { renderSettings } from './settings.js';
 import { showSplash } from './splash.js';
+import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from './editor/resume_editor.js';
 
 const t = i18n.t;
 
@@ -62,6 +63,11 @@ window.addEventListener('drop', (event) => {
 // ---------- views ----------
 
 function renderView(view) {
+  if (view === 'resume_editor') {
+    leaveHome();
+    return renderResumeEditor({ state, params: router.params() });
+  }
+  leaveResumeEditor();
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
   leaveHome();
   if (view === 'settings') {
@@ -193,8 +199,11 @@ async function start() {
   i18n.apply();
   renderChrome();
   router = createRouter({ container: $('view'), sidebar: $('sidebar'), render: renderView });
-  $('profile-chip').addEventListener('click', showPicker);
-  router.go('home', { focus: false });
+  // Unsaved résumé changes are saved or discarded before another profile can be opened.
+  $('profile-chip').addEventListener('click', async () => {
+    if (await confirmLeaveEditor()) showPicker();
+  });
+  router.go('home', {}, { focus: false });
 
   $('boot-note').textContent = '';
   document.documentElement.dataset.ready = '1';

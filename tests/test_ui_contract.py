@@ -139,3 +139,15 @@ def test_pages_link_the_document_styles_under_a_local_csp(path):
 def test_js_files_include_the_document_modules():
     names = {p.relative_to(UI / "js").as_posix() for p in JS_FILES}
     assert {"doc/render.js", "doc/inline.js", "doc/templates.js", "print.js"} <= names
+
+
+def test_the_editor_modules_and_styles_are_in_place():
+    names = {p.relative_to(UI / "js").as_posix() for p in JS_FILES}
+    editor = {"state.js", "page.js", "page_edit.js", "page_controls.js", "rich_text.js",
+              "sections_panel.js", "dialogs.js", "history_view.js", "resume_editor.js"}
+    assert {"editor/" + n for n in editor} <= names
+    index = (UI / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="css/editor.css">' in index
+    # one editing mode: no mode switch survives anywhere in the interface
+    en = load("en")
+    assert not [k for k in en if k.startswith("editor.mode")]

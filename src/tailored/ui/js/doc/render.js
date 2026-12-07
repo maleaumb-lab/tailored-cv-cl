@@ -19,6 +19,10 @@
 //   sheet.querySelector('[data-id="<blockId>"]'), for a section id, "header" or "contacts";
 //   null when the block is not shown (a hidden section without showHidden) or unknown.
 //
+// fieldNodes(fieldElement, text) -> the nodes inside one field drawn from its stored text.
+// updateBlock(sheet, content, templateKey, opts, blockId) -> the block re-rendered in place
+//   (see the function: replaces, places, moves or removes one section, or the header).
+//
 // layoutPages(sheet) -> {pages}: the sheet must be in the page. Moves each unbreakable block
 //   (an entry, a section title with its first entry, the header) that would cross a page edge
 //   to the next page, as the printed PDF does, sizes the sheet to whole A4 pages and draws the
@@ -277,6 +281,50 @@ export function renderBlock(content, templateKey, opts, blockId) {
   if (blockId === 'contacts') return contactsBlock(content, ctx);
   const section = content.sections.find((s) => s.id === blockId);
   return section ? renderSection(section, ctx) : null;
+}
+
+// The nodes of one text field drawn from its stored text, as renderDocument draws them (the
+// editor tidies a field this way when it is left, or puts it back after a refused edit).
+export function fieldNodes(el, value) {
+  const text = typeof value === 'string' ? value : '';
+  if (!text) return [];
+  if (el.dataset.path === 'header.name') return Array.from(nameField(text, { editable: false }).childNodes);
+  if ('rich' in el.dataset) return inline.toNodes(text);
+  return [document.createTextNode(text)];
+}
+
+// Puts the current rendering of one block into a sheet made by renderDocument, without
+// touching the other blocks (the editor's cheap update after one change):
+// - "header" / "contacts": replaced in place.
+// - a section id: replaced, or placed in its column (Modern: side or main) before the next
+//   section of that column in content order (a new or moved section), or removed (a deleted
+//   section, or a hidden one without showHidden).
+// Returns the block's new element, or null when it is not shown.
+export function updateBlock(sheet, content, templateKey, opts, blockId) {
+  const old = sheet.querySelector(`[data-id="${blockId}"]`);
+  const el = renderBlock(content, templateKey, opts, blockId);
+  if (blockId === 'header' || blockId === 'contacts') {
+    if (old && el) old.replaceWith(el);
+    return el && el.isConnected ? el : null;
+  }
+  if (old) old.remove();
+  if (!el) return null;
+  const ctx = context(content, templateKey, opts);
+  const index = content.sections.findIndex((s) => s.id === blockId);
+  const side = isSide(ctx, content.sections[index]);
+  const flow = sheet.querySelector(ctx.tpl.layout === 'sidebar' ? (side ? '.doc-side' : '.doc-main') : '.doc-body');
+  let before = null;
+  for (const next of content.sections.slice(index + 1)) {
+    if (isSide(ctx, next) !== side) continue;
+    const found = flow.querySelector(`[data-id="${next.id}"]`);
+    if (found) {
+      before = found;
+      break;
+    }
+  }
+  if (before) before.parentNode.insertBefore(el, before);
+  else flow.appendChild(el);
+  return el;
 }
 
 // ---------------------------------------------------------------------------

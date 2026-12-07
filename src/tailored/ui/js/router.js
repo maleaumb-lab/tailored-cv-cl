@@ -3,8 +3,11 @@
 export const VIEWS = ['home', 'resume_editor', 'letter_editor', 'history', 'analytics', 'settings'];
 
 // render(view) returns the element for a view; the sidebar's [data-view] buttons select it.
+// go(view, params) can pass parameters to the view (for example {documentId}); render reads
+// them with params(). A sidebar click passes none. The container's data-view names the view.
 export function createRouter({ container, sidebar, render }) {
   let current = null;
+  let currentParams = {};
 
   function markCurrent() {
     for (const button of sidebar.querySelectorAll('[data-view]')) {
@@ -13,8 +16,10 @@ export function createRouter({ container, sidebar, render }) {
     }
   }
 
-  function go(view, { focus = true } = {}) {
+  function go(view, params, { focus = true } = {}) {
     current = VIEWS.includes(view) ? view : 'home';
+    currentParams = params && typeof params === 'object' ? { ...params } : {};
+    container.dataset.view = current;
     markCurrent();
     container.replaceChildren(render(current));
     container.scrollTop = 0;
@@ -32,9 +37,10 @@ export function createRouter({ container, sidebar, render }) {
   return {
     go,
     current: () => current,
+    params: () => ({ ...currentParams }),
     // Re-render the current view in place (after a language change, for example).
     refresh() {
-      if (current) go(current, { focus: false });
+      if (current) go(current, currentParams, { focus: false });
     },
   };
 }

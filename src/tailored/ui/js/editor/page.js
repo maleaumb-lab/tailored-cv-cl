@@ -1,0 +1,305 @@
+// The sheet on screen, edited in place: rendering, cheap updates after a change, zoom, the
+// highlighted item, the hover controls and the selection bar.
+//
+// createPage({state, scroller, onNotice(key, vars), confirmDelete(title), chooseSectionType(anchor),
+//             openLink({rect, href, apply(href) -> {ok, reason}}), photoUrl}) -> {
+//   element      put it in `scroller` (the element that scrolls), then call render()
+//   render()     the whole sheet (also after a template change)
+//   focusPath(path, 'start'|'end'), focusFirst(entryId)
+//   select(id)   outline one section, entry or the header in copper and scroll to it (null: none)
+//   peek(id)     show the empty fields of one entry as placeholders (the panel's hover)
+//   setZoom('fit'|'100'), zoom(), fit(), setPhoto(dataUrl)
+//   format('bold'|'italic'), link(href, saved)   on the current selection
+//   hover(el)    show the inline controls of an item (what the pointer does)
+//   layoutSoon(), destroy()
+// }
+// Performance (a 2015 MacBook): typing re-renders nothing; a change of structure re-renders
+// the one section it touched (render.updateBlock); page breaks are measured again once the
+// typing pauses.
+
+import { h, icon } from '../dom.js';
+import { t } from '../i18n.js';
+import * as render from '../doc/render.js';
+import * as templates from '../doc/templates.js';
+import { attachEditing, prepareFields } from './page_edit.js';
+import { createHoverControls } from './page_controls.js';
+import * as rich from './rich_text.js';
+
+const GUTTER = 48; // px left and right of the sheet: room for the hover controls
+const LAYOUT_DELAY_MS = 300;
+
+export function createPage(options) {
+  const { state, scroller } = options;
+  const notice = options.onNotice || (() => {});
+  const wrap = h('div', { class: 'ed-sheet-wrap' });
+  const selbar = selectionBar();
+  const element = h('div', { class: 'ed-page' }, wrap, selbar.element);
+  let sheet = null;
+  let zoom = 'fit';
+  let photo = options.photoUrl || null;
+  let selected = null;
+  let peeked = null;
+  let layoutTimer = null;
+  let frame = 0;
+  let destroyed = false;
+
+  const opts = () => ({ editable: true, showHidden: true, photoUrl: photo });
+  const find = (id) => (sheet && id ? sheet.querySelector(`[data-id="${id}"]`) : null);
+
+  // ---- rendering ----
+
+  function renderSheet() {
+    const next = render.renderDocument(state.get(), state.template(), opts());
+    prepareFields(next);
+    if (sheet && sheet.parentNode === wrap) sheet.replaceWith(next);
+    else wrap.prepend(next);
+    sheet = next;
+    marks();
+    fit();
+  }
+
+  function refreshHeader() {
+    const header = render.updateBlock(sheet, state.get(), state.template(), opts(), 'header');
+    if (header) prepareFields(header);
+    if (templates.get(state.template()).layout === 'sidebar') {
+      const contacts = render.updateBlock(sheet, state.get(), state.template(), opts(), 'contacts');
+      if (contacts) prepareFields(contacts);
+    }
+  }
+
+  // The copper outline and the panel's peek survive a re-render.
+  function marks() {
+    const el = find(selected);
+    if (el) el.classList.add('ed-selected');
+    const peek = find(peeked);
+    if (peek) peek.classList.add('is-peek');
+  }
+
+  function captureFocus() {
+    const el = document.activeElement;
+    if (!el || !sheet || !sheet.contains(el) || !el.dataset.path) return null;
+    return { path: el.dataset.path, offsets: rich.selectionOffsets(el) };
+  }
+
+  function restoreFocus(saved, op) {
+    if (!saved || (document.activeElement && sheet.contains(document.activeElement) && document.activeElement.dataset.path)) return;
+    let path = saved.path;
+    // A keyword removed before the one being edited shifts its index.
+    if (op && op.type === 'removeTag') {
+      const prefix = `sections.${op.sectionId}.entries.${op.entryId}.tags.`;
+      if (path.startsWith(prefix) && Number(path.slice(prefix.length)) > op.index) path = prefix + (Number(path.slice(prefix.length)) - 1);
+    }
+    const el = sheet.querySelector(`[data-path="${path}"]`);
+    if (!el) return;
+    el.focus({ preventScroll: true });
+    if (saved.offsets) rich.setSelectionOffsets(el, saved.offsets.start, saved.offsets.end);
+  }
+
+  function onChange({ op, cause, changedSectionId }) {
+    if (!sheet || destroyed) return;
+    if (cause === 'apply' && op.source === 'page') return; // the page already shows it
+    const focus = captureFocus();
+    if (changedSectionId === null) renderSheet();
+    else if (changedSectionId === 'header') refreshHeader();
+    else {
+      const el = render.updateBlock(sheet, state.get(), state.template(), opts(), changedSectionId);
+      if (el) prepareFields(el);
+    }
+    marks();
+    restoreFocus(focus, op);
+    controls.refresh();
+    layoutNextFrame();
+  }
+
+  // ---- page breaks and zoom ----
+
+  function layoutNow() {
+    clearTimeout(layoutTimer);
+    layoutTimer = null;
+    if (!sheet || !sheet.isConnected || destroyed) return;
+    render.layoutPages(sheet);
+    controls.refresh();
+  }
+
+  function layoutSoon() {
+    clearTimeout(layoutTimer);
+    layoutTimer = setTimeout(layoutNow, LAYOUT_DELAY_MS);
+  }
+
+  function layoutNextFrame() {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      layoutNow();
+    });
+  }
+
+  function fit() {
+    if (!sheet || !sheet.isConnected) return;
+    const width = zoom === 'fit' ? Math.max(240, scroller.clientWidth - 2 * GUTTER) : Number.MAX_SAFE_INTEGER;
+    render.fitToWidth(sheet, width);
+    layoutNow();
+  }
+
+  let lastWidth = 0;
+  const resizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => {
+      if (scroller.clientWidth !== lastWidth) {
+        lastWidth = scroller.clientWidth;
+        if (zoom === 'fit') fit();
+      }
+    })
+    : null;
+  if (resizeObserver) resizeObserver.observe(scroller);
+
+  // ---- focus and the highlighted item ----
+
+  function scrollToShow(el, where = 'nearest') {
+    const box = scroller.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    if (where === 'top') scroller.scrollTop += r.top - box.top - 72;
+    else if (r.top < box.top + 24) scroller.scrollTop += r.top - box.top - 72;
+    else if (r.bottom > box.bottom - 24) scroller.scrollTop += r.bottom - box.bottom + 72;
+  }
+
+  function focusPath(path, where = 'end') {
+    const el = sheet ? sheet.querySelector(`[data-path="${path}"]`) : null;
+    if (!el) return false;
+    editing.activate(el);
+    el.focus({ preventScroll: true });
+    const length = el.textContent.length;
+    rich.setSelectionOffsets(el, where === 'start' ? 0 : length);
+    scrollToShow(el);
+    return true;
+  }
+
+  // The first field of an entry, found by its data-path (not by the DOM nesting).
+  function focusFirst(entryId) {
+    const section = state.get().sections.find((sec) => sec.entries.some((e) => e.id === entryId));
+    const first = section && sheet ? sheet.querySelector(`[data-path^="sections.${section.id}.entries.${entryId}."]`) : null;
+    return first ? focusPath(first.dataset.path, 'start') : false;
+  }
+
+  function select(id) {
+    const old = find(selected);
+    if (old) old.classList.remove('ed-selected');
+    selected = id || null;
+    const el = find(selected);
+    if (el) {
+      el.classList.add('ed-selected');
+      scrollToShow(el, 'top');
+    }
+  }
+
+  function peek(id) {
+    const old = find(peeked);
+    if (old) old.classList.remove('is-peek');
+    peeked = id || null;
+    const el = find(peeked);
+    if (el) el.classList.add('is-peek');
+    layoutSoon();
+  }
+
+  // ---- the selection bar: Bold, Italic, Link ----
+
+  function selectionBar() {
+    const bold = h('button', { type: 'button', class: 'ed-selbar-btn is-bold', 'aria-label': t('editor.format.bold'), title: t('editor.format.bold_hint'), 'aria-pressed': 'false' }, 'B');
+    const italic = h('button', { type: 'button', class: 'ed-selbar-btn is-italic', 'aria-label': t('editor.format.italic'), title: t('editor.format.italic_hint'), 'aria-pressed': 'false' }, 'I');
+    const linkButton = h('button', { type: 'button', class: 'ed-selbar-btn', 'aria-label': t('editor.format.link'), title: t('editor.format.link'), 'aria-pressed': 'false' }, icon('link'), h('span', { text: t('editor.format.link') }));
+    const el = h('div', { class: 'ed-selbar', role: 'toolbar', 'aria-label': t('editor.format.bar'), hidden: true }, bold, italic, linkButton);
+    let info = null;
+    el.addEventListener('mousedown', (event) => event.preventDefault()); // keep the selection
+    bold.addEventListener('click', () => editing.format('bold'));
+    italic.addEventListener('click', () => editing.format('italic'));
+    linkButton.addEventListener('click', () => {
+      if (!info || !options.openLink) return;
+      const saved = editing.savedSelection();
+      const rect = el.getBoundingClientRect();
+      options.openLink({ rect, href: info.marks.href || '', apply: (href) => editing.link(href, saved) });
+    });
+    return {
+      element: el,
+      update(next) {
+        info = next;
+        if (!next || destroyed) {
+          el.hidden = true;
+          return;
+        }
+        bold.setAttribute('aria-pressed', String(next.marks.bold));
+        italic.setAttribute('aria-pressed', String(next.marks.italic));
+        linkButton.setAttribute('aria-pressed', String(Boolean(next.marks.href)));
+        el.hidden = false;
+        const width = el.offsetWidth;
+        const height = el.offsetHeight;
+        let top = next.rect.top - height - 8;
+        if (top < 8) top = next.rect.bottom + 8;
+        const left = Math.max(8, Math.min(window.innerWidth - width - 8, next.rect.left + next.rect.width / 2 - width / 2));
+        el.style.top = `${Math.round(top)}px`;
+        el.style.left = `${Math.round(left)}px`;
+      },
+    };
+  }
+
+  const editing = attachEditing(element, {
+    state,
+    focusPath,
+    notice,
+    layoutSoon,
+    undo: () => state.undo(),
+    redo: () => state.redo(),
+    onSelectionBar: (info) => selbar.update(info),
+  });
+
+  const controls = createHoverControls({
+    wrap,
+    state,
+    focusPath,
+    focusFirst,
+    notice,
+    confirmDelete: options.confirmDelete || (() => Promise.resolve(true)),
+    chooseSectionType: options.chooseSectionType || (() => Promise.resolve('custom')),
+  });
+
+  const onScroll = () => {
+    if (!selbar.element.hidden) editing.updateBar();
+  };
+  scroller.addEventListener('scroll', onScroll);
+  const unsubscribe = state.subscribe(onChange);
+
+  return {
+    element,
+    render: renderSheet,
+    sheet: () => sheet,
+    focusPath,
+    focusFirst,
+    select,
+    selected: () => selected,
+    peek,
+    setZoom(next) {
+      zoom = next === '100' ? '100' : 'fit';
+      fit();
+    },
+    zoom: () => zoom,
+    fit,
+    setPhoto(url) {
+      photo = url || null;
+      if (sheet) refreshHeader();
+      layoutNextFrame();
+    },
+    format: (kind) => editing.format(kind),
+    link: (href, saved) => editing.link(href, saved),
+    hover: (el) => controls.show(el),
+    layoutSoon,
+    destroy() {
+      destroyed = true;
+      clearTimeout(layoutTimer);
+      if (frame) cancelAnimationFrame(frame);
+      unsubscribe();
+      editing.detach();
+      controls.destroy();
+      if (resizeObserver) resizeObserver.disconnect();
+      scroller.removeEventListener('scroll', onScroll);
+      selbar.element.remove();
+    },
+  };
+}

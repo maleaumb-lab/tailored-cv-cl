@@ -16,6 +16,7 @@
 // ?docs=empty (a profile starts without the sample résumé; otherwise every profile opens with one,
 // invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
 // ?photo=1 (the sample résumé has a photo: an invented drawing, made on a canvas).
+// ?save=fail (saving a document fails with invalid_content), ?repaired=1 (the sample opens as repaired).
 // ?source=cancel|slow|<error code> ("Choose a file" is cancelled, takes 4 s, or fails with that code;
 // without it, each choice adds the next invented sample file), ?sources=two (a profile starts with
 // two files in each zone).
@@ -415,6 +416,9 @@ function createMock() {
     document_get(id) {
       if (needProfile()) return needProfile();
       const doc = ownDocument(id);
+      if (doc && params.get('repaired') && doc.title.startsWith('Sample')) {
+        return ok({ ...summary(doc), content: copy(doc.content), repair_notes: ['sections[3].type: unknown type "hobbies", kept as custom'] });
+      }
       return doc ? ok({ ...summary(doc), content: copy(doc.content) }) : fail('not_found');
     },
     document_create(kind, title, language) {
@@ -438,6 +442,9 @@ function createMock() {
     },
     document_save(id, content, template, note = null) {
       if (needProfile()) return needProfile();
+      if (params.get('save') === 'fail') {
+        return fail('invalid_content', 'sections[1].entries[0].title: longer than 200 characters', { errors: ['mock failure'] });
+      }
       const errors = contentErrors(content);
       if (errors.length) return fail('invalid_content', errors.join('; '), { errors });
       if (typeof template !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(template)) return fail('bad_request');
@@ -674,6 +681,21 @@ function createMock() {
       if (params.get('pdf') === 'fail') return fail('export_failed', 'The PDF could not be made: mock failure');
       const name = doc.title.replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'resume';
       return ok({ path: `~/Library/Application Support/Tailored CV + CL (mock)/files/exports/${name}.pdf`, pages: 2 });
+    },
+    // ----- the Résumé Editor (same codes as api.py) -----
+    document_reveal_export(path) {
+      if (needProfile()) return needProfile();
+      if (typeof path !== 'string' || !/\/exports\/[^/]+\.pdf$/.test(path)) return fail('bad_request');
+      console.info('[mock] would show in Finder', path);
+      return ok(null);
+    },
+    editor_set_unsaved(unsaved) {
+      db.editorUnsaved = unsaved === true;
+      return ok(null);
+    },
+    app_quit() {
+      console.info('[mock] the app would quit now');
+      return ok(null);
     },
     open_external(target) {
       const urls = {
