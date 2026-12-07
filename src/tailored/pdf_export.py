@@ -21,6 +21,7 @@ APIs used, with their minimum macOS version (SDK headers):
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import time
@@ -28,6 +29,8 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Set
 
 from . import paths
+
+log = logging.getLogger(__name__)
 
 PAPERS = {"A4": (595.0, 842.0), "Letter": (612.0, 792.0)}
 DEFAULT_TIMEOUT = 30.0
@@ -196,11 +199,11 @@ def _export_pdf(window: Any, out_path: Path, paper: str, timeout: float) -> Path
             operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
                 instance.window, delegate, b"printOperationDidRun:success:contextInfo:", None
             )
-        except Exception as exc:
+        except Exception:
             _IN_FLIGHT.discard(held.get("operation"))
             _IN_FLIGHT.discard(held.get("delegate"))
+            log.exception("The print operation could not start")  # the detail stays in the log
             outcome["code"] = "print_failed"
-            outcome["message"] = "%s: %s" % (exc.__class__.__name__, exc)
             done.set()
 
     if _IN_FLIGHT:
@@ -286,9 +289,9 @@ def export_page(
             outcome["path"] = _export_pdf(window, out_path, paper, timeout)
         except ExportError as exc:
             outcome["error"] = exc
-        except Exception as exc:
-            message = "%s: %s" % (exc.__class__.__name__, exc)
-            outcome["error"] = ExportError("print_failed", message)
+        except Exception:
+            log.exception("The PDF export failed")  # the detail can hold a file path: log only
+            outcome["error"] = ExportError("print_failed")
         finally:
             try:
                 window.destroy()

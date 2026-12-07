@@ -8,10 +8,13 @@ from __future__ import annotations
 import base64
 import os
 import re
+import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, List
+from typing import Any, Iterator, List, Tuple
 
 from . import paths
 
@@ -44,8 +47,12 @@ def export_name(title: Any, when: datetime) -> str:
     return "%s-%s.pdf" % (safe_title(title), when.strftime("%Y%m%d-%H%M"))
 
 
-def export_path(profile_id: str, title: Any, when: datetime) -> Path:
-    """A new file in the profile's exports folder; never an existing file, never elsewhere."""
+def reserve_export_path(profile_id: str, title: Any, when: datetime) -> Path:
+    """Create a new, empty file in the profile's exports folder and return its path.
+
+    The name is taken atomically (O_CREAT | O_EXCL), with "-2", "-3"... when it is taken, so
+    two exports in the same minute never share a file. Never an existing file, never elsewhere.
+    """
     folder = (paths.profile_files_dir(profile_id) / "exports").resolve()
     stem = export_name(title, when)[: -len(".pdf")]
     for n in range(1, 1000):
@@ -53,9 +60,43 @@ def export_path(profile_id: str, title: Any, when: datetime) -> Path:
         candidate = folder / name
         if candidate.parent != folder:  # cannot happen with safe_title; checked anyway
             raise ValueError("export path outside the exports folder")
-        if not candidate.exists():
-            return candidate
+        try:
+            fd = os.open(str(candidate), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        except FileExistsError:
+            continue
+        os.close(fd)
+        return candidate
     raise ValueError("too many exports with the same name in one minute")
+
+
+@contextmanager
+def reserved_export(profile_id: str, title: Any, when: datetime) -> Iterator[Tuple[Path, Path]]:
+    """Yield (final path, file to print into) for one export.
+
+    The final path is reserved at once (an empty placeholder). The PDF is printed into a
+    private folder next to it and moved over the placeholder only when the block ends without
+    an error. On an error the placeholder is removed, but only while it is still the file
+    this call created, and the private folder always goes.
+    """
+    final = reserve_export_path(profile_id, title, when)
+    created = os.stat(str(final))
+    staging = None
+    try:
+        staging = Path(tempfile.mkdtemp(prefix=".export-", dir=str(final.parent)))
+        printed = staging / "export.pdf"
+        yield final, printed
+        os.replace(str(printed), str(final))
+    except BaseException:
+        try:
+            now = os.stat(str(final))
+            if (now.st_dev, now.st_ino) == (created.st_dev, created.st_ino):
+                os.unlink(str(final))
+        except OSError:
+            pass
+        raise
+    finally:
+        if staging is not None:
+            shutil.rmtree(str(staging), ignore_errors=True)
 
 
 def photo_data_url(profile_id: str, name: Any) -> str:
