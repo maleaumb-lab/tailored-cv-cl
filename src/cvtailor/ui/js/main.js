@@ -1,0 +1,186 @@
+// Entry point: boot, theme, language, sidebar, views and the profile picker.
+
+import { call } from './bridge.js';
+import { h, icon, initial } from './dom.js';
+import * as i18n from './i18n.js';
+import { openPicker } from './picker.js';
+import { renderPlaceholder } from './placeholder.js';
+import { createRouter } from './router.js';
+import { renderSettings } from './settings.js';
+
+const t = i18n.t;
+
+const state = {
+  version: '',
+  language: 'en',
+  theme: 'system',
+  dataDir: '',
+  profiles: [],
+  active: null,
+  ai: { mode: 'none', claude: {}, can_connect: false },
+  interrupted: [],
+};
+
+const $ = (id) => document.getElementById(id);
+const darkQuery = window.matchMedia('(prefers-color-scheme: dark)');
+let router = null;
+let picker = null;
+
+// ---------- theme ----------
+
+function applyTheme(preference) {
+  state.theme = preference;
+  const dark = preference === 'dark' || (preference === 'system' && darkQuery.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+function onSystemThemeChange() {
+  if (state.theme === 'system') applyTheme('system');
+}
+if (darkQuery.addEventListener) darkQuery.addEventListener('change', onSystemThemeChange);
+else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
+
+// ---------- views ----------
+
+function renderHome() {
+  // Task 7 fills #home-body: AI banner, import zones, interrupted tasks.
+  return h(
+    'section',
+    { class: 'view view-home' },
+    h('header', { class: 'view-head' }, h('h1', { class: 'view-title', tabindex: '-1', text: t('nav.home') })),
+    h('div', { class: 'home-body', id: 'home-body' })
+  );
+}
+
+function renderView(view) {
+  if (view === 'home') return renderHome();
+  if (view === 'settings') {
+    return renderSettings({ state, setLanguage, setTheme, setAi });
+  }
+  return renderPlaceholder(view);
+}
+
+// ---------- settings actions ----------
+
+async function setLanguage(language) {
+  try {
+    await call('settings_set', 'language', language);
+    state.language = await i18n.load(language);
+  } catch (exc) {
+    console.error('language', exc);
+  }
+  i18n.apply();
+  renderChrome();
+  router.refresh();
+  const radio = $(`language-${state.language}`);
+  if (radio) radio.focus();
+}
+
+async function setTheme(theme) {
+  const previous = state.theme;
+  applyTheme(theme);
+  try {
+    await call('settings_set', 'theme', theme);
+  } catch (exc) {
+    applyTheme(previous);
+    router.refresh();
+  }
+}
+
+function setAi(ai) {
+  state.ai = ai;
+}
+
+// ---------- sidebar ----------
+
+function renderChrome() {
+  const name = state.active ? state.active.name : t('sidebar.no_profile');
+  $('chip-avatar').textContent = state.active ? initial(state.active.name) : '';
+  $('chip-name').textContent = name;
+  $('profile-chip').title = state.active ? `${t('sidebar.switch')} (${name})` : t('sidebar.switch');
+  $('sidebar-version').textContent = t('sidebar.version', { version: state.version });
+}
+
+function fillIcons() {
+  for (const slot of document.querySelectorAll('[data-icon]')) {
+    slot.replaceChildren(icon(slot.getAttribute('data-icon')));
+  }
+}
+
+// ---------- profiles ----------
+
+function showPicker() {
+  if (picker) return;
+  picker = openPicker({
+    root: $('picker-root'),
+    appRoot: $('app'),
+    profiles: state.profiles,
+    activeId: state.active && state.active.id,
+    onOpened(opened) {
+      picker = null;
+      state.active = opened.profile;
+      state.interrupted = opened.interrupted || [];
+      state.profiles = [opened.profile].concat(state.profiles.filter((p) => p.id !== opened.profile.id));
+      renderChrome();
+      router.go('home');
+    },
+    onProfilesChanged(list) {
+      state.profiles = list;
+      if (state.active) {
+        state.active = list.find((p) => p.id === state.active.id) || null;
+      }
+      renderChrome();
+    },
+  });
+}
+
+// ---------- start ----------
+
+async function showBootError(exc) {
+  try {
+    await i18n.load(navigator.language && navigator.language.startsWith('fr') ? 'fr' : 'en');
+  } catch (ignored) {
+    // strings unavailable: the keys below still say what happened
+  }
+  const note = $('boot-note');
+  note.replaceChildren(
+    h(
+      'span',
+      { class: 'boot-error' },
+      h('strong', { text: t('app.boot_failed') }),
+      h('span', { text: exc && exc.code === 'no_bridge' ? i18n.errorText(exc) : t('app.boot_failed_hint') })
+    )
+  );
+  console.error('boot failed', exc);
+}
+
+async function start() {
+  let data;
+  try {
+    data = await call('boot');
+    state.language = await i18n.load(data.language);
+  } catch (exc) {
+    await showBootError(exc);
+    return;
+  }
+  state.version = data.version;
+  state.dataDir = data.data_dir || '';
+  state.profiles = data.profiles || [];
+  state.active = data.active_profile || null;
+  state.ai = data.ai || state.ai;
+  state.interrupted = data.interrupted || [];
+  applyTheme(data.theme);
+
+  fillIcons();
+  i18n.apply();
+  renderChrome();
+  router = createRouter({ container: $('view'), sidebar: $('sidebar'), render: renderView });
+  $('profile-chip').addEventListener('click', showPicker);
+  router.go('home', { focus: false });
+
+  $('boot-note').textContent = '';
+  document.documentElement.dataset.ready = '1';
+  showPicker();
+}
+
+start();

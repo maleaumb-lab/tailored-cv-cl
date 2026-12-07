@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Everything is local: no remote scripts, styles, fonts or images.
+       'unsafe-eval' is only there because pywebview builds its bridge with new Function(). -->
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>CV Tailor</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <p class="boot-note" id="boot-note" role="status"><span class="boot-spinner" aria-hidden="true"></span></p>
+
+  <div class="app" id="app">
+    <aside class="sidebar" id="sidebar">
+      <button type="button" class="profile-chip" id="profile-chip">
+        <span class="avatar" id="chip-avatar" aria-hidden="true"></span>
+        <span class="chip-text">
+          <span class="chip-label" data-i18n="sidebar.profile_label"></span>
+          <span class="chip-name" id="chip-name"></span>
+        </span>
+        <span class="chip-icon" data-icon="chevrons" aria-hidden="true"></span>
+      </button>
+
+      <nav class="nav" data-i18n-aria-label="nav.label">
+        <button type="button" class="nav-item" data-view="home">
+          <span class="nav-icon" data-icon="home" aria-hidden="true"></span>
+          <span data-i18n="nav.home"></span>
+        </button>
+        <button type="button" class="nav-item" data-view="resume_editor">
+          <span class="nav-icon" data-icon="resume" aria-hidden="true"></span>
+          <span data-i18n="nav.resume_editor"></span>
+        </button>
+        <button type="button" class="nav-item" data-view="letter_editor">
+          <span class="nav-icon" data-icon="letter" aria-hidden="true"></span>
+          <span data-i18n="nav.letter_editor"></span>
+        </button>
+        <button type="button" class="nav-item" data-view="history">
+          <span class="nav-icon" data-icon="history" aria-hidden="true"></span>
+          <span data-i18n="nav.history"></span>
+        </button>
+        <button type="button" class="nav-item" data-view="analytics">
+          <span class="nav-icon" data-icon="analytics" aria-hidden="true"></span>
+          <span data-i18n="nav.analytics"></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <button type="button" class="nav-item" data-view="settings">
+          <span class="nav-icon" data-icon="settings" aria-hidden="true"></span>
+          <span data-i18n="nav.settings"></span>
+        </button>
+        <p class="sidebar-version" id="sidebar-version"></p>
+      </div>
+    </aside>
+
+    <main class="content" id="view"></main>
+  </div>
+
+  <div id="picker-root"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

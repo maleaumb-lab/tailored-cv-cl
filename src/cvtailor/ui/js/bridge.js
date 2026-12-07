@@ -1,0 +1,337 @@
+// The only way the interface talks to Python.
+//
+// In the app, pywebview injects window.pywebview after the page has loaded and fires
+// "pywebviewready"; app.py opens the page as index.html#desktop so we know to wait.
+// Opened in a plain browser (python -m http.server inside ui/), there is no Python:
+// a small in-memory mock answers instead, so the screens can be viewed and clicked.
+// Mock options in the query string: ?seed=1 (two sample profiles), ?claude=on|off|absent,
+// ?os=old (macOS too old for Claude Code), ?lang=fr (system language), ?fail=1 (AI runs fail).
+
+const DESKTOP = window.location.hash === '#desktop';
+const READY_TIMEOUT_MS = 30000;
+
+let apiPromise = null;
+
+function hasPywebview() {
+  return Boolean(window.pywebview && window.pywebview.api && typeof window.pywebview.api.boot === 'function');
+}
+
+function waitForPywebview() {
+  return new Promise((resolve, reject) => {
+    if (hasPywebview()) {
+      resolve(window.pywebview.api);
+      return;
+    }
+    const timer = setTimeout(() => reject({ code: 'no_bridge', message: 'pywebview did not start' }), READY_TIMEOUT_MS);
+    window.addEventListener('pywebviewready', function onReady() {
+      if (!hasPywebview()) return;
+      clearTimeout(timer);
+      window.removeEventListener('pywebviewready', onReady);
+      resolve(window.pywebview.api);
+    });
+  });
+}
+
+function getApi() {
+  if (!apiPromise) {
+    apiPromise = DESKTOP || hasPywebview() ? waitForPywebview() : Promise.resolve(createMock());
+  }
+  return apiPromise;
+}
+
+export function isMock() {
+  return !DESKTOP && !hasPywebview();
+}
+
+// Resolves with the envelope's data; throws {code, message, data?} on error.
+export async function call(method, ...args) {
+  const api = await getApi();
+  if (typeof api[method] !== 'function') {
+    throw { code: 'internal', message: `unknown method ${method}` };
+  }
+  let envelope;
+  try {
+    envelope = await api[method](...args);
+  } catch (exc) {
+    throw { code: 'internal', message: String((exc && exc.message) || exc) };
+  }
+  if (!envelope || typeof envelope !== 'object') {
+    throw { code: 'internal', message: 'empty reply' };
+  }
+  if (envelope.ok) return envelope.data;
+  const error = envelope.error || {};
+  const thrown = { code: error.code || 'internal', message: error.message || '' };
+  if (error.data !== undefined) thrown.data = error.data;
+  throw thrown;
+}
+
+// ---------------------------------------------------------------------------
+// Browser mock: same envelopes and error codes as api.py, nothing persisted.
+
+function createMock() {
+  const params = new URLSearchParams(window.location.search);
+  const MAX_NAME = 60;
+  const ok = (data = null) => ({ ok: true, data });
+  const fail = (code, message = code, data) => ({
+    ok: false,
+    error: data === undefined ? { code, message } : { code, message, data },
+  });
+  const now = () => new Date().toISOString();
+  const uid = () => Math.random().toString(16).slice(2) + Date.now().toString(16);
+  const later = (value, ms = 90) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
+
+  const db = { profiles: [], settings: {}, aiMode: 'auto', proposals: {}, tasks: {}, active: null };
+
+  const claudeParam = params.get('claude') || 'off';
+  const claude = {
+    os_supported: params.get('os') !== 'old',
+    installed: claudeParam !== 'absent',
+    logged_in: claudeParam === 'on',
+    auth_method: claudeParam === 'on' ? 'claude.ai' : null,
+  };
+
+  const nameKey = (name) => name.split(/\s+/).filter(Boolean).join(' ').toLowerCase();
+  function cleanName(name) {
+    const clean = String(name == null ? '' : name).trim();
+    if (!clean) return [null, 'name_empty'];
+    if (Array.from(clean).length > MAX_NAME) return [null, 'name_too_long'];
+    return [clean, null];
+  }
+  const taken = (name, exceptId) => db.profiles.some((p) => p.id !== exceptId && nameKey(p.name) === nameKey(name));
+  const sorted = () =>
+    db.profiles.slice().sort((a, b) => {
+      if (!a.last_opened_at !== !b.last_opened_at) return a.last_opened_at ? -1 : 1;
+      return (b.last_opened_at || b.created_at).localeCompare(a.last_opened_at || a.created_at);
+    });
+  const copy = (value) => JSON.parse(JSON.stringify(value));
+
+  if (params.get('seed')) {
+    const day = 86400000;
+    db.profiles.push(
+      { id: uid(), name: 'Alex Martin', created_at: now(), last_opened_at: new Date(Date.now() - day).toISOString() },
+      { id: uid(), name: 'Summer jobs', created_at: now(), last_opened_at: null }
+    );
+  }
+
+  function aiState() {
+    let mode = 'none';
+    if (db.aiMode === 'copy_paste') mode = 'copy_paste';
+    else if (claude.logged_in) mode = 'connected';
+    return { mode, claude: { ...claude }, can_connect: claude.os_supported };
+  }
+
+  function systemLanguage() {
+    const wanted = params.get('lang') || navigator.language || 'en';
+    return wanted.toLowerCase().startsWith('fr') ? 'fr' : 'en';
+  }
+
+  const owns = (profileId) => profileId === null || profileId === db.active;
+
+  function taskView(task) {
+    const elapsed = Date.now() - task.started;
+    let status = task.status;
+    let stage = 'ai.stage.sending';
+    if (status === 'running' && elapsed > 1200) stage = 'ai.stage.reading_answer';
+    if (status === 'running' && elapsed > 2200) {
+      if (params.get('fail')) {
+        task.status = 'failed';
+        task.error = 'not_logged_in';
+      } else {
+        task.status = 'done';
+        task.result = { ok: true, assistant: 'Mock', greeting: 'Hello from the mock.' };
+      }
+      status = task.status;
+    }
+    if (status !== 'running') stage = 'ai.stage.reading_answer';
+    const states = { done: 'complete', failed: 'failed', interrupted: 'interrupted' };
+    return {
+      id: task.id,
+      kind: task.kind,
+      profile_id: task.profile_id,
+      status,
+      stage,
+      progress: status === 'done' ? 1 : null,
+      fill: status === 'done' ? 1 : 0,
+      state: states[status] || 'indeterminate',
+      result: task.result || null,
+      error: task.error || null,
+      input: task.input,
+    };
+  }
+
+  function startTask(proposal) {
+    const task = {
+      id: uid(),
+      kind: 'ai',
+      profile_id: proposal.profile_id,
+      status: 'running',
+      started: Date.now(),
+      input: { proposal_id: proposal.id },
+    };
+    db.tasks[task.id] = task;
+    return task.id;
+  }
+
+  function findTask(id) {
+    const task = db.tasks[id];
+    return task && owns(task.profile_id) ? task : null;
+  }
+
+  function parsePaste(text) {
+    const source = String(text || '');
+    if (!source.trim()) return [null, ['Nothing was pasted.']];
+    const fenced = source.match(/```[a-z]*\s*([\s\S]*?)```/i);
+    try {
+      const value = JSON.parse(fenced ? fenced[1] : source);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return [null, ['The answer must be a JSON object: expected an object.']];
+      }
+      const missing = ['ok', 'assistant', 'greeting'].filter((k) => !(k in value));
+      if (missing.length) return [null, missing.map((k) => `$: missing required key '${k}'`)];
+      return [value, []];
+    } catch (exc) {
+      return [null, ['The answer could not be read as JSON.']];
+    }
+  }
+
+  const api = {
+    boot() {
+      db.active = null;
+      return ok({
+        version: '0.1.0',
+        language: db.settings.language || systemLanguage(),
+        theme: db.settings.theme || 'system',
+        profiles: copy(sorted()),
+        active_profile: null,
+        ai: aiState(),
+        interrupted: [],
+        data_dir: '~/Library/Application Support/CV Tailor (mock)',
+      });
+    },
+    profiles_list: () => ok(copy(sorted())),
+    profile_create(name) {
+      const [clean, code] = cleanName(name);
+      if (code) return fail(code);
+      if (taken(clean)) return fail('name_taken');
+      const profile = { id: uid(), name: clean, created_at: now(), last_opened_at: null };
+      db.profiles.push(profile);
+      return ok(copy(profile));
+    },
+    profile_open(id) {
+      const profile = db.profiles.find((p) => p.id === id);
+      if (!profile) return fail('not_found');
+      profile.last_opened_at = now();
+      db.active = id;
+      return ok({ profile: copy(profile), interrupted: [] });
+    },
+    profile_rename(id, name) {
+      const profile = db.profiles.find((p) => p.id === id);
+      if (!profile) return fail('not_found');
+      const [clean, code] = cleanName(name);
+      if (code) return fail(code);
+      if (taken(clean, id)) return fail('name_taken');
+      profile.name = clean;
+      return ok(copy(profile));
+    },
+    profile_delete(id, typed) {
+      const profile = db.profiles.find((p) => p.id === id);
+      if (!profile) return fail('not_found');
+      if (String(typed == null ? '' : typed).trim() !== profile.name) return fail('confirm_mismatch');
+      db.profiles = db.profiles.filter((p) => p.id !== id);
+      if (db.active === id) db.active = null;
+      return ok(null);
+    },
+    settings_set(key, value) {
+      const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'] }[key];
+      if (!allowed || !allowed.includes(value)) return fail('bad_setting');
+      db.settings[key] = value;
+      return ok({ key, value });
+    },
+    ai_status: () => ok(aiState()),
+    ai_connect_claude() {
+      if (!claude.os_supported) return fail('unsupported_os');
+      if (!claude.installed) return fail('not_installed');
+      claude.logged_in = true; // pretend the Terminal sign-in worked
+      claude.auth_method = 'claude.ai';
+      return ok(null);
+    },
+    ai_set_mode(mode) {
+      if (mode !== 'auto' && mode !== 'copy_paste') return fail('bad_mode');
+      db.aiMode = mode;
+      return ok(aiState());
+    },
+    ai_prepare(task, payload) {
+      if (task !== 'ping') return fail('bad_task');
+      if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return fail('bad_payload');
+      const { mode } = aiState();
+      if (mode === 'none') return fail('no_ai');
+      const proposal = { id: uid(), profile_id: db.active, task, payload, status: 'pending', parsed: null };
+      db.proposals[proposal.id] = proposal;
+      const sent = Object.keys(payload)
+        .filter((k) => payload[k] !== null && payload[k] !== '')
+        .map((k) => ({ label_key: `ai.sent.${k}`, chars: String(payload[k]).length }));
+      return ok({
+        proposal_id: proposal.id,
+        prompt: `(mock prompt)\n\n${JSON.stringify(payload, null, 2)}\n\nAnswer with one JSON object inside a \`\`\`json code block and nothing else.`,
+        sent,
+        mode,
+      });
+    },
+    ai_run(proposalId) {
+      const proposal = db.proposals[proposalId];
+      if (!proposal || !owns(proposal.profile_id)) return fail('not_found');
+      return ok({ task_id: startTask(proposal) });
+    },
+    ai_submit_answer(proposalId, text) {
+      const proposal = db.proposals[proposalId];
+      if (!proposal || !owns(proposal.profile_id)) return fail('not_found');
+      const [value, errors] = parsePaste(text);
+      if (!value) {
+        const correction = `Your previous answer could not be used. Please fix these problems:\n${errors
+          .map((e) => `- ${e}`)
+          .join('\n')}`;
+        return fail('bad_answer', errors.join('\n'), { errors, correction });
+      }
+      proposal.parsed = value;
+      return ok({ value });
+    },
+    task_get(id) {
+      const task = findTask(id);
+      return task ? ok(taskView(task)) : fail('not_found');
+    },
+    task_retry(id) {
+      const task = findTask(id);
+      if (!task) return fail('not_found');
+      const view = taskView(task);
+      if (view.status === 'running') return fail('task_running');
+      if (view.status === 'done') return fail('not_retryable');
+      delete db.tasks[id];
+      return ok({ task_id: startTask(db.proposals[task.input.proposal_id] || { id: null, profile_id: task.profile_id }) });
+    },
+    task_discard(id) {
+      const task = findTask(id);
+      if (!task) return fail('not_found');
+      if (taskView(task).status === 'running') return fail('task_running');
+      delete db.tasks[id];
+      return ok(null);
+    },
+    open_external(target) {
+      const urls = {
+        claude: 'https://claude.ai/new',
+        chatgpt: 'https://chatgpt.com/',
+        claude_code_install: 'https://code.claude.com/docs/en/setup',
+      };
+      if (!Object.prototype.hasOwnProperty.call(urls, target)) return fail('bad_target');
+      console.info('[mock] would open', urls[target]);
+      return ok(null);
+    },
+  };
+
+  // Every mock answer arrives a moment later, like the real bridge.
+  const delayed = {};
+  for (const name of Object.keys(api)) {
+    delayed[name] = (...args) => later(api[name](...args));
+  }
+  console.info('[CV Tailor] No Python bridge: using the in-memory browser mock.');
+  return delayed;
+}

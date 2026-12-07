@@ -3,7 +3,7 @@ from __future__ import annotations
 import sqlite3
 from typing import Callable, Optional
 
-from .. import settings
+from .. import db, settings
 from . import claude_code, prompting, registry
 from .claude_code import ClaudeError
 from .copy_paste import parse_answer
@@ -24,8 +24,9 @@ def _safe_status() -> dict:
 
 
 def ai_state(conn: sqlite3.Connection) -> dict:
-    claude = _safe_status()
-    preference = settings.get(conn, "ai_mode", "auto")
+    claude = _safe_status()  # runs `claude`: keep it outside the db lock
+    with db.LOCK:
+        preference = settings.get(conn, "ai_mode", "auto")
     if preference == "copy_paste":
         mode = "copy_paste"
     elif claude["logged_in"]:

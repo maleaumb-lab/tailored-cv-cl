@@ -1,0 +1,365 @@
+"""The JS bridge: every public method returns an envelope and never raises.
+
+pywebview calls these methods on worker threads, so each body runs under
+``db.LOCK`` unless it starts a background task or runs an external program
+(``claude``, the browser), which must never happen while the lock is held.
+"""
+from __future__ import annotations
+
+import functools
+import json
+import logging
+import os
+import sqlite3
+import webbrowser
+from typing import Any, Callable, Dict, Iterable, List, Optional
+
+from . import __version__, db, paths, profiles, settings, tasks
+from .ai import claude_code, prompting, proposals, registry, service
+from .ai.claude_code import ClaudeError
+from .ai.copy_paste import correction_request, parse_answer
+from .profiles import ProfileError
+
+log = logging.getLogger(__name__)
+
+LANGUAGES = ("en", "fr")
+THEMES = ("light", "dark", "system")
+ALLOWED_SETTINGS = {"language": LANGUAGES, "theme": THEMES}
+
+EXTERNAL_TARGETS = {
+    "claude": "https://claude.ai/new",
+    "chatgpt": "https://chatgpt.com/",
+    "claude_code_install": "https://code.claude.com/docs/en/setup",
+}
+
+# Every code an envelope can carry; the UI has an "error.<code>" message for each.
+ERROR_CODES = (
+    # profiles.ProfileError
+    "name_empty",
+    "name_too_long",
+    "name_taken",
+    "confirm_mismatch",
+    "not_found",
+    # claude_code.ClaudeError
+    "not_installed",
+    "not_logged_in",
+    "timeout",
+    "failed",
+    "bad_output",
+    # this module
+    "bad_setting",
+    "bad_target",
+    "bad_mode",
+    "bad_task",
+    "bad_payload",
+    "no_ai",
+    "bad_answer",
+    "not_pending",
+    "not_retryable",
+    "task_running",
+    "unsupported_os",
+    "internal",
+)
+
+
+class ApiError(Exception):
+    def __init__(self, code: str, message: str = "", data: Any = None) -> None:
+        super().__init__(message or code)
+        self.code = code
+        self.data = data
+
+
+def reduce_language(preferred: Iterable[str]) -> str:
+    """First of the user's languages that the app speaks, else English."""
+    for tag in preferred:
+        base = str(tag).replace("_", "-").split("-")[0].lower()
+        if base in LANGUAGES:
+            return base
+    return "en"
+
+
+def system_language() -> str:
+    preferred: List[str] = []
+    try:
+        from Foundation import NSLocale  # pyobjc, installed with pywebview on macOS
+
+        preferred = [str(x) for x in NSLocale.preferredLanguages()]
+    except Exception:
+        pass
+    if not preferred:
+        for var in ("LC_ALL", "LC_MESSAGES", "LANG"):
+            if os.environ.get(var):
+                preferred.append(os.environ[var])
+                break
+    return reduce_language(preferred)
+
+
+def _error(code: str, message: str, data: Any = None) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"code": code, "message": message or code}
+    if data is not None:
+        body["data"] = data
+    return {"ok": False, "error": body}
+
+
+def _endpoint(locked: bool = True) -> Callable:
+    """Wrap a method so it returns the envelope, under the db lock if asked."""
+
+    def decorate(fn: Callable) -> Callable:
+        @functools.wraps(fn)
+        def wrapper(self: "Api", *args: Any, **kwargs: Any) -> Dict[str, Any]:
+            try:
+                if locked:
+                    with db.LOCK:
+                        data = fn(self, *args, **kwargs)
+                else:
+                    data = fn(self, *args, **kwargs)
+                return {"ok": True, "data": data}
+            except ApiError as exc:
+                return _error(exc.code, str(exc), exc.data)
+            except (ProfileError, ClaudeError) as exc:
+                return _error(exc.code, str(exc))
+            except Exception as exc:
+                log.exception("Api.%s failed", fn.__name__)
+                return _error("internal", "%s: %s" % (exc.__class__.__name__, exc))
+
+        return wrapper
+
+    return decorate
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else ""
+
+
+class Api:
+    def __init__(self, conn: Optional[sqlite3.Connection] = None) -> None:
+        self._conn = conn if conn is not None else db.open_db()
+        tasks.mark_interrupted(self._conn)
+        self._runner = tasks.TaskRunner(self._conn)
+        self._active_id: Optional[str] = None
+        self._ai_cache: Optional[dict] = None
+        self._window: Any = None
+        # task kind -> factory(input) -> fn(report), used by task_retry
+        self._task_factories: Dict[str, Callable[[Any], Callable]] = {
+            "ai": self._ai_task_fn,
+        }
+
+    def attach_window(self, window: Any) -> None:
+        self._window = window
+
+    # pywebview exposes every public method to JS; this one stays Python-only.
+    attach_window._serializable = False  # type: ignore[attr-defined]
+
+    # ---------- internals ----------
+
+    def _refresh_ai(self) -> dict:
+        state = service.ai_state(self._conn)
+        self._ai_cache = state
+        return state
+
+    def _owns(self, profile_id: Optional[str]) -> bool:
+        return profile_id is None or profile_id == self._active_id
+
+    def _owned_task(self, task_id: Any) -> Dict[str, Any]:
+        if not isinstance(task_id, str):
+            raise ApiError("not_found", "Task not found")
+        try:
+            view = self._runner.get(task_id)
+        except KeyError:
+            raise ApiError("not_found", "Task not found")
+        if not self._owns(view["profile_id"]):
+            raise ApiError("not_found", "Task not found")
+        return view
+
+    def _owned_proposal(self, proposal_id: Any) -> Dict[str, Any]:
+        if not isinstance(proposal_id, str):
+            raise ApiError("not_found", "Proposal not found")
+        try:
+            proposal = proposals.get(self._conn, proposal_id)
+        except KeyError:
+            raise ApiError("not_found", "Proposal not found")
+        if not self._owns(proposal["profile_id"]):
+            raise ApiError("not_found", "Proposal not found")
+        return proposal
+
+    def _ai_task_fn(self, input: Any) -> Callable:
+        proposal_id = input.get("proposal_id") if isinstance(input, dict) else None
+
+        def run(report: Callable[[str, Optional[float]], None]) -> dict:
+            proposal = proposals.get(self._conn, proposal_id)
+            value = service.run_connected(proposal["task"], proposal["request"], report)
+            proposals.record_answer(self._conn, proposal_id, json.dumps(value), value)
+            return value
+
+        return run
+
+    # ---------- launch ----------
+
+    @_endpoint(locked=False)
+    def boot(self) -> Dict[str, Any]:
+        ai = self._refresh_ai()  # runs `claude auth status`: outside the lock
+        with db.LOCK:
+            self._active_id = None  # the picker always shows at launch
+            language = settings.get(self._conn, "language")
+            if language not in LANGUAGES:
+                language = system_language()
+            theme = settings.get(self._conn, "theme", "system")
+            if theme not in THEMES:
+                theme = "system"
+            return {
+                "version": __version__,
+                "language": language,
+                "theme": theme,
+                "profiles": profiles.list_all(self._conn),
+                "active_profile": None,
+                "ai": ai,
+                "interrupted": tasks.list_interrupted(self._conn, None),
+                "data_dir": str(paths.data_dir()),
+            }
+
+    # ---------- profiles ----------
+
+    @_endpoint()
+    def profiles_list(self) -> List[Dict[str, object]]:
+        return profiles.list_all(self._conn)
+
+    @_endpoint()
+    def profile_create(self, name: Any) -> Dict[str, object]:
+        return profiles.create(self._conn, _text(name))
+
+    @_endpoint()
+    def profile_open(self, profile_id: Any) -> Dict[str, Any]:
+        profile = profiles.mark_opened(self._conn, _text(profile_id))
+        self._active_id = str(profile["id"])
+        interrupted = tasks.list_interrupted(self._conn, None)
+        interrupted += tasks.list_interrupted(self._conn, self._active_id)
+        return {"profile": profile, "interrupted": interrupted}
+
+    @_endpoint()
+    def profile_rename(self, profile_id: Any, name: Any) -> Dict[str, object]:
+        return profiles.rename(self._conn, _text(profile_id), _text(name))
+
+    @_endpoint()
+    def profile_delete(self, profile_id: Any, typed_name: Any) -> None:
+        profiles.delete(self._conn, _text(profile_id), _text(typed_name))
+        if profile_id == self._active_id:
+            self._active_id = None
+
+    # ---------- settings ----------
+
+    @_endpoint()
+    def settings_set(self, key: Any, value: Any) -> Dict[str, Any]:
+        allowed = ALLOWED_SETTINGS.get(key) if isinstance(key, str) else None
+        if allowed is None or not isinstance(value, str) or value not in allowed:
+            raise ApiError("bad_setting", "Unknown setting or value")
+        settings.set(self._conn, key, value)
+        return {"key": key, "value": value}
+
+    # ---------- AI ----------
+
+    @_endpoint(locked=False)
+    def ai_status(self, refresh: Any = False) -> dict:
+        if refresh or self._ai_cache is None:
+            return self._refresh_ai()
+        return self._ai_cache
+
+    @_endpoint(locked=False)
+    def ai_connect_claude(self) -> None:
+        if not claude_code.os_supported():
+            raise ApiError("unsupported_os", "This macOS version cannot run Claude Code")
+        claude_code.login()  # opens Terminal: never under the lock
+
+    @_endpoint(locked=False)
+    def ai_set_mode(self, mode: Any) -> dict:
+        if not isinstance(mode, str) or mode not in service.MODES:
+            raise ApiError("bad_mode", "Unknown AI mode")
+        service.set_mode(self._conn, mode)
+        return self._refresh_ai()
+
+    @_endpoint(locked=False)
+    def ai_prepare(self, task: Any, payload: Any) -> Dict[str, Any]:
+        if not isinstance(task, str) or task not in registry.TASKS:
+            raise ApiError("bad_task", "Unknown AI task")
+        if not isinstance(payload, dict):
+            raise ApiError("bad_payload", "The request data must be an object")
+        state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()
+        mode = state["mode"]
+        if mode == "none":
+            raise ApiError("no_ai", "No AI is connected")
+        provider = "claude_code" if mode == "connected" else "copy_paste"
+        definition = registry.get(task)
+        with db.LOCK:
+            proposal_id = proposals.create(
+                self._conn, self._active_id, task, provider, payload
+            )
+        return {
+            "proposal_id": proposal_id,
+            "prompt": prompting.build_prompt(definition, payload),
+            "sent": prompting.sent_summary(definition, payload),
+            "mode": mode,
+        }
+
+    @_endpoint()
+    def ai_run(self, proposal_id: Any) -> Dict[str, str]:
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["status"] != "pending":
+            raise ApiError("not_pending", "This request was already decided")
+        task_input = {"proposal_id": proposal["id"]}
+        task_id = self._runner.start(
+            "ai",
+            self._task_factories["ai"](task_input),
+            profile_id=proposal["profile_id"],
+            input=task_input,
+        )
+        return {"task_id": task_id}
+
+    @_endpoint()
+    def ai_submit_answer(self, proposal_id: Any, text: Any) -> Dict[str, Any]:
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["status"] != "pending":
+            raise ApiError("not_pending", "This request was already decided")
+        definition = registry.get(str(proposal["task"]))
+        answer = _text(text)
+        value, errors = parse_answer(definition, answer)
+        if value is None:
+            raise ApiError(
+                "bad_answer",
+                "\n".join(errors),
+                {"errors": errors, "correction": correction_request(definition, answer, errors)},
+            )
+        proposals.record_answer(self._conn, str(proposal["id"]), answer, value)
+        return {"value": value}
+
+    # ---------- tasks ----------
+
+    @_endpoint()
+    def task_get(self, task_id: Any) -> Dict[str, Any]:
+        return self._owned_task(task_id)
+
+    @_endpoint()
+    def task_retry(self, task_id: Any) -> Dict[str, str]:
+        view = self._owned_task(task_id)
+        if view["status"] == "running":
+            raise ApiError("task_running", "The task is still running")
+        factory = self._task_factories.get(view["kind"])
+        if factory is None or view["status"] not in ("failed", "interrupted"):
+            raise ApiError("not_retryable", "This task cannot be retried")
+        new_id = self._runner.retry(view["id"], factory(view["input"]))
+        self._runner.discard(view["id"])  # the new task replaces it
+        return {"task_id": new_id}
+
+    @_endpoint()
+    def task_discard(self, task_id: Any) -> None:
+        view = self._owned_task(task_id)
+        if view["status"] == "running":
+            raise ApiError("task_running", "The task is still running")
+        self._runner.discard(view["id"])
+
+    # ---------- outside the app ----------
+
+    @_endpoint(locked=False)
+    def open_external(self, target: Any) -> None:
+        url = EXTERNAL_TARGETS.get(target) if isinstance(target, str) else None
+        if url is None:
+            raise ApiError("bad_target", "Unknown link")
+        webbrowser.open(url)
