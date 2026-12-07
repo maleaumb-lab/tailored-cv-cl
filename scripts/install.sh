@@ -226,8 +226,15 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
 
   step "Preparing CV Tailor's own Python environment"
   VPY="$RUNTIME/venv/bin/python"
-  if [ -x "$VPY" ] && ! "$VPY" -c 'import sys' >/dev/null 2>&1; then
-    rm -rf "$RUNTIME/venv"
+  # Reuse the environment only if it runs and was made by the same Python version as $PY;
+  # otherwise a Mac that installed with another Python would keep it for ever.
+  if [ -x "$VPY" ]; then
+    want=$(py_version "$PY")
+    have=$(py_version "$VPY")
+    if [ -z "$have" ] || [ "$have" != "$want" ]; then
+      say "Rebuilding CV Tailor's Python environment for Python $want"
+      rm -rf "$RUNTIME/venv"
+    fi
   fi
   if [ ! -x "$VPY" ]; then
     "$PY" -m venv "$RUNTIME/venv" >>"$LOG" 2>&1 || die "could not create the Python environment (details: $LOG)"
@@ -251,9 +258,9 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
     cat >&2 <<EOF
 
-CV Tailor's libraries were installed but do not load with this Python
-($("$VPY" --version 2>&1)), so the new version was not put in place and the app
-was not built.
+CV Tailor's libraries were updated, but they do not load with this Python
+($("$VPY" --version 2>&1)). The program itself was not replaced and the app was
+not rebuilt.
 - If that is not Python 3.12, install Python 3.12 from
   $PYTHON_URL
   then run the install line again.
