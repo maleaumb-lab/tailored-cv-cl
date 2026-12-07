@@ -608,19 +608,54 @@ def own_words(original: str, pieces: List[str]) -> List[str]:
     return [text[s[0]:s[1]] if s else "" for s in spans(original, pieces)]
 
 
-def left_out(original: str, pieces: List[str]) -> List[str]:
-    """What the pieces did not cover, cut like a local split (nothing silently dropped)."""
+def block_ranges(original: str, blocks: List[Dict[str, str]]) -> Optional[List[Tuple[str, int, int]]]:
+    """``(block id, start, end)`` of each inbox block inside ``original`` (NFC, like ``spans``),
+    when ``original`` is exactly those blocks joined by a blank line, as the inbox sort builds
+    it; None when it is not (the inbox changed since the text was made)."""
+    nfc = [unicodedata.normalize("NFC", b["text"]) for b in blocks]
+    if not blocks or "\n\n".join(nfc) != unicodedata.normalize("NFC", original):
+        return None
+    out = []
+    position = 0
+    for block, text in zip(blocks, nfc):
+        out.append((block["id"], position, position + len(text)))
+        position += len(text) + 2
+    return out
+
+
+def origins_of(span: Optional[Tuple[int, int]], ranges: Optional[List[Tuple[str, int, int]]]) -> List[str]:
+    """Ids of the blocks a piece's span overlaps; [] when either is unknown."""
+    if not span or not ranges:
+        return []
+    return [block_id for block_id, start, end in ranges if span[0] < end and span[1] > start]
+
+
+def left_out_spans(original: str, pieces: List[str]) -> List[Tuple[str, Tuple[int, int]]]:
+    """What the pieces did not cover, cut like a local split (nothing silently dropped), each
+    with its place in ``original`` (NFC, like ``spans``)."""
     text = unicodedata.normalize("NFC", original)
     covered = sorted(s for s in spans(original, pieces) if s)
     gaps = []
     cursor = 0
     for start, end in covered:
         if start > cursor:
-            gaps.append(text[cursor:start])
+            gaps.append((cursor, text[cursor:start]))
         cursor = max(cursor, end)
-    gaps.append(text[cursor:])
-    out: List[str] = []
-    for gap in gaps:
-        if re.search(r"\w", gap):
-            out.extend(split_local(gap))
+    gaps.append((cursor, text[cursor:]))
+    out: List[Tuple[str, Tuple[int, int]]] = []
+    for offset, gap in gaps:
+        if not re.search(r"\w", gap):
+            continue
+        inner = 0
+        for piece in split_local(gap):
+            place = locate(gap, piece, inner)
+            if place is None:  # cannot happen: a local piece is a part of its gap
+                continue
+            inner = place[1]
+            out.append((piece, (offset + place[0], offset + place[1])))
     return out
+
+
+def left_out(original: str, pieces: List[str]) -> List[str]:
+    """What the pieces did not cover, cut like a local split (nothing silently dropped)."""
+    return [piece for piece, _ in left_out_spans(original, pieces)]

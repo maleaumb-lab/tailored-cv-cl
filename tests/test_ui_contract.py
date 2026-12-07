@@ -199,6 +199,20 @@ def test_your_data_fix_round_strings(en, fr):
     assert "stage !== 'review'" in view
 
 
+def test_inbox_sort_carries_origins_not_text(en, fr):
+    assert en["data.review.removed_inbox"] == (
+        "A note stays in the waiting list only if you remove all of its pieces."
+    )
+    assert fr["data.review.removed_inbox"] == (
+        "Une note ne reste dans la liste d'attente que si vous retirez tous ses morceaux."
+    )
+    view = (DATA_JS / "your_data.js").read_text(encoding="utf-8")
+    # the inbox ids go to the server when pieces are made, never when they are confirmed
+    assert "call('notes_prepare', inbox ? null : text, useAi, inbox ? inbox.ids : null)" in view
+    assert "call('notes_from_answer', proposalId, inbox ? inbox.ids : null)" in view
+    assert "call('notes_confirm', payload, inbox ? 'notes' : 'add_info')" in view
+
+
 def test_notes_are_shown_as_text_only():
     md_view = (DATA_JS / "md_view.js").read_text(encoding="utf-8")
     assert "text: part" in md_view

@@ -391,6 +391,6 @@
   "data.import.warning.note_too_long": "{name}: a note over 5,000 characters was not imported.",
   "data.import.warning.topic_full": "{name}: the topic file is full (2 MB), so none of its notes were imported.",
   "data.review.too_many": "{count} notes is more than the {max} that can be added at a time. Remove some, or go back and add the text in two parts.",
-  "data.review.removed_inbox": "A note you remove stays in the waiting list.",
+  "data.review.removed_inbox": "A note stays in the waiting list only if you remove all of its pieces.",
   "data.review.removed_add": "A note you remove is not saved."
 }

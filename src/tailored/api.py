@@ -584,29 +584,62 @@ class Api:
         return {"key": topic["key"], "blocks": topic["blocks"]}
 
     @_endpoint(locked=False)
-    def notes_prepare(self, text: Any, use_ai: Any = False) -> Dict[str, Any]:
+    def notes_prepare(self, text: Any, use_ai: Any = False, inbox_ids: Any = None) -> Dict[str, Any]:
         """Cut ``text`` into pieces with a suggested topic, here; or, only when ``use_ai`` is
-        True, return the AI request for the AI panel (which shows what is sent first)."""
+        True, return the AI request for the AI panel (which shows what is sent first).
+
+        Sorting the inbox: ``inbox_ids`` (from notes_inbox) replaces ``text``. The text is then
+        those inbox notes joined by a blank line, and each local piece carries ``origins``: the
+        id of the inbox note it was cut from, which notes_confirm uses to empty the inbox."""
         with db.LOCK:
-            self._profile_id()
+            profile_id = self._profile_id()
             language = self._language()
+        blocks = None if inbox_ids is None else self._inbox_blocks(profile_id, inbox_ids)
+        if blocks is not None:
+            if not blocks:
+                raise NotesError("empty_text", "There is nothing waiting to be sorted")
+            text = "\n\n".join(b["text"] for b in blocks)
         clean = notes.check_piece(text, notes.MAX_INPUT)
         if use_ai is True:
             state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()
             if state["mode"] == "none":
                 raise ApiError("no_ai", "No AI is connected")
             return {"mode": "ai", "task": "label_notes", "payload": {"language": language, "text": clean}}
-        pieces = notes.split_local(clean)
-        _check_piece_count(len(pieces))
-        return {
-            "mode": "local",
-            "pieces": [{"text": p, "topic": notes.suggest_topic(p, language)} for p in pieces],
-        }
+        if blocks is None:
+            cut = [(p, None) for p in notes.split_local(clean)]
+        else:
+            cut = [(p, [b["id"]]) for b in blocks for p in notes.split_local(b["text"])]
+        _check_piece_count(len(cut))
+        pieces = []
+        for piece, origins in cut:
+            item: Dict[str, Any] = {"text": piece, "topic": notes.suggest_topic(piece, language)}
+            if origins is not None:
+                item["origins"] = origins
+            pieces.append(item)
+        return {"mode": "local", "pieces": pieces}
+
+    def _inbox_blocks(self, profile_id: str, inbox_ids: Any) -> List[Dict[str, str]]:
+        """The active profile's inbox notes named by ``inbox_ids``, in that order; ids that are
+        not in this inbox are left out."""
+        if not isinstance(inbox_ids, list) or not all(isinstance(i, str) for i in inbox_ids):
+            raise ApiError("bad_request", "inbox_ids must be a list of ids")
+        by_id = {b["id"]: b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"]}
+        out, seen = [], set()
+        for block_id in inbox_ids:
+            if block_id in by_id and block_id not in seen:
+                seen.add(block_id)
+                out.append(by_id[block_id])
+        return out
 
     @_endpoint()
-    def notes_from_answer(self, proposal_id: Any) -> Dict[str, Any]:
-        """The AI's pieces, each checked to be the user's own words, plus what it left out."""
+    def notes_from_answer(self, proposal_id: Any, inbox_ids: Any = None) -> Dict[str, Any]:
+        """The AI's pieces, each checked to be the user's own words, plus what it left out.
+
+        Sorting the inbox: pass the same ``inbox_ids`` as notes_prepare. Each piece then carries
+        ``origins``, the inbox notes its text overlaps in the text that was sent; [] when the
+        inbox has changed since (then no inbox note is emptied by it)."""
         profile_id = self._profile_id()
+        blocks = None if inbox_ids is None else self._inbox_blocks(profile_id, inbox_ids)
         proposal = self._owned_proposal(proposal_id)
         if proposal["profile_id"] != profile_id:
             raise ApiError("not_found", "Proposal not found")
@@ -627,14 +660,20 @@ class Api:
             numbers = [i + 1 for i in bad]
             errors = ["Piece %d is not the text as you wrote it." % n for n in numbers]
             raise ApiError("bad_answer", "\n".join(errors), {"pieces": numbers, "errors": errors})
+        ranges = None if blocks is None else notes.block_ranges(original, blocks)
+
+        def piece(text: str, topic: str, span: Any, left_out: bool) -> Dict[str, Any]:
+            item: Dict[str, Any] = {"text": text.strip(), "topic": topic, "left_out": left_out}
+            if blocks is not None:
+                item["origins"] = notes.origins_of(span, ranges)
+            return item
+
+        spans = notes.spans(original, texts)
         own = notes.own_words(original, texts)
-        pieces = [
-            {"text": text.strip(), "topic": item["topic"], "left_out": False}
-            for text, item in zip(own, items)
-        ]
+        pieces = [piece(text, item["topic"], span, False) for text, item, span in zip(own, items, spans)]
         language = self._language()
-        missing = notes.left_out(original, texts)
-        pieces += [{"text": p, "topic": notes.suggest_topic(p, language), "left_out": True} for p in missing]
+        missing = notes.left_out_spans(original, texts)
+        pieces += [piece(text, notes.suggest_topic(text, language), span, True) for text, span in missing]
         try:
             _check_piece_count(len(pieces))  # notes_confirm would refuse them all
         except ApiError:
@@ -644,11 +683,12 @@ class Api:
         return {"pieces": pieces, "left_out": len(missing)}
 
     @_endpoint()
-    def notes_confirm(self, pieces: Any, source: Any, inbox_ids: Any = None) -> Dict[str, int]:
-        """Append the reviewed pieces to their topics. With ``inbox_ids`` (sorting the inbox),
-        each piece keeps the source of the inbox note it came from, and an inbox note leaves
-        the inbox only when at least one confirmed piece comes from it: a note whose pieces the
-        user removed stays there. Every piece is checked before anything is written."""
+    def notes_confirm(self, pieces: Any, source: Any) -> Dict[str, int]:
+        """Append the reviewed pieces to their topics. Sorting the inbox, a piece carries the
+        ``origins`` it was given (edited text keeps them): each origin that is an inbox note of
+        this profile gives the piece its source, and every inbox note named by a confirmed
+        piece leaves the inbox. A note none of whose pieces was confirmed stays. Any other
+        origin is ignored. Every piece is checked before anything is written."""
         profile_id = self._profile_id()
         notes.check_source(source)
         if not isinstance(pieces, list):
@@ -661,20 +701,16 @@ class Api:
             topic = piece.get("topic")
             if topic not in notes.TOPIC_KEYS:
                 raise NotesError("bad_topic", "Unknown topic")
-            checked.append((topic, notes.check_piece(piece.get("text"))))
-        if inbox_ids is not None and not (
-            isinstance(inbox_ids, list) and all(isinstance(i, str) for i in inbox_ids)
-        ):
-            raise ApiError("bad_request", "inbox_ids must be a list of ids")
-        wanted = set(inbox_ids or [])
-        sorted_out = [b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"] if b["id"] in wanted]
+            origins = piece.get("origins")
+            origins = [o for o in origins if isinstance(o, str)] if isinstance(origins, list) else []
+            checked.append((topic, notes.check_piece(piece.get("text")), origins))
+        inbox = {b["id"]: b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"]}
         by_topic: Dict[str, List[Any]] = {}
-        used = set()  # inbox notes that at least one confirmed piece comes from
-        for topic, text in checked:
-            origin = next((b for b in sorted_out if notes.locate(b["text"], text)), None)
-            if origin is not None:
-                used.add(origin["id"])
-            by_topic.setdefault(topic, []).append((text, origin["source"] if origin else source))
+        used: List[str] = []  # inbox notes named by at least one confirmed piece
+        for topic, text, origins in checked:
+            known = [o for o in origins if o in inbox]
+            used += [o for o in known if o not in used]
+            by_topic.setdefault(topic, []).append((text, inbox[known[0]]["source"] if known else source))
         added = skipped = 0
         topics = set()
         for topic, items in by_topic.items():  # one write per topic file
@@ -684,11 +720,9 @@ class Api:
                 else:
                     added += 1
                     topics.add(topic)
-        for block in sorted_out:
-            if block["id"] not in used:
-                continue  # none of its pieces was kept: it stays in the inbox
+        for block_id in used:
             try:
-                notes.delete_block(profile_id, notes.INBOX, block["id"])
+                notes.delete_block(profile_id, notes.INBOX, block_id)
             except NotesError:
                 pass  # already gone
         if checked:

@@ -336,6 +336,15 @@ def test_check_verbatim_allows_whitespace_changes_only():
     assert notes.check_verbatim(original, good + bad) == [3, 4, 5, 6, 7]
 
 
+def test_left_out_spans_give_the_place_in_the_original():
+    original = "One idea.\n\nA second idea.\n\nA third idea.\n\nA third idea."
+    found = notes.left_out_spans(original, ["One idea.", "A third idea."])
+    assert [text for text, _ in found] == ["A second idea.", "A third idea."]
+    for text, (start, end) in found:
+        assert original[start:end] == text
+    assert found[1][1][0] == original.rindex("A third idea.")
+
+
 def test_left_out_finds_what_the_pieces_did_not_cover():
     original = "One idea.\n\nA second idea.\n\nA third idea."
     assert notes.left_out(original, ["One idea.", "A third idea."]) == ["A second idea."]

@@ -119,6 +119,12 @@ export function installYourDataMock(api, env) {
     return block;
   }
   const isTopic = (key) => TOPICS.includes(key) || key === '_inbox';
+  // The active profile's inbox notes named by ids, in that order (unknown ids left out).
+  function inboxBlocks(ids) {
+    if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string')) return { error: fail('bad_request') };
+    const inbox = topicOf(db.active, '_inbox');
+    return ids.map((id) => inbox.find((b) => b.id === id)).filter(Boolean);
+  }
   // Newest first, as in Python (later pushes first when the times are equal).
   const newestFirst = (events) =>
     events.map((e, i) => [e, i]).sort(([a, i], [b, j]) => b.created_at.localeCompare(a.created_at) || j - i).map(([e]) => e);
@@ -275,8 +281,15 @@ export function installYourDataMock(api, env) {
       if (!isTopic(key)) return fail('bad_topic');
       return ok({ key, blocks: copy(topicOf(db.active, key)) });
     },
-    notes_prepare(text, useAi = false) {
+    notes_prepare(text, useAi = false, inboxIds = null) {
       if (needProfile()) return needProfile();
+      // Sorting the inbox: the server builds the text from the notes and keeps their ids (origins).
+      const blocks = inboxIds === null ? null : inboxBlocks(inboxIds);
+      if (blocks && blocks.error) return blocks.error;
+      if (blocks) {
+        if (!blocks.length) return fail('empty_text');
+        text = blocks.map((b) => b.text).join('\n\n');
+      }
       if (typeof text !== 'string') return fail('bad_request');
       const clean = text.trim();
       if (!clean) return fail('empty_text');
@@ -285,12 +298,19 @@ export function installYourDataMock(api, env) {
         if (aiState().mode === 'none') return fail('no_ai');
         return ok({ mode: 'ai', task: 'label_notes', payload: { language: db.settings.language || 'en', text: clean } });
       }
-      const pieces = split(clean);
-      if (pieces.length > MAX_PIECES) return fail('too_many_pieces', `This text makes ${pieces.length} notes`);
-      return ok({ mode: 'local', pieces: pieces.map((p) => ({ text: p, topic: suggest(p) })) });
+      const cut = blocks
+        ? blocks.flatMap((b) => split(b.text).map((p) => [p, [b.id]]))
+        : split(clean).map((p) => [p, null]);
+      if (cut.length > MAX_PIECES) return fail('too_many_pieces', `This text makes ${cut.length} notes`);
+      return ok({
+        mode: 'local',
+        pieces: cut.map(([p, origins]) => (origins ? { text: p, topic: suggest(p), origins } : { text: p, topic: suggest(p) })),
+      });
     },
-    notes_from_answer(proposalId) {
+    notes_from_answer(proposalId, inboxIds = null) {
       if (needProfile()) return needProfile();
+      const blocks = inboxIds === null ? null : inboxBlocks(inboxIds);
+      if (blocks && blocks.error) return blocks.error;
       const proposal = db.proposals[proposalId];
       if (!proposal || proposal.profile_id !== db.active) return fail('not_found');
       if (proposal.task !== 'label_notes') return fail('bad_task');
@@ -309,11 +329,22 @@ export function installYourDataMock(api, env) {
       const pieces = items
         .map((p) => ({ text: p.text.trim(), topic: TOPICS.includes(p.topic) ? p.topic : 'other', left_out: false }))
         .concat(missing.map((p) => ({ text: p, topic: suggest(p), left_out: true })));
+      if (blocks) {
+        // The mock's stand-in for locating spans: a note is an origin when its text and the
+        // piece's text contain one another (the inbox must still be the text that was sent).
+        const same = squash(blocks.map((b) => b.text).join('\n\n')) === squash(proposal.payload.text);
+        for (const piece of pieces) {
+          const words = squash(piece.text);
+          piece.origins = same
+            ? blocks.filter((b) => squash(b.text).includes(words) || words.includes(squash(b.text))).map((b) => b.id)
+            : [];
+        }
+      }
       proposal.status = pieces.length > MAX_PIECES ? 'rejected' : 'accepted';
       if (pieces.length > MAX_PIECES) return fail('too_many_pieces', `This text makes ${pieces.length} notes`);
       return ok({ pieces, left_out: missing.length });
     },
-    notes_confirm(pieces, source, inboxIds = null) {
+    notes_confirm(pieces, source) {
       if (needProfile()) return needProfile();
       if (!SOURCES.includes(source)) return fail('bad_source');
       if (!Array.isArray(pieces)) return fail('bad_request');
@@ -325,14 +356,15 @@ export function installYourDataMock(api, env) {
         if (piece.text.trim().length > MAX_PIECE) return fail('note_too_long');
       }
       const inbox = topicOf(db.active, '_inbox');
-      const sorted = Array.isArray(inboxIds) ? inbox.filter((b) => inboxIds.includes(b.id)) : [];
       let added = 0;
       let skipped = 0;
       const topics = new Set();
-      const used = new Set(); // inbox notes a confirmed piece comes from: only those leave the inbox
+      const used = new Set(); // inbox notes named by a confirmed piece: only those leave the inbox
       for (const piece of pieces) {
-        const origin = sorted.find((b) => squash(b.text).includes(squash(piece.text)));
-        if (origin) used.add(origin);
+        const origins = Array.isArray(piece.origins) ? piece.origins.filter((o) => typeof o === 'string') : [];
+        const known = inbox.filter((b) => origins.includes(b.id));
+        known.forEach((b) => used.add(b));
+        const origin = known[0];
         if (append(db.active, piece.topic, piece.text, origin ? origin.source : source)) {
           added += 1;
           topics.add(piece.topic);

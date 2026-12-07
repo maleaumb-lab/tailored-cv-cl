@@ -170,6 +170,38 @@ await test('model: edit, retopic, remove and the confirm payload', () => {
   assert.equal(model.count(), 2);
 });
 
+await test('model: origins stay with their piece through edit, retopic and removal', () => {
+  const model = createReviewModel([
+    { text: 'From note A.', topic: 'other', origins: ['aaaaaaaa'] },
+    { text: 'From A and B.', topic: 'other', origins: ['aaaaaaaa', 'bbbbbbbb'] },
+    { text: 'From C.', topic: 'other', origins: ['cccccccc'] },
+    { text: 'Typed in Add info.', topic: 'other' },
+  ]);
+  model.setText(1, 'From A and B, edited.');
+  model.setTopic(1, 'stories');
+  model.remove(0);
+  model.setText(2, '   '); // emptied: not sent, so note C stays in the inbox
+  assert.deepEqual(model.payload(), [
+    { text: 'From A and B, edited.', topic: 'stories', origins: ['aaaaaaaa', 'bbbbbbbb'] },
+    { text: 'Typed in Add info.', topic: 'other' },
+  ]);
+});
+
+await test('render: origins go back with Confirm all after edits in the DOM', async () => {
+  let sent = null;
+  const view = renderReview({
+    pieces: [{ text: 'Remote work only.', topic: 'other', origins: ['0000000a'] }],
+    onConfirm: async (payload) => { sent = payload; },
+    onCancel: () => {},
+  });
+  const box = view.element.querySelector('textarea');
+  box.value = 'Remote work only, or hybrid.';
+  box.fire('input');
+  view.element.querySelector('.btn-primary').click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(sent, [{ text: 'Remote work only, or hybrid.', topic: 'other', origins: ['0000000a'] }]);
+});
+
 await test('model: a piece over the limit is a problem', () => {
   const model = createReviewModel([{ text: 'x'.repeat(MAX_PIECE + 1), topic: 'other' }, { text: 'ok', topic: 'other' }]);
   assert.deepEqual(model.problems(), [0]);

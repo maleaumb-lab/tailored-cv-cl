@@ -20,6 +20,9 @@ export function createReviewModel(pieces) {
     text: String((piece && piece.text) || ''),
     topic: piece && TOPICS.includes(piece.topic) ? piece.topic : 'other',
     leftOut: Boolean(piece && piece.left_out),
+    // Sorting the inbox: the ids of the inbox notes this piece came from. Never shown, never
+    // changed by edits; sent back so the server empties exactly those notes.
+    origins: piece && Array.isArray(piece.origins) ? piece.origins.slice() : null,
   }));
   const find = (key) => items.find((item) => item.key === key) || null;
   return {
@@ -43,7 +46,13 @@ export function createReviewModel(pieces) {
     problems: () => items.filter((item) => item.text.trim().length > MAX_PIECE).map((item) => item.key),
     // What Confirm all sends: an emptied box counts as removed.
     payload: () =>
-      items.filter((item) => item.text.trim()).map((item) => ({ text: item.text.trim(), topic: item.topic })),
+      items
+        .filter((item) => item.text.trim())
+        .map((item) => {
+          const piece = { text: item.text.trim(), topic: item.topic };
+          if (item.origins) piece.origins = item.origins.slice();
+          return piece;
+        }),
   };
 }
 

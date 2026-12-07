@@ -391,6 +391,6 @@
   "data.import.warning.note_too_long": "{name} : une note de plus de 5 000 caractères n'a pas été importée.",
   "data.import.warning.topic_full": "{name} : le fichier du thème est plein (2 Mo), aucune de ses notes n'a été importée.",
   "data.review.too_many": "{count} notes, c'est plus que les {max} qu'on peut ajouter à la fois. Retirez-en, ou revenez en arrière pour ajouter le texte en deux fois.",
-  "data.review.removed_inbox": "Une note retirée reste dans la liste d'attente.",
+  "data.review.removed_inbox": "Une note ne reste dans la liste d'attente que si vous retirez tous ses morceaux.",
   "data.review.removed_add": "Une note retirée n'est pas enregistrée."
 }

@@ -904,7 +904,7 @@ function openNotesDialog({ ctx, reload, inbox = null }) {
       onConfirm: async (payload) => {
         let result;
         try {
-          result = await call('notes_confirm', payload, inbox ? 'notes' : 'add_info', inbox ? inbox.ids : null);
+          result = await call('notes_confirm', payload, inbox ? 'notes' : 'add_info');
         } catch (exc) {
           throw new Error(errorText(exc));
         }
@@ -950,7 +950,7 @@ function openNotesDialog({ ctx, reload, inbox = null }) {
       if (withAi) withAi.disabled = true;
       let prepared;
       try {
-        prepared = await call('notes_prepare', text, useAi);
+        prepared = await call('notes_prepare', inbox ? null : text, useAi, inbox ? inbox.ids : null);
       } catch (exc) {
         error.textContent = errorText(exc);
         update();
@@ -966,7 +966,7 @@ function openNotesDialog({ ctx, reload, inbox = null }) {
         payload: prepared.payload,
         async onResult(value, proposalId) {
           try {
-            const checked = await call('notes_from_answer', proposalId);
+            const checked = await call('notes_from_answer', proposalId, inbox ? inbox.ids : null);
             review(checked.pieces);
           } catch (exc) {
             const numbers = exc && exc.data && Array.isArray(exc.data.pieces) ? exc.data.pieces : [];
