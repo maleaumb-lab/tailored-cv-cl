@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PDF export proof</title>
+<style>
+  @page { size: A4; margin: 0; }
+  html, body { margin: 0; padding: 0; }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  section {
+    box-sizing: border-box;
+    width: 210mm;
+    /* One A4 page less 2 px: WebKit clips each printed page to whole points
+       (841 of 841.89), so a full 297mm block spills a sliver onto a blank page. */
+    height: calc(297mm - 2px);
+    overflow: hidden;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    page-break-after: always;
+    break-after: page;
+    font: 700 220pt -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    color: #0F1720;
+  }
+  section:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  #page-1 { background: #E3F4EC; }
+  #page-2 { background: #E3ECF7; }
+  #page-3 { background: #F7E9DC; }
+</style>
+</head>
+<body>
+  <section id="page-1">1</section>
+  <section id="page-2">2</section>
+  <section id="page-3">3</section>
+</body>
+</html>

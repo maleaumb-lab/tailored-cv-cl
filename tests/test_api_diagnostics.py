@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
 import pytest
 
 from cvtailor import api as api_module
+from cvtailor import pdf_export
 from cvtailor.ai.claude_code import ClaudeError
 from cvtailor.api import Api
+from cvtailor.pdf_export import ExportError
 
 FAKE = str(Path(__file__).parent / "ai" / "fake_claude.py")
 
@@ -95,3 +98,100 @@ def test_ai_task_unexpected_error_is_internal(api, fake, monkeypatch):
 
     monkeypatch.setattr(api_module.service, "run_connected", boom)
     assert failed_ai_task(api, fake, "ok")["error"] == "internal"
+
+
+# ---------- diagnostics ----------
+
+SELFCHECK_KEYS = {
+    "macos", "arch", "python", "pywebview", "data_dir", "db_ok", "claude", "pdf_export"
+}
+
+
+def write_pdf(path, sizes):
+    from pypdf import PdfWriter
+
+    writer = PdfWriter()
+    for width, height in sizes:
+        writer.add_blank_page(width=width, height=height)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(str(path), "wb") as handle:
+        writer.write(handle)
+    return path
+
+
+def lock_free_from_another_thread():
+    import threading
+
+    from cvtailor import db
+
+    seen = []
+
+    def probe():
+        got = db.LOCK.acquire(timeout=1)
+        if got:
+            db.LOCK.release()
+        seen.append(got)
+
+    thread = threading.Thread(target=probe)
+    thread.start()
+    thread.join()
+    return seen[0]
+
+
+@pytest.fixture
+def export(monkeypatch):
+    """Stand-in for the real export (it needs a window)."""
+    state = {"sizes": [(595.28, 841.89)] * 3, "error": None, "lock_free": []}
+
+    def fake_export(html_path, out_path, paper="A4", timeout=30.0):
+        state["lock_free"].append(lock_free_from_another_thread())
+        if state["error"] is not None:
+            raise state["error"]
+        return write_pdf(Path(out_path), state["sizes"])
+
+    monkeypatch.setattr(pdf_export, "export_html_file", fake_export)
+    return state
+
+
+def test_selfcheck_returns_the_report_and_writes_it(api, data_dir, export):
+    data = ok(api.selfcheck())
+    assert set(data) == SELFCHECK_KEYS
+    assert data["db_ok"] is True
+    assert data["pdf_export"] == {
+        "ok": True,
+        "pages": 3,
+        "page_size": [595.28, 841.89],
+        "error": None,
+    }
+    saved = json.loads((data_dir / "selfcheck.json").read_text(encoding="utf-8"))
+    assert saved == data
+    assert export["lock_free"] == [True]
+
+
+def test_export_pdf_proof(api, data_dir, export):
+    data = ok(api.export_pdf_proof())
+    target = data_dir / "exports-proof" / "three_pages.pdf"
+    assert data == {"path": str(target), "pages": 3, "page_size": [595.28, 841.89]}
+    assert target.is_file()
+    assert export["lock_free"] == [True]
+
+
+def test_export_pdf_proof_failure(api, export):
+    export["error"] = ExportError("timeout")
+    e = err(api.export_pdf_proof())
+    assert e["code"] == "export_failed"
+    assert "print" in e["message"].lower()
+
+
+def test_export_pdf_proof_unexpected_error(api, export):
+    export["error"] = RuntimeError("boom")
+    assert err(api.export_pdf_proof())["code"] == "export_failed"
+
+
+def test_diagnostics_take_no_arguments_from_js(api, export):
+    assert err(api.export_pdf_proof("x"))["code"] == "internal"
+    assert err(api.selfcheck("x"))["code"] == "internal"
+
+
+def test_export_failed_is_a_declared_code():
+    assert "export_failed" in api_module.ERROR_CODES

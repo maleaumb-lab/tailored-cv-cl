@@ -14,7 +14,8 @@ import sqlite3
 import webbrowser
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from . import __version__, db, paths, profiles, settings, tasks
+from . import __version__, db, paths, pdf_export, profiles, settings, tasks
+from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
 from .ai.claude_code import ClaudeError
 from .ai.copy_paste import correction_request, parse_answer
@@ -58,6 +59,7 @@ ERROR_CODES = (
     "not_retryable",
     "task_running",
     "unsupported_os",
+    "export_failed",
     "internal",
 )
 
@@ -374,3 +376,30 @@ class Api:
         if url is None:
             raise ApiError("bad_target", "Unknown link")
         webbrowser.open(url)
+
+    # ---------- diagnostics ----------
+    # Both run a print job in a hidden window: never under db.LOCK.
+
+    @_endpoint(locked=False)
+    def selfcheck(self) -> Dict[str, Any]:
+        report = diagnostics.run()
+        diagnostics.write(report)
+        return report
+
+    @_endpoint(locked=False)
+    def export_pdf_proof(self) -> Dict[str, Any]:
+        try:
+            measured = pdf_export.run_proof()
+        except Exception as exc:
+            if not isinstance(exc, pdf_export.ExportError):
+                log.exception("PDF export failed")
+            raise ApiError(
+                "export_failed",
+                "The PDF could not be made (%s). Use the system print dialog "
+                "and choose Save as PDF instead." % exc,
+            )
+        return {
+            "path": measured["path"],
+            "pages": measured["pages"],
+            "page_size": measured["page_size"],
+        }
