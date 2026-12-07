@@ -174,6 +174,9 @@ EOF
       if [ -d "$folder/bootstrap" ]; then
         cp -R "$folder/bootstrap" "$TMP/new/" || die "cannot copy $from"
       fi
+      if [ -f "$folder/assets/icon.icns" ]; then
+        mkdir -p "$TMP/new/assets" && cp "$folder/assets/icon.icns" "$TMP/new/assets/" || die "cannot copy $from"
+      fi
       SRC="$TMP/new"
     elif [ -f "$from" ]; then
       SRC=$(unpack "$from" "$TMP") || die "$from is not a safe CV Tailor archive"
@@ -319,6 +322,13 @@ EOF
 </dict>
 </plist>
 EOF
+  # The Dock icon, when this version has one (scripts/make_icon.sh makes it).
+  if [ -f "$RUNTIME/current/assets/icon.icns" ]; then
+    mkdir -p "$APP/Contents/Resources" \
+      && cp "$RUNTIME/current/assets/icon.icns" "$APP/Contents/Resources/icon.icns" \
+      && plutil -insert CFBundleIconFile -string icon "$APP/Contents/Info.plist" \
+      || say "Could not add the app icon; the app still works."
+  fi
   plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "the app's Info.plist is not valid"
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
     || say "Could not sign the app on this Mac; it should still open."
