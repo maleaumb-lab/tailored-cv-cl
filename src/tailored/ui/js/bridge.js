@@ -13,6 +13,8 @@
 // ?pdf=wrong (the PDF export test makes a PDF with the wrong page count),
 // ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check),
 // ?splash=0 (no opening screen at launch), ?splash_at=<ms> (hold the opening screen at that moment).
+// ?docs=empty (a profile starts without the sample résumé; otherwise every profile opens with one,
+// invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
 // window.tailoredMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -101,7 +103,7 @@ function createMock() {
   const uid = () => Math.random().toString(16).slice(2) + Date.now().toString(16);
   const later = (value, ms = 90) => new Promise((resolve) => setTimeout(() => resolve(value), ms));
 
-  const db = { profiles: [], settings: {}, aiMode: 'auto', proposals: {}, tasks: {}, active: null };
+  const db = { profiles: [], settings: {}, aiMode: 'auto', proposals: {}, tasks: {}, active: null, documents: [], seeded: {} };
 
   const claudeParam = params.get('claude') || 'off';
   const claude = {
@@ -149,6 +151,78 @@ function createMock() {
   let signInAfter = 0; // ?signin=late: status checks left before the pretend sign-in lands
 
   const owns = (profileId) => profileId === null || profileId === db.active;
+
+  // ----- documents (same rules as documents.py; nothing persisted) -----
+  const LANGS = ['en', 'fr'];
+  const CATEGORIES = ['generic', 'specific', 'industry'];
+  const META = ['category', 'company', 'role', 'industry'];
+  const MAX_VERSIONS = 50;
+  let samplePromise = null;
+  const loadSample = () => {
+    if (!samplePromise) {
+      samplePromise = fetch('fixtures/sample_resume.json').then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      });
+    }
+    return samplePromise;
+  };
+  async function seedSample(profileId) {
+    if (params.get('docs') === 'empty' || db.seeded[profileId]) return;
+    db.seeded[profileId] = true;
+    try {
+      const content = copy(await loadSample());
+      addDocument(profileId, 'resume', 'Sample résumé (Camille Durand)', 'en', content, 'classic', { category: 'generic' });
+    } catch (exc) {
+      console.warn('[mock] sample résumé not loaded (serve ui/ over http):', exc);
+    }
+  }
+  function addDocument(profileId, kind, title, language, content, template, meta = {}) {
+    const stamp = now();
+    const doc = {
+      id: uid(), profile_id: profileId, kind, title, language, template, content,
+      created_at: stamp, updated_at: stamp, category: null, company: null, role: null, industry: null,
+      versions: [], ...meta,
+    };
+    db.documents.push(doc);
+    return doc;
+  }
+  const summary = (doc) => {
+    const { content, versions, profile_id, ...rest } = doc;
+    return copy(rest);
+  };
+  const ownDocument = (id) => db.documents.find((d) => d.id === id && d.profile_id === db.active) || null;
+  function cleanTitle(title) {
+    const clean = typeof title === 'string' ? title.trim() : '';
+    if (!clean) return [null, 'title_empty'];
+    if (Array.from(clean).length > 120) return [null, 'title_too_long'];
+    return [clean, null];
+  }
+  function cleanMeta(meta) {
+    const out = {};
+    for (const key of Object.keys(meta)) {
+      if (!META.includes(key)) return [null, `unknown field ${key}`];
+      const value = meta[key];
+      if (value === null || value === undefined) continue;
+      if (typeof value !== 'string') return [null, `${key} must be text`];
+      const clean = value.trim();
+      if (Array.from(clean).length > 120) return [null, `${key} is too long`];
+      if (key === 'category' && clean && !CATEGORIES.includes(clean)) return [null, 'unknown category'];
+      out[key] = clean || null;
+    }
+    return [out, null];
+  }
+  function contentErrors(content) {
+    if (!content || typeof content !== 'object' || Array.isArray(content)) return ['content: must be an object'];
+    const errors = [];
+    if (content.schema !== 1) errors.push('schema: must be 1');
+    if (content.kind !== 'resume') errors.push("kind: must be 'resume'");
+    if (!LANGS.includes(content.language)) errors.push('language: must be one of: en, fr');
+    if (!content.header || typeof content.header !== 'object') errors.push('header: must be an object');
+    if (!Array.isArray(content.sections)) errors.push('sections: must be a list');
+    return errors;
+  }
+  const needProfile = () => (db.active ? null : fail('no_profile', 'Open a profile first'));
 
   // Same curve as tasks.display_fill in Python.
   const displayFill = (p) => (p <= 0.5 ? p * 1.6 : p < 0.8 ? 0.8 + (p - 0.5) * (0.2 / 0.3) : 1);
@@ -262,11 +336,12 @@ function createMock() {
       db.profiles.push(profile);
       return ok(copy(profile));
     },
-    profile_open(id) {
+    async profile_open(id) {
       const profile = db.profiles.find((p) => p.id === id);
       if (!profile) return fail('not_found');
       profile.last_opened_at = now();
       db.active = id;
+      await seedSample(id);
       return ok({ profile: copy(profile), interrupted: interruptedList() });
     },
     profile_rename(id, name) {
@@ -283,8 +358,106 @@ function createMock() {
       if (!profile) return fail('not_found');
       if (String(typed == null ? '' : typed).trim() !== profile.name) return fail('confirm_mismatch');
       db.profiles = db.profiles.filter((p) => p.id !== id);
+      db.documents = db.documents.filter((d) => d.profile_id !== id);
       if (db.active === id) db.active = null;
       return ok(null);
+    },
+    documents_list(kind) {
+      if (needProfile()) return needProfile();
+      if (kind !== 'resume' && kind !== 'letter') return fail('bad_request');
+      const rows = db.documents.map((d, i) => [d, i]).filter(([d]) => d.profile_id === db.active && d.kind === kind);
+      rows.sort(([a, i], [b, j]) => b.updated_at.localeCompare(a.updated_at) || j - i);
+      return ok(rows.map(([d]) => summary(d)));
+    },
+    document_get(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      return doc ? ok({ ...summary(doc), content: copy(doc.content) }) : fail('not_found');
+    },
+    document_create(kind, title, language) {
+      if (needProfile()) return needProfile();
+      if (kind !== 'resume' || !LANGS.includes(language)) return fail('bad_request');
+      const [clean, code] = cleanTitle(title);
+      if (code) return fail(code);
+      const fr = language === 'fr';
+      const section = (type, name) => ({ id: uid().slice(0, 8), type, title: name, visible: true, entries: [] });
+      const content = {
+        schema: 1, kind: 'resume', language,
+        header: { name: '', title: '', contacts: [], photo: null },
+        sections: [
+          section('summary', fr ? 'Profil' : 'Summary'),
+          section('experience', fr ? 'Expérience' : 'Experience'),
+          section('education', fr ? 'Formation' : 'Education'),
+          section('skills', fr ? 'Compétences' : 'Skills'),
+        ],
+      };
+      return ok(summary(addDocument(db.active, kind, clean, language, content, 'classic')));
+    },
+    document_save(id, content, template, note = null) {
+      if (needProfile()) return needProfile();
+      const errors = contentErrors(content);
+      if (errors.length) return fail('invalid_content', errors.join('; '), { errors });
+      if (typeof template !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(template)) return fail('bad_request');
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      const stamp = now();
+      doc.content = copy(content);
+      doc.template = template;
+      doc.language = content.language;
+      doc.updated_at = stamp;
+      const clean = typeof note === 'string' ? note.trim().slice(0, 200) : '';
+      doc.versions.push({ id: uid(), note: clean || null, created_at: stamp, template, content: copy(content) });
+      if (doc.versions.length > MAX_VERSIONS) doc.versions.splice(0, doc.versions.length - MAX_VERSIONS);
+      return ok(summary(doc));
+    },
+    document_rename(id, title) {
+      if (needProfile()) return needProfile();
+      const [clean, code] = cleanTitle(title);
+      if (code) return fail(code);
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      doc.title = clean;
+      return ok(summary(doc));
+    },
+    document_duplicate(id, title) {
+      if (needProfile()) return needProfile();
+      const [clean, code] = cleanTitle(title);
+      if (code) return fail(code);
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      const meta = Object.fromEntries(META.map((k) => [k, doc[k]]));
+      return ok(summary(addDocument(db.active, doc.kind, clean, doc.language, copy(doc.content), doc.template, meta)));
+    },
+    document_delete(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      db.documents = db.documents.filter((d) => d !== doc);
+      return ok(null);
+    },
+    document_set_meta(id, meta) {
+      if (needProfile()) return needProfile();
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta)) return fail('invalid_meta');
+      const [clean, problem] = cleanMeta(meta);
+      if (problem) return fail('invalid_meta', problem);
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      Object.assign(doc, clean);
+      return ok(summary(doc));
+    },
+    document_versions(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      return ok(doc.versions.slice().reverse().map(({ id: vid, note, created_at }) => ({ id: vid, note, created_at })));
+    },
+    document_version_get(id, versionId) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      const version = doc.versions.find((v) => v.id === versionId);
+      if (!version) return fail('not_found');
+      return ok(copy(version));
     },
     settings_set(key, value) {
       const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'], splash: [true, false] }[key];

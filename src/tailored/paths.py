@@ -51,6 +51,13 @@ def profile_files_dir(profile_id: str) -> Path:
     return base
 
 
+def profile_photos_dir(profile_id: str) -> Path:
+    """Photos used by this profile's résumés (the header names a file in here)."""
+    photos = profile_files_dir(profile_id) / "photos"
+    photos.mkdir(parents=True, exist_ok=True)
+    return photos
+
+
 def runtime_dir() -> Path:
     p = data_dir() / "runtime"
     p.mkdir(parents=True, exist_ok=True)

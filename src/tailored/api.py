@@ -14,11 +14,13 @@ import sqlite3
 import webbrowser
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from . import __version__, clipboard, db, paths, pdf_export, profiles, settings, tasks
+from . import __version__, clipboard, db, documents, paths, pdf_export, profiles, settings, tasks
+from . import content as content_model
 from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
 from .ai.claude_code import ClaudeError
 from .ai.copy_paste import correction_request, parse_answer
+from .documents import DocumentError
 from .profiles import ProfileError
 
 log = logging.getLogger(__name__)
@@ -42,6 +44,11 @@ ERROR_CODES = (
     "name_taken",
     "confirm_mismatch",
     "not_found",
+    # documents.DocumentError (not_found is shared with the profile errors above)
+    "invalid_content",
+    "title_empty",
+    "title_too_long",
+    "invalid_meta",
     # claude_code.ClaudeError
     "not_installed",
     "not_logged_in",
@@ -49,6 +56,7 @@ ERROR_CODES = (
     "failed",
     "bad_output",
     # this module
+    "no_profile",
     "bad_setting",
     "bad_target",
     "bad_mode",
@@ -126,6 +134,8 @@ def _endpoint(locked: bool = True) -> Callable:
                 return {"ok": True, "data": data}
             except ApiError as exc:
                 return _error(exc.code, str(exc), exc.data)
+            except DocumentError as exc:
+                return _error(exc.code, str(exc), {"errors": exc.errors} if exc.errors else None)
             except (ProfileError, ClaudeError) as exc:
                 return _error(exc.code, str(exc))
             except Exception as exc:
@@ -181,6 +191,11 @@ class Api:
         state = service.ai_state(self._conn)
         self._ai_cache = state
         return state
+
+    def _profile_id(self) -> str:
+        if self._active_id is None:
+            raise ApiError("no_profile", "Open a profile first")
+        return self._active_id
 
     def _owns(self, profile_id: Optional[str]) -> bool:
         return profile_id is None or profile_id == self._active_id
@@ -277,6 +292,61 @@ class Api:
         profiles.delete(self._conn, _text(profile_id), _text(typed_name))
         if profile_id == self._active_id:
             self._active_id = None
+
+    # ---------- documents (the active profile's résumés) ----------
+
+    @_endpoint()
+    def documents_list(self, kind: Any) -> List[Dict[str, Any]]:
+        return documents.list_all(self._conn, self._profile_id(), kind)
+
+    @_endpoint()
+    def document_get(self, document_id: Any) -> Dict[str, Any]:
+        return documents.get(self._conn, self._profile_id(), document_id)
+
+    @_endpoint()
+    def document_create(self, kind: Any, title: Any, language: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        if kind != "resume" or language not in content_model.LANGUAGES:
+            raise ApiError("bad_request", "Only résumés in English or French can be created")
+        blank = content_model.new_resume(language)
+        return documents.create(self._conn, profile_id, kind, title, language, blank)
+
+    @_endpoint()
+    def document_save(
+        self, document_id: Any, content: Any, template: Any, note: Any = None
+    ) -> Dict[str, Any]:
+        return documents.save(self._conn, self._profile_id(), document_id, content, template, note)
+
+    @_endpoint()
+    def document_rename(self, document_id: Any, title: Any) -> Dict[str, Any]:
+        return documents.rename(self._conn, self._profile_id(), document_id, title)
+
+    @_endpoint()
+    def document_duplicate(self, document_id: Any, title: Any) -> Dict[str, Any]:
+        return documents.duplicate(self._conn, self._profile_id(), document_id, title)
+
+    @_endpoint()
+    def document_delete(self, document_id: Any) -> None:
+        documents.delete(self._conn, self._profile_id(), document_id)
+
+    @_endpoint()
+    def document_set_meta(self, document_id: Any, meta: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        if not isinstance(meta, dict) or not set(meta) <= set(documents.META_FIELDS):
+            raise ApiError(
+                "invalid_meta", "meta must be an object with only: %s" % ", ".join(documents.META_FIELDS)
+            )
+        return documents.set_meta(
+            self._conn, profile_id, document_id, **{k: meta.get(k) for k in documents.META_FIELDS}
+        )
+
+    @_endpoint()
+    def document_versions(self, document_id: Any) -> List[Dict[str, Any]]:
+        return documents.versions(self._conn, self._profile_id(), document_id)
+
+    @_endpoint()
+    def document_version_get(self, document_id: Any, version_id: Any) -> Dict[str, Any]:
+        return documents.version_get(self._conn, self._profile_id(), document_id, version_id)
 
     # ---------- settings ----------
 

@@ -206,6 +206,11 @@
   "error.bad_request": "Cette demande n'est pas valide.",
   "error.too_long": "Ce texte est trop long pour être copié.",
   "error.copy_failed": "La copie dans le presse-papiers n'a pas fonctionné.",
+  "error.no_profile": "Ouvrez d'abord un profil.",
+  "error.invalid_content": "Ce document contient des valeurs qui ne peuvent pas être enregistrées. Rien n'a été modifié.",
+  "error.title_empty": "Donnez un titre au document.",
+  "error.title_too_long": "Utilisez 120 caractères au maximum.",
+  "error.invalid_meta": "Ces informations ne peuvent pas être enregistrées. Utilisez 120 caractères au maximum.",
   "error.internal": "Un problème est survenu. Réessayez.",
   "error.no_bridge": "La fenêtre a perdu le contact avec Tailored CV + CL. Quittez l'app et rouvrez-la.",
   "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."

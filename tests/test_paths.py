@@ -98,3 +98,9 @@ def test_nothing_to_move_on_a_fresh_mac(tmp_path, monkeypatch):
     support = home_with(tmp_path, monkeypatch)
     assert paths.data_dir() == support / "Tailored CV + CL"
     assert not (support / "CV Tailor").exists()
+
+
+def test_profile_photos_dir(data_dir):
+    d = paths.profile_photos_dir("p1")
+    assert d == data_dir / "files" / "p1" / "photos"
+    assert d.is_dir()
