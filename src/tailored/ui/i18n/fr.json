@@ -213,5 +213,21 @@
   "error.invalid_meta": "Ces informations ne peuvent pas être enregistrées. Utilisez 120 caractères au maximum.",
   "error.internal": "Un problème est survenu. Réessayez.",
   "error.no_bridge": "La fenêtre a perdu le contact avec Tailored CV + CL. Quittez l'app et rouvrez-la.",
-  "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."
+  "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application.",
+  "ai.sent.notes_text": "Le texte que vous ajoutez à vos données",
+  "error.bad_topic": "Ce thème n'existe pas.",
+  "error.bad_source": "Ce type de note est inconnu.",
+  "error.empty_text": "Écrivez d'abord quelque chose.",
+  "error.notes_too_long": "Ajoutez au plus 30 000 caractères à la fois. Ajoutez la suite dans un second temps.",
+  "error.note_too_long": "Une note fait au plus 5 000 caractères. Coupez-la en deux.",
+  "error.too_many_pieces": "Cela fait plus de 400 notes. Ajoutez le texte en deux fois.",
+  "error.topic_full": "Ce fichier de thème est plein (2 Mo). Retirez-en d'abord d'anciennes notes.",
+  "error.file_too_big": "Ce fichier de notes est trop gros pour être ouvert (plus de 8 Mo).",
+  "error.cancelled": "Annulé.",
+  "error.no_window": "La fenêtre de fichier n'a pas pu s'afficher. Réessayez.",
+  "error.write_failed": "Le fichier n'a pas pu être enregistré à cet endroit. Choisissez un autre dossier.",
+  "error.bad_archive": "Ce fichier n'est pas un fichier .zip lisible.",
+  "error.not_our_archive": "Ce fichier n'a pas été créé par Télécharger mes données dans Tailored CV + CL. Rien n'a été importé.",
+  "error.archive_too_big": "Ce fichier est trop gros : une archive contient au plus 50 Mo. Rien n'a été importé.",
+  "error.too_many_files": "Ce fichier contient plus de 500 fichiers. Rien n'a été importé."
 }
