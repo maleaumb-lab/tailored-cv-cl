@@ -1,0 +1,577 @@
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import ssl
+import sys
+import tarfile
+import time
+import urllib.error
+from pathlib import Path
+
+import pytest
+
+LAUNCH_PATH = Path(__file__).resolve().parent.parent / "bootstrap" / "launch.py"
+
+
+@pytest.fixture(scope="module")
+def launch():
+    spec = importlib.util.spec_from_file_location("cvt_launch", LAUNCH_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# ---------- helpers -------------------------------------------------------
+
+
+def make_release_tree(root: Path, version: str, requirements: str = "pypdf\n", broken: bool = False) -> Path:
+    pkg = root / "src" / "cvtailor"
+    pkg.mkdir(parents=True)
+    if broken:
+        (pkg / "__init__.py").write_text("def broken(:\n")
+    else:
+        (pkg / "__init__.py").write_text('__version__ = "%s"\n' % version)
+    (root / "requirements.txt").write_text(requirements)
+    (root / "bootstrap").mkdir()
+    (root / "bootstrap" / "launch.py").write_text("# launcher copy\n")
+    return root
+
+
+def make_tarball(tar_path: Path, tree: Path, top: str = "owner-repo-abc123") -> Path:
+    with tarfile.open(tar_path, "w:gz") as tf:
+        tf.add(tree, arcname=top)
+    return tar_path
+
+
+def add_member(tf: tarfile.TarFile, name: str, data: bytes = b"x") -> None:
+    info = tarfile.TarInfo(name)
+    info.size = len(data)
+    tf.addfile(info, io.BytesIO(data))
+
+
+def write_release_json(path: Path, tag: str, tarball_url: str) -> Path:
+    path.write_text(json.dumps({"tag_name": tag, "tarball_url": tarball_url, "name": "x"}))
+    return path
+
+
+def make_runtime(tmp_path: Path, version: str = "0.1.0", requirements: str = "pypdf\n") -> Path:
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", version, requirements)
+    # A "venv" whose python is the interpreter running the tests.
+    (runtime / "venv" / "bin").mkdir(parents=True)
+    (runtime / "venv" / "bin" / "python").symlink_to(sys.executable)
+    return runtime
+
+
+# ---------- parse_version -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tag,expected",
+    [
+        ("v0.2.1", (0, 2, 1)),
+        ("0.2.1", (0, 2, 1)),
+        ("v1.10", (1, 10)),
+        ("v0.2.0-beta", ()),
+        ("latest", ()),
+        ("", ()),
+        (None, ()),
+    ],
+)
+def test_parse_version(launch, tag, expected):
+    assert launch.parse_version(tag) == expected
+
+
+def test_parse_version_orders_numerically(launch):
+    assert launch.parse_version("v0.10.0") > launch.parse_version("v0.9.0")
+
+
+# ---------- runtime folder ------------------------------------------------
+
+
+def test_runtime_dir_follows_env(launch, tmp_path, monkeypatch):
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    assert launch.runtime_dir() == tmp_path / "runtime"
+
+
+def test_runtime_dir_matches_paths_module(launch, tmp_path, monkeypatch):
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.syspath_prepend(str(LAUNCH_PATH.parent.parent / "src"))
+    from cvtailor import paths
+
+    assert launch.runtime_dir() == paths.runtime_dir()
+
+
+def test_runtime_dir_default_is_application_support(launch, tmp_path, monkeypatch):
+    monkeypatch.delenv("CVT_DATA_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    expected = tmp_path / "Library" / "Application Support" / "CV Tailor" / "runtime"
+    assert launch.runtime_dir() == expected
+
+
+# ---------- latest_release ------------------------------------------------
+
+
+def test_latest_release_reads_local_json(launch, tmp_path, monkeypatch):
+    url = "https://example.invalid/tarball/v0.2.0"
+    f = write_release_json(tmp_path / "rel.json", "v0.2.0", url)
+    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    assert launch.latest_release("o/r") == {"tag": "v0.2.0", "tarball_url": url}
+
+
+def test_latest_release_unreachable_is_none_and_fast(launch, monkeypatch):
+    monkeypatch.setenv("CVT_UPDATE_URL", "http://127.0.0.1:1/releases/latest")
+    start = time.monotonic()
+    assert launch.latest_release("o/r") is None
+    assert time.monotonic() - start < 4
+
+
+def test_latest_release_malformed_json_is_none(launch, tmp_path, monkeypatch):
+    f = tmp_path / "rel.json"
+    f.write_text("{not json")
+    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    assert launch.latest_release("o/r") is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"tag_name": "v1.0.0"},
+        {"tarball_url": "https://x.invalid/t"},
+        {"tag_name": 5, "tarball_url": "https://x.invalid/t"},
+        ["v1.0.0"],
+        {"message": "API rate limit exceeded"},
+    ],
+)
+def test_latest_release_wrong_shape_is_none(launch, tmp_path, monkeypatch, payload):
+    f = tmp_path / "rel.json"
+    f.write_text(json.dumps(payload))
+    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    assert launch.latest_release("o/r") is None
+
+
+def test_latest_release_missing_file_is_none(launch, tmp_path, monkeypatch):
+    monkeypatch.setenv("CVT_UPDATE_URL", (tmp_path / "nope.json").as_uri())
+    assert launch.latest_release("o/r") is None
+
+
+def test_latest_release_refuses_non_https_tarball_without_override(launch, tmp_path, monkeypatch):
+    """The override URL is only for tests; a real API answer must point at https."""
+    f = write_release_json(tmp_path / "rel.json", "v0.2.0", "http://example.invalid/t.tgz")
+    monkeypatch.setenv("CVT_UPDATE_URL", f.as_uri())
+    # Override set: allowed (tests use file:// tarballs).
+    assert launch.latest_release("o/r") is not None
+    assert launch.is_allowed_tarball_url("http://example.invalid/t.tgz", overridden=False) is False
+    assert launch.is_allowed_tarball_url("file:///etc/passwd", overridden=False) is False
+    assert launch.is_allowed_tarball_url("https://codeload.github.com/o/r/legacy.tar.gz/v1", overridden=False) is True
+
+
+def test_fetch_falls_back_to_curl_on_certificate_error(launch, tmp_path, monkeypatch):
+    """python.org Python often lacks root certificates; curl (system) still works."""
+    target = tmp_path / "data.bin"
+    target.write_bytes(b"hello")
+
+    def boom(*a, **k):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError("no certs"))
+
+    monkeypatch.setattr(launch.urllib.request, "urlopen", boom)
+    assert launch.fetch(target.as_uri(), timeout=3) == b"hello"
+
+
+# ---------- safe_extract --------------------------------------------------
+
+
+def test_safe_extract_strips_top_folder(launch, tmp_path):
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    out = launch.safe_extract(tar, tmp_path / "new")
+    assert out == tmp_path / "new"
+    assert (out / "src" / "cvtailor" / "__init__.py").read_text() == '__version__ = "0.2.0"\n'
+    assert (out / "requirements.txt").exists()
+    assert (out / "bootstrap" / "launch.py").exists()
+
+
+def test_safe_extract_refuses_parent_segment(launch, tmp_path):
+    tar = tmp_path / "bad.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "top/src/cvtailor/__init__.py")
+        add_member(tf, "top/../x")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+    assert not (tmp_path / "x").exists()
+    assert not (tmp_path / "new").exists()
+
+
+def test_safe_extract_refuses_leading_parent_segment(launch, tmp_path):
+    tar = tmp_path / "bad.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "../x")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+
+
+def test_safe_extract_refuses_absolute_path(launch, tmp_path):
+    tar = tmp_path / "bad.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "/etc/x")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+
+
+def test_safe_extract_refuses_symlink(launch, tmp_path):
+    tar = tmp_path / "bad.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "top/src/cvtailor/__init__.py")
+        info = tarfile.TarInfo("top/link")
+        info.type = tarfile.SYMTYPE
+        info.linkname = "/etc/passwd"
+        tf.addfile(info)
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+    assert not (tmp_path / "new").exists()
+
+
+def test_safe_extract_refuses_hard_link(launch, tmp_path):
+    tar = tmp_path / "bad.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "top/src/cvtailor/__init__.py")
+        info = tarfile.TarInfo("top/hard")
+        info.type = tarfile.LNKTYPE
+        info.linkname = "top/src/cvtailor/__init__.py"
+        tf.addfile(info)
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+
+
+def test_safe_extract_requires_the_package(launch, tmp_path):
+    tar = tmp_path / "nopkg.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "top/README.md")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+    assert not (tmp_path / "new").exists()
+
+
+def test_safe_extract_refuses_two_top_level_folders(launch, tmp_path):
+    tar = tmp_path / "two.tgz"
+    with tarfile.open(tar, "w:gz") as tf:
+        add_member(tf, "a/src/cvtailor/__init__.py")
+        add_member(tf, "b/other")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(tar, tmp_path / "new")
+
+
+def test_safe_extract_refuses_a_file_that_is_not_an_archive(launch, tmp_path):
+    junk = tmp_path / "junk.tgz"
+    junk.write_bytes(b"this is not a tar file")
+    with pytest.raises(launch.UpdateError):
+        launch.safe_extract(junk, tmp_path / "new")
+
+
+def test_safe_extract_keeps_script_executable(launch, tmp_path):
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    os.chmod(tree / "bootstrap" / "launch.py", 0o755)
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    out = launch.safe_extract(tar, tmp_path / "new")
+    assert os.access(out / "bootstrap" / "launch.py", os.X_OK)
+
+
+# ---------- installed_version, needs_pip ----------------------------------
+
+
+def test_installed_version_reads_package(launch, tmp_path):
+    make_release_tree(tmp_path / "cur", "0.3.4")
+    assert launch.installed_version(tmp_path / "cur") == (0, 3, 4)
+
+
+def test_installed_version_prefers_release_tag_file(launch, tmp_path):
+    make_release_tree(tmp_path / "cur", "0.1.0")
+    (tmp_path / "cur" / ".release-tag").write_text("v0.5.0\n")
+    assert launch.installed_version(tmp_path / "cur") == (0, 5, 0)
+
+
+def test_installed_version_missing_is_empty(launch, tmp_path):
+    assert launch.installed_version(tmp_path / "nope") == ()
+
+
+def test_needs_pip_when_requirements_change(launch, tmp_path):
+    a = make_release_tree(tmp_path / "a", "1", requirements="pypdf\n")
+    b = make_release_tree(tmp_path / "b", "2", requirements="pypdf\npython-docx\n")
+    assert launch.needs_pip(b, a) is True
+
+
+def test_needs_pip_false_when_same(launch, tmp_path):
+    a = make_release_tree(tmp_path / "a", "1", requirements="pypdf\n")
+    b = make_release_tree(tmp_path / "b", "2", requirements="pypdf\n")
+    assert launch.needs_pip(b, a) is False
+
+
+def test_needs_pip_true_without_previous(launch, tmp_path):
+    b = make_release_tree(tmp_path / "b", "2")
+    assert launch.needs_pip(b, tmp_path / "missing") is True
+
+
+# ---------- apply_update --------------------------------------------------
+
+
+def test_apply_update_swaps_and_keeps_previous(launch, tmp_path):
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", "0.1.0")
+    make_release_tree(tmp_path / "incoming", "0.2.0")
+    launch.apply_update(runtime, tmp_path / "incoming")
+    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+    assert launch.installed_version(runtime / "previous") == (0, 1, 0)
+    assert not (tmp_path / "incoming").exists()
+
+
+def test_apply_update_replaces_older_previous(launch, tmp_path):
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", "0.2.0")
+    make_release_tree(runtime / "previous", "0.1.0")
+    make_release_tree(tmp_path / "incoming", "0.3.0")
+    launch.apply_update(runtime, tmp_path / "incoming")
+    assert launch.installed_version(runtime / "previous") == (0, 2, 0)
+
+
+def test_apply_update_failure_restores_previous(launch, tmp_path, monkeypatch):
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", "0.1.0")
+    incoming = make_release_tree(tmp_path / "incoming", "0.2.0")
+    real_move = launch.shutil.move
+
+    def flaky_move(src, dst, *a, **k):
+        if Path(src) == incoming:
+            raise OSError("disk full")
+        return real_move(src, dst, *a, **k)
+
+    monkeypatch.setattr(launch.shutil, "move", flaky_move)
+    with pytest.raises(launch.UpdateError):
+        launch.apply_update(runtime, incoming)
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+    assert not (runtime / "previous").exists()
+
+
+def test_apply_update_without_current_installs_new(launch, tmp_path):
+    runtime = tmp_path / "runtime"
+    runtime.mkdir()
+    make_release_tree(tmp_path / "incoming", "0.2.0")
+    launch.apply_update(runtime, tmp_path / "incoming")
+    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+
+
+def test_rollback_brings_previous_back(launch, tmp_path):
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", "0.2.0")
+    make_release_tree(runtime / "previous", "0.1.0")
+    assert launch.rollback(runtime) is True
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_rollback_without_previous_is_false(launch, tmp_path):
+    runtime = tmp_path / "runtime"
+    make_release_tree(runtime / "current", "0.2.0")
+    assert launch.rollback(runtime) is False
+    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+
+
+# ---------- update_if_newer (the whole update step) -----------------------
+
+
+def publish(tmp_path: Path, monkeypatch, tag: str, version: str, requirements: str = "pypdf\n", broken=False):
+    tree = make_release_tree(tmp_path / ("tree-" + tag), version, requirements, broken=broken)
+    tar = make_tarball(tmp_path / ("rel-" + tag + ".tgz"), tree)
+    rel = write_release_json(tmp_path / "rel.json", tag, tar.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+
+
+def test_newer_release_is_applied(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+    assert launch.installed_version(runtime / "previous") == (0, 1, 0)
+
+
+def test_equal_release_is_not_applied(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path, version="0.2.0")
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert not (runtime / "previous").exists()
+
+
+def test_older_release_is_not_applied(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path, version="0.3.0")
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 3, 0)
+
+
+def test_unparsable_tag_is_not_applied(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "nightly", "9.9.9")
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_no_release_available_changes_nothing(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    monkeypatch.setenv("CVT_UPDATE_URL", "http://127.0.0.1:1/x")
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_corrupt_download_keeps_current(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    bad = tmp_path / "bad.tgz"
+    bad.write_bytes(b"garbage")
+    rel = write_release_json(tmp_path / "rel.json", "v0.2.0", bad.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+    assert not (runtime / "incoming").exists()
+
+
+def test_release_that_fails_to_import_is_rolled_back(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", broken=True)
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_rejected_release_is_not_downloaded_again(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", broken=True)
+    assert launch.update_if_newer(runtime, "o/r") is False
+    urls = []
+    real_fetch = launch.fetch
+    monkeypatch.setattr(launch, "fetch", lambda url, *a, **k: urls.append(url) or real_fetch(url, *a, **k))
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert len(urls) == 1 and urls[0].endswith("rel.json")  # only the release info, no tarball
+    # A later fixed release is still taken.
+    publish(tmp_path, monkeypatch, "v0.2.1", "0.2.1")
+    assert launch.update_if_newer(runtime, "o/r") is True
+
+
+def test_pip_runs_only_when_requirements_changed(launch, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(launch, "run_pip", lambda runtime, req: calls.append(req) or True)
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\n")
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert calls == []
+
+    publish(tmp_path, monkeypatch, "v0.3.0", "0.3.0", requirements="pypdf\npython-docx\n")
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert len(calls) == 1 and calls[0].name == "requirements.txt"
+
+
+def test_pip_failure_rolls_back(launch, tmp_path, monkeypatch):
+    monkeypatch.setattr(launch, "run_pip", lambda runtime, req: False)
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\npython-docx\n")
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_update_records_tag_so_it_is_not_reapplied(launch, tmp_path, monkeypatch):
+    """__version__ may lag behind the tag; the recorded tag stops an update loop."""
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.1.0")
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert launch.update_if_newer(runtime, "o/r") is False
+
+
+def test_update_refreshes_launcher_copy(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    (runtime / "launch.py").write_text("# old launcher\n")
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    (tree / "bootstrap" / "launch.py").write_text("# new launcher\nx = 1\n")
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert (runtime / "launch.py").read_text() == "# new launcher\nx = 1\n"
+
+
+def test_update_does_not_install_a_broken_launcher_copy(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    (runtime / "launch.py").write_text("# old launcher\n")
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    (tree / "bootstrap" / "launch.py").write_text("def broken(:\n")
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert (runtime / "launch.py").read_text() == "# old launcher\n"
+
+
+# ---------- starting the app ----------------------------------------------
+
+
+def test_build_launch_uses_venv_python_and_pythonpath(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    python, argv, env = launch.build_launch(runtime, {"HOME": "/h"})
+    assert python == str(runtime / "venv" / "bin" / "python")
+    assert argv == [python, "-m", "cvtailor"]
+    assert env["PYTHONPATH"] == str(runtime / "current" / "src")
+    assert env["HOME"] == "/h"
+
+
+def test_build_launch_puts_current_src_first_on_pythonpath(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    _, _, env = launch.build_launch(runtime, {"PYTHONPATH": "/elsewhere"})
+    assert env["PYTHONPATH"].split(os.pathsep) == [str(runtime / "current" / "src"), "/elsewhere"]
+
+
+def test_import_ok_true_for_good_install(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    assert launch.import_ok(runtime) is True
+
+
+def test_import_ok_false_for_broken_install(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    (runtime / "current" / "src" / "cvtailor" / "__init__.py").write_text("def broken(:\n")
+    assert launch.import_ok(runtime) is False
+
+
+def test_main_starts_current_when_update_disabled(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CVT_NO_UPDATE", "1")
+    monkeypatch.setattr(launch, "update_if_newer", lambda *a, **k: pytest.fail("update must be skipped"))
+    seen = {}
+    monkeypatch.setattr(launch.os, "execve", lambda path, argv, env: seen.update(path=path, argv=argv, env=env))
+    launch.main()
+    assert seen["path"] == str(runtime / "venv" / "bin" / "python")
+    assert seen["argv"][1:] == ["-m", "cvtailor"]
+    assert seen["env"]["PYTHONPATH"].startswith(str(runtime / "current" / "src"))
+
+
+def test_main_reports_when_nothing_is_installed(launch, tmp_path, monkeypatch):
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("CVT_NO_UPDATE", "1")
+    shown = []
+    monkeypatch.setattr(launch, "show_error", lambda msg: shown.append(msg))
+    monkeypatch.setattr(launch.os, "execve", lambda *a: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as e:
+        launch.main()
+    assert e.value.code != 0
+    assert shown and "install" in shown[0].lower()
+
+
+def test_update_error_never_stops_launch(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("CVT_NO_UPDATE", raising=False)
+
+    def explode(*a, **k):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(launch, "update_if_newer", explode)
+    seen = {}
+    monkeypatch.setattr(launch.os, "execve", lambda path, argv, env: seen.update(path=path))
+    launch.main()
+    assert seen["path"] == str(runtime / "venv" / "bin" / "python")

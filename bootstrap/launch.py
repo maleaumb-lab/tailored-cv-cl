@@ -1,0 +1,531 @@
+"""CV Tailor launcher.
+
+Standard library only, Python 3.9. It must work before any app code is
+installed, so it never imports ``cvtailor``.
+
+At every launch it asks GitHub for the latest release. If that release is
+newer than the installed one it downloads it, checks it, swaps the code and
+starts the app. Any problem along the way keeps the installed version: no
+network, a rate limit, a damaged download, a release that does not import.
+Data (``app.db``, ``files/``) lives outside ``runtime/`` and is never touched
+here.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import ssl
+import subprocess
+import sys
+import tarfile
+import time
+import urllib.error
+import urllib.request
+import zlib
+from pathlib import Path
+from typing import Dict, List, Mapping, Optional, Tuple
+from urllib.parse import urlparse
+
+REPO = "maleaumb-lab/cv-tailor"
+API_URL = "https://api.github.com/repos/%s/releases/latest"
+USER_AGENT = "cv-tailor-launcher"
+
+CHECK_TIMEOUT = 3.0  # seconds to wait for the release information
+DOWNLOAD_TIMEOUT = 30.0
+MAX_JSON_BYTES = 1024 * 1024
+MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
+MAX_UNPACKED_BYTES = 300 * 1024 * 1024
+PIP_TIMEOUT = 30 * 60
+LOG_LIMIT_BYTES = 100 * 1024
+
+
+class UpdateError(Exception):
+    """An update step failed; the installed version stays in place."""
+
+
+# ---------------------------------------------------------------------------
+# Paths and logging
+# ---------------------------------------------------------------------------
+
+
+def runtime_dir() -> Path:
+    """Same rule as ``cvtailor.paths.runtime_dir()`` (which we cannot import)."""
+    env = os.environ.get("CVT_DATA_DIR")
+    if env:
+        base = Path(env)
+    else:
+        base = Path.home() / "Library" / "Application Support" / "CV Tailor"
+    return base / "runtime"
+
+
+def venv_python(runtime: Path) -> Path:
+    return runtime / "venv" / "bin" / "python"
+
+
+def log(runtime: Path, message: str) -> None:
+    """Best-effort log next to the runtime, so a failure can be diagnosed later."""
+    line = "%s %s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"), message)
+    try:
+        sys.stderr.write(line)
+    except Exception:
+        pass
+    try:
+        path = Path(runtime) / "launch.log"
+        if path.exists() and path.stat().st_size > LOG_LIMIT_BYTES:
+            tail = path.read_bytes()[-LOG_LIMIT_BYTES // 2:]
+            path.write_bytes(tail)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(line)
+    except Exception:
+        pass
+
+
+def show_error(message: str) -> None:
+    """Tell the user in a macOS dialog (a double-clicked app has no terminal)."""
+    try:
+        subprocess.run(
+            [
+                "osascript",
+                "-e", "on run argv",
+                "-e", 'display dialog (item 1 of argv) with title "CV Tailor" buttons {"OK"} default button "OK" with icon stop',
+                "-e", "end run",
+                message,
+            ],
+            timeout=600,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        sys.stderr.write(message + "\n")
+
+
+# ---------------------------------------------------------------------------
+# Versions and release lookup
+# ---------------------------------------------------------------------------
+
+_VERSION_RE = re.compile(r"^v?(\d+(?:\.\d+)*)$")
+
+
+def parse_version(tag: Optional[str]) -> Tuple[int, ...]:
+    """``"v0.2.1"`` gives ``(0, 2, 1)``; anything unparsable gives ``()``."""
+    if not isinstance(tag, str):
+        return ()
+    m = _VERSION_RE.match(tag.strip())
+    if not m:
+        return ()
+    return tuple(int(p) for p in m.group(1).split("."))
+
+
+def _looks_like_cert_error(exc: BaseException) -> bool:
+    if isinstance(exc, ssl.SSLError):
+        return True
+    return isinstance(getattr(exc, "reason", None), ssl.SSLError)
+
+
+def _fetch_with_curl(url: str, timeout: float, max_bytes: int) -> bytes:
+    curl = shutil.which("curl") or "/usr/bin/curl"
+    try:
+        done = subprocess.run(
+            [curl, "-fsSL", "--max-time", str(int(timeout) + 2), "--max-filesize", str(max_bytes), url],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=timeout + 5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise UpdateError("curl failed: %s" % exc)
+    if done.returncode != 0:
+        raise UpdateError("curl exited with %s" % done.returncode)
+    return done.stdout
+
+
+def fetch(url: str, timeout: float, max_bytes: int = MAX_DOWNLOAD_BYTES) -> bytes:
+    """Download ``url`` (http, https or file). Anything but a clean 200 raises UpdateError.
+
+    Python from python.org often has no root certificates until the user runs
+    its "Install Certificates" step; in that case the system ``curl`` is used.
+    """
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            code = resp.getcode()
+            if code not in (None, 200):
+                raise UpdateError("HTTP %s" % code)
+            data = resp.read(max_bytes + 1)
+    except UpdateError:
+        raise
+    except urllib.error.HTTPError as exc:
+        raise UpdateError("HTTP %s" % exc.code)
+    except (urllib.error.URLError, ssl.SSLError) as exc:
+        if _looks_like_cert_error(exc):
+            return _fetch_with_curl(url, timeout, max_bytes)
+        raise UpdateError("network error: %s" % exc)
+    except (OSError, ValueError) as exc:
+        raise UpdateError("network error: %s" % exc)
+    if len(data) > max_bytes:
+        raise UpdateError("download too large")
+    return data
+
+
+def is_allowed_tarball_url(url: object, overridden: bool) -> bool:
+    """Real answers must point at https; the test override may also use http or file."""
+    if not isinstance(url, str):
+        return False
+    scheme = urlparse(url).scheme
+    if scheme == "https":
+        return True
+    return overridden and scheme in ("http", "file")
+
+
+def latest_release(repo: str, timeout: float = CHECK_TIMEOUT) -> Optional[Dict[str, str]]:
+    """``{"tag": ..., "tarball_url": ...}`` for the latest release, or None on any problem."""
+    override = os.environ.get("CVT_UPDATE_URL")
+    url = override or (API_URL % repo)
+    try:
+        data = json.loads(fetch(url, timeout, MAX_JSON_BYTES).decode("utf-8"))
+        tag = data.get("tag_name")
+        tarball = data.get("tarball_url")
+    except Exception:
+        return None
+    if not isinstance(tag, str) or not tag:
+        return None
+    if not is_allowed_tarball_url(tarball, bool(override)):
+        return None
+    return {"tag": tag, "tarball_url": tarball}
+
+
+# ---------------------------------------------------------------------------
+# Unpacking and swapping
+# ---------------------------------------------------------------------------
+
+
+def safe_extract(tar_path: Path, dest: Path) -> Path:
+    """Unpack a release archive into ``dest``, dropping its single top-level folder.
+
+    Refuses absolute paths, ``..`` segments, links and special files, an
+    archive with more than one top-level entry, and one without the package.
+    Nothing is written unless every member passed.
+    """
+    dest = Path(dest)
+    if dest.exists():
+        raise UpdateError("destination already exists")
+    try:
+        tf = tarfile.open(str(tar_path), "r:*")
+    except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+        raise UpdateError("not a readable archive: %s" % exc)
+    with tf:
+        try:
+            members = tf.getmembers()
+        except (tarfile.TarError, OSError, EOFError, zlib.error) as exc:
+            raise UpdateError("damaged archive: %s" % exc)
+
+        top = None  # type: Optional[str]
+        plan = []  # type: List[Tuple[tarfile.TarInfo, Tuple[str, ...]]]
+        total = 0
+        for m in members:
+            parts = [p for p in m.name.split("/") if p not in ("", ".")]
+            if m.name.startswith("/") or ".." in parts:
+                raise UpdateError("unsafe path in archive: %r" % m.name)
+            if m.issym() or m.islnk():
+                raise UpdateError("link in archive: %r" % m.name)
+            if not (m.isfile() or m.isdir()):
+                raise UpdateError("special file in archive: %r" % m.name)
+            if not parts:
+                continue
+            if top is None:
+                top = parts[0]
+            elif parts[0] != top:
+                raise UpdateError("archive has more than one top-level entry")
+            rel = tuple(parts[1:])
+            if not rel:
+                if not m.isdir():
+                    raise UpdateError("archive has no top-level folder")
+                continue
+            total += m.size if m.isfile() else 0
+            if total > MAX_UNPACKED_BYTES:
+                raise UpdateError("archive unpacks to too much data")
+            plan.append((m, rel))
+
+        files = {rel for m, rel in plan if m.isfile()}
+        if ("src", "cvtailor", "__init__.py") not in files:
+            raise UpdateError("archive does not contain src/cvtailor/__init__.py")
+
+        try:
+            dest.mkdir(parents=True)
+            root = dest.resolve()
+            for m, rel in plan:
+                target = dest.joinpath(*rel)
+                resolved = target.resolve()
+                if resolved != root and root not in resolved.parents:
+                    raise UpdateError("path escapes destination: %r" % m.name)
+                if m.isdir():
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(m)
+                if src is None:
+                    raise UpdateError("cannot read %r" % m.name)
+                with src, open(str(target), "wb") as out:
+                    shutil.copyfileobj(src, out)
+                os.chmod(str(target), 0o755 if m.mode & 0o111 else 0o644)
+        except BaseException as exc:
+            shutil.rmtree(str(dest), ignore_errors=True)
+            if isinstance(exc, UpdateError):
+                raise
+            if isinstance(exc, (OSError, tarfile.TarError, EOFError, zlib.error)):
+                raise UpdateError("unpacking failed: %s" % exc)
+            raise
+    return dest
+
+
+def installed_version(current: Path) -> Tuple[int, ...]:
+    """Version of the code in ``current``: the recorded release tag, else ``__version__``."""
+    current = Path(current)
+    try:
+        recorded = parse_version((current / ".release-tag").read_text(encoding="utf-8").strip())
+        if recorded:
+            return recorded
+    except OSError:
+        pass
+    try:
+        text = (current / "src" / "cvtailor" / "__init__.py").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ()
+    m = re.search(r"""^__version__\s*=\s*["']([^"']+)["']""", text, re.MULTILINE)
+    return parse_version(m.group(1)) if m else ()
+
+
+def _requirement_lines(path: Path) -> List[str]:
+    lines = []
+    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            lines.append(line)
+    return lines
+
+
+def needs_pip(current: Path, previous: Path) -> bool:
+    """True when ``current`` needs its requirements installed (they differ from ``previous``)."""
+    cur = Path(current) / "requirements.txt"
+    prev = Path(previous) / "requirements.txt"
+    if not cur.is_file():
+        return False
+    if not prev.is_file():
+        return True
+    return _requirement_lines(cur) != _requirement_lines(prev)
+
+
+def apply_update(runtime: Path, new_dir: Path) -> None:
+    """Move ``current`` to ``previous`` and ``new_dir`` to ``current``; undo on any failure."""
+    runtime = Path(runtime)
+    current = runtime / "current"
+    previous = runtime / "previous"
+    moved_current = False
+    try:
+        if previous.exists():
+            shutil.rmtree(str(previous))
+        if current.exists():
+            shutil.move(str(current), str(previous))
+            moved_current = True
+        shutil.move(str(new_dir), str(current))
+    except Exception as exc:
+        if moved_current:
+            try:
+                if current.exists():
+                    shutil.rmtree(str(current))
+                shutil.move(str(previous), str(current))
+            except Exception as undo_exc:
+                raise UpdateError("update failed (%s) and the old version could not be restored: %s" % (exc, undo_exc))
+        raise UpdateError("update failed: %s" % exc)
+
+
+def rollback(runtime: Path) -> bool:
+    """Make ``previous`` the current version again. False when there is none."""
+    runtime = Path(runtime)
+    current = runtime / "current"
+    previous = runtime / "previous"
+    if not previous.is_dir():
+        return False
+    try:
+        if current.exists():
+            shutil.rmtree(str(current))
+        shutil.move(str(previous), str(current))
+    except Exception:
+        return False
+    return True
+
+
+def _bad_release_file(runtime: Path) -> Path:
+    return Path(runtime) / "bad-release"
+
+
+def record_bad_release(runtime: Path, tag: str) -> None:
+    """Remember a release that did not work, so it is not downloaded again at every launch."""
+    try:
+        _bad_release_file(runtime).write_text(tag + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _bad_release(runtime: Path) -> Tuple[int, ...]:
+    try:
+        return parse_version(_bad_release_file(runtime).read_text(encoding="utf-8").strip())
+    except OSError:
+        return ()
+
+
+# ---------------------------------------------------------------------------
+# Running the venv python
+# ---------------------------------------------------------------------------
+
+
+def build_launch(runtime: Path, environ: Mapping[str, str]) -> Tuple[str, List[str], Dict[str, str]]:
+    """The interpreter, argument list and environment that start the app."""
+    runtime = Path(runtime)
+    python = str(venv_python(runtime))
+    env = dict(environ)
+    src = str(runtime / "current" / "src")
+    existing = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
+    return python, [python, "-m", "cvtailor"], env
+
+
+def import_ok(runtime: Path) -> bool:
+    """True when ``python -c "import cvtailor"`` works against the code in ``current``."""
+    python, _, env = build_launch(runtime, os.environ)
+    try:
+        done = subprocess.run(
+            [python, "-c", "import cvtailor"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=120,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
+def run_pip(runtime: Path, requirements: Path) -> bool:
+    """Upgrade pip, then install the requirements into the app's venv.
+
+    The pip that ships with older Pythons cannot build pyobjc-core, so it is
+    upgraded first; failing to upgrade is not fatal, failing to install is.
+    """
+    python = str(venv_python(runtime))
+    steps = [
+        (["-m", "pip", "install", "--disable-pip-version-check", "--upgrade", "pip"], False),
+        (["-m", "pip", "install", "--disable-pip-version-check", "-r", str(requirements)], True),
+    ]
+    for args, required in steps:
+        try:
+            done = subprocess.run(
+                [python] + args,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=PIP_TIMEOUT,
+                check=False,
+            )
+            ok = done.returncode == 0
+            output = done.stdout.decode("utf-8", "replace")
+        except (OSError, subprocess.SubprocessError) as exc:
+            ok, output = False, str(exc)
+        if not ok:
+            log(runtime, "pip step failed (%s): %s" % (" ".join(args[2:4]), output[-1500:]))
+            if required:
+                return False
+    return True
+
+
+def refresh_launcher(runtime: Path) -> None:
+    """Copy the new release's launcher over ``runtime/launch.py`` if it compiles."""
+    runtime = Path(runtime)
+    source = runtime / "current" / "bootstrap" / "launch.py"
+    if not source.is_file():
+        return
+    try:
+        text = source.read_text(encoding="utf-8")
+        compile(text, str(source), "exec")
+        staging = runtime / "launch.py.new"
+        staging.write_text(text, encoding="utf-8")
+        os.replace(str(staging), str(runtime / "launch.py"))
+    except (OSError, SyntaxError, ValueError) as exc:
+        log(runtime, "launcher copy not refreshed: %s" % exc)
+
+
+# ---------------------------------------------------------------------------
+# The update step and main
+# ---------------------------------------------------------------------------
+
+
+def update_if_newer(runtime: Path, repo: str = REPO) -> bool:
+    """Install the latest release when it is strictly newer. True when one was applied."""
+    runtime = Path(runtime)
+    release = latest_release(repo)
+    if release is None:
+        return False
+    tag = release["tag"]
+    wanted = parse_version(tag)
+    if not wanted:
+        return False
+    if wanted <= installed_version(runtime / "current") or wanted <= _bad_release(runtime):
+        return False
+
+    log(runtime, "updating to %s" % tag)
+    incoming = runtime / "incoming"
+    shutil.rmtree(str(incoming), ignore_errors=True)
+    try:
+        incoming.mkdir(parents=True)
+        archive = incoming / "release.tar.gz"
+        archive.write_bytes(fetch(release["tarball_url"], DOWNLOAD_TIMEOUT))
+        new_dir = safe_extract(archive, incoming / "new")
+        (new_dir / ".release-tag").write_text(tag + "\n", encoding="utf-8")
+        apply_update(runtime, new_dir)
+    except (UpdateError, OSError) as exc:
+        log(runtime, "update to %s not applied: %s" % (tag, exc))
+        return False
+    finally:
+        shutil.rmtree(str(incoming), ignore_errors=True)
+
+    current = runtime / "current"
+    working = True
+    if needs_pip(current, runtime / "previous"):
+        working = run_pip(runtime, current / "requirements.txt")
+    if working:
+        working = import_ok(runtime)
+    if not working:
+        log(runtime, "%s does not work here; going back to the previous version" % tag)
+        record_bad_release(runtime, tag)
+        rollback(runtime)
+        return False
+    refresh_launcher(runtime)
+    log(runtime, "updated to %s" % tag)
+    return True
+
+
+def main() -> None:
+    runtime = runtime_dir()
+    python = venv_python(runtime)
+    if not python.exists() or not (runtime / "current" / "src" / "cvtailor").is_dir():
+        show_error(
+            "CV Tailor is not installed correctly.\n\n"
+            "Please run the install line from the README again (it keeps your data)."
+        )
+        sys.exit(1)
+
+    if os.environ.get("CVT_NO_UPDATE") != "1":
+        try:
+            update_if_newer(runtime)
+        except Exception as exc:  # an update problem must never stop the app
+            log(runtime, "update check failed: %s" % exc)
+
+    program, argv, env = build_launch(runtime, os.environ)
+    os.execve(program, argv, env)
+
+
+if __name__ == "__main__":
+    main()

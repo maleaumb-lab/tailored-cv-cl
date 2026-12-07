@@ -1,0 +1,267 @@
+#!/bin/bash
+# CV Tailor installer.
+#
+#   curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
+#   bash scripts/install.sh --from <folder or .tar.gz>     (test from a copied folder)
+#
+# Safe to run again: it upgrades the program in place and never touches
+# app.db or files/. No sudo. Works with the bash 3.2, curl, tar, plutil and
+# codesign that ship with macOS 11.
+#
+# Test hook: CVT_UPDATE_URL replaces the GitHub release address (same as the launcher).
+#
+# The whole script lives in one function so that, when piped into bash, the
+# shell has read all of it before anything runs.
+
+REPO="maleaumb-lab/cv-tailor"
+APP_NAME="CV Tailor"
+BUNDLE_ID="io.github.maleaumb-lab.cv-tailor"
+PYTHON_URL="https://www.python.org/downloads/macos/"
+
+say() { printf '%s\n' "$*"; }
+step() { printf '==> %s\n' "$*"; }
+die() { printf '\nSomething went wrong: %s\n' "$*" >&2; exit 1; }
+
+# Prints the path of a Python 3.9 or later, or nothing.
+find_python() {
+  best=""
+  best_key=0
+  for p in /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
+    [ -x "$p" ] || continue
+    key=$("$p" -c 'import sys; print("%d%03d" % sys.version_info[:2]) if sys.version_info >= (3, 9) else print(0)' 2>/dev/null) || continue
+    if [ "${key:-0}" -gt "$best_key" ]; then
+      best="$p"
+      best_key="$key"
+    fi
+  done
+  if [ -n "$best" ]; then
+    printf '%s\n' "$best"
+    return 0
+  fi
+  p=$(command -v python3 2>/dev/null) || return 0
+  # On a Mac without developer tools /usr/bin/python3 is only a stub that
+  # opens an install prompt; do not run it.
+  if [ "$p" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; then
+    return 0
+  fi
+  if "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    printf '%s\n' "$p"
+  fi
+  return 0
+}
+
+# Refuses archives with absolute paths, .. segments or links.
+check_archive() {
+  tar -tzf "$1" >"$2/names.txt" 2>/dev/null || return 1
+  if grep -E '^/|(^|/)\.\.(/|$)' "$2/names.txt" >/dev/null; then
+    return 1
+  fi
+  tar -tvzf "$1" 2>/dev/null | grep -E '^[lh]' >/dev/null && return 1
+  return 0
+}
+
+# Unpacks archive $1 under $2 and prints the single top-level folder.
+unpack() {
+  mkdir -p "$2/x"
+  check_archive "$1" "$2" || return 1
+  tar -xzf "$1" -C "$2/x" || return 1
+  count=0
+  top=""
+  for entry in "$2"/x/*; do
+    [ -e "$entry" ] || continue
+    count=$((count + 1))
+    top="$entry"
+  done
+  [ "$count" -eq 1 ] && [ -d "$top" ] || return 1
+  printf '%s\n' "$top"
+}
+
+manual_fallback() {
+  cat >&2 <<EOF
+
+Could not download the latest release from GitHub. It may be busy: wait a few
+minutes and run the same line again.
+
+If it keeps failing, do it by hand:
+  1. Open https://github.com/$REPO/releases/latest
+  2. Download "Source code (tar.gz)" and double-click the file to unpack it.
+  3. Open Terminal, type "cd " (with a space), drag the unpacked folder into
+     the Terminal window, press Return, then run:
+       bash scripts/install.sh --from .
+EOF
+}
+
+main() {
+  # When piped, stdin is this script; keep every program away from it.
+  exec </dev/null
+
+  from=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --from)
+        [ $# -ge 2 ] || die "--from needs a folder or a .tar.gz file"
+        from="$2"
+        shift 2
+        ;;
+      -h|--help)
+        say "Usage: install.sh [--from <folder or .tar.gz>]"
+        return 0
+        ;;
+      *)
+        die "unknown option: $1"
+        ;;
+    esac
+  done
+
+  step "Looking for Python"
+  PY=$(find_python)
+  if [ -z "$PY" ]; then
+    cat >&2 <<EOF
+
+CV Tailor needs Python 3.9 or later, and this Mac does not have it yet.
+1. Download the macOS installer from $PYTHON_URL
+2. Open it and click Continue until it is done.
+3. Run the install line again.
+EOF
+    exit 1
+  fi
+  say "Using $("$PY" --version 2>&1) ($PY)"
+
+  DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+  RUNTIME="$DATA/runtime"
+  APP="$HOME/Applications/$APP_NAME.app"
+
+  TMP=$(mktemp -d "${TMPDIR:-/tmp}/cvtailor-install.XXXXXX") || die "cannot create a temporary folder"
+  trap 'rm -rf "$TMP"' EXIT
+
+  TAG=""
+  SRC=""
+  if [ -n "$from" ]; then
+    step "Reading CV Tailor from $from"
+    if [ -d "$from" ]; then
+      folder=$(cd "$from" && pwd) || die "cannot open $from"
+      mkdir -p "$TMP/new"
+      [ -d "$folder/src" ] && [ -f "$folder/requirements.txt" ] || die "$from does not look like a CV Tailor folder"
+      cp -R "$folder/src" "$folder/requirements.txt" "$TMP/new/" || die "cannot copy $from"
+      if [ -d "$folder/bootstrap" ]; then
+        cp -R "$folder/bootstrap" "$TMP/new/" || die "cannot copy $from"
+      fi
+      SRC="$TMP/new"
+    elif [ -f "$from" ]; then
+      SRC=$(unpack "$from" "$TMP") || die "$from is not a safe CV Tailor archive"
+    else
+      die "$from does not exist"
+    fi
+  else
+    step "Downloading the latest CV Tailor release"
+    if ! curl -fsSL --max-time 30 -H "Accept: application/vnd.github+json" \
+        -o "$TMP/release.json" "${CVT_UPDATE_URL:-https://api.github.com/repos/$REPO/releases/latest}"; then
+      manual_fallback
+      exit 1
+    fi
+    URL=$("$PY" -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+print(d["tarball_url"])' "$TMP/release.json" 2>/dev/null) || URL=""
+    TAG=$("$PY" -I -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
+    case "$URL" in
+      https://*) ;;
+      file://*) [ -n "${CVT_UPDATE_URL:-}" ] || { manual_fallback; exit 1; } ;;  # test override only
+      *) manual_fallback; exit 1 ;;
+    esac
+    case "$TAG" in
+      v[0-9]*|[0-9]*) ;;
+      *) TAG="" ;;
+    esac
+    if ! curl -fsSL --max-time 120 -o "$TMP/release.tar.gz" "$URL"; then
+      manual_fallback
+      exit 1
+    fi
+    SRC=$(unpack "$TMP/release.tar.gz" "$TMP") || die "the downloaded release is not a safe CV Tailor archive"
+  fi
+
+  [ -f "$SRC/src/cvtailor/__init__.py" ] || die "the package src/cvtailor is missing"
+  [ -f "$SRC/requirements.txt" ] || die "requirements.txt is missing"
+  [ -f "$SRC/bootstrap/launch.py" ] || die "bootstrap/launch.py is missing"
+  find "$SRC" -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null
+  if [ -n "$TAG" ]; then
+    printf '%s\n' "$TAG" > "$SRC/.release-tag"
+  fi
+
+  mkdir -p "$RUNTIME" || die "cannot create $RUNTIME"
+  LOG="$RUNTIME/install.log"
+  : > "$LOG"
+
+  step "Preparing CV Tailor's own Python environment"
+  VPY="$RUNTIME/venv/bin/python"
+  if [ -x "$VPY" ] && ! "$VPY" -c 'import sys' >/dev/null 2>&1; then
+    rm -rf "$RUNTIME/venv"
+  fi
+  if [ ! -x "$VPY" ]; then
+    "$PY" -m venv "$RUNTIME/venv" >>"$LOG" 2>&1 || die "could not create the Python environment (details: $LOG)"
+  fi
+
+  step "Installing the libraries (a few minutes the first time)"
+  # The pip of older Pythons cannot build pyobjc-core, so upgrade it first.
+  "$VPY" -m pip install --disable-pip-version-check --upgrade pip >>"$LOG" 2>&1 \
+    || say "Could not upgrade pip; trying with the one that came with Python."
+  if ! "$VPY" -m pip install --disable-pip-version-check -r "$SRC/requirements.txt" >>"$LOG" 2>&1; then
+    tail -n 15 "$LOG" >&2
+    die "the libraries could not be installed (full details: $LOG)"
+  fi
+
+  step "Putting the program in place"
+  cp "$SRC/bootstrap/launch.py" "$RUNTIME/launch.py.new" || die "cannot write the launcher"
+  mv "$RUNTIME/launch.py.new" "$RUNTIME/launch.py" || die "cannot write the launcher"
+  rm -rf "$RUNTIME/previous"
+  if [ -d "$RUNTIME/current" ]; then
+    mv "$RUNTIME/current" "$RUNTIME/previous" || die "cannot replace the old version"
+  fi
+  if ! mv "$SRC" "$RUNTIME/current"; then
+    if [ -d "$RUNTIME/previous" ]; then
+      mv "$RUNTIME/previous" "$RUNTIME/current"
+    fi
+    die "cannot put the new version in place"
+  fi
+  rm -rf "$RUNTIME/incoming" "$RUNTIME/bad-release"
+
+  step "Building $APP_NAME.app in ~/Applications"
+  rm -rf "$APP"
+  mkdir -p "$APP/Contents/MacOS" || die "cannot create $APP"
+  cat > "$APP/Contents/MacOS/$APP_NAME" <<'EOF'
+#!/bin/bash
+# Starts CV Tailor through its launcher, which looks for updates first.
+DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
+RUNTIME="$DATA/runtime"
+exec "$RUNTIME/venv/bin/python" "$RUNTIME/launch.py"
+EOF
+  chmod 755 "$APP/Contents/MacOS/$APP_NAME"
+  cat > "$APP/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleExecutable</key><string>$APP_NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+  plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "the app's Info.plist is not valid"
+  codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
+    || say "Could not sign the app on this Mac; it should still open."
+
+  say ""
+  say "Installed CV Tailor ${TAG:-from $from}."
+  say "To start it, open Finder > Home > Applications > $APP_NAME (drag it to the Dock to keep it close)."
+  say "Your data stays in $DATA, and the app updates itself each time you open it."
+}
+
+main "$@"
