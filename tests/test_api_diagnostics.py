@@ -195,3 +195,19 @@ def test_diagnostics_take_no_arguments_from_js(api, export):
 
 def test_export_failed_is_a_declared_code():
     assert "export_failed" in api_module.ERROR_CODES
+
+
+@pytest.mark.parametrize(
+    "sizes,pages,size_text",
+    [
+        ([(595.28, 841.89)] * 2, "2 pages", "595.28 x 841.89 pt"),
+        ([(612.0, 792.0)] * 3, "3 pages", "612.0 x 792.0 pt"),
+    ],
+)
+def test_export_pdf_proof_wrong_result_is_an_error(api, export, sizes, pages, size_text):
+    export["sizes"] = sizes
+    e = err(api.export_pdf_proof())
+    assert e["code"] == "export_failed"
+    assert pages in e["message"]
+    assert size_text in e["message"]
+    assert "3 pages of 595 x 842 pt" in e["message"]

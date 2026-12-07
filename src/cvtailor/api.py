@@ -137,6 +137,21 @@ def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _proof_mismatch(measured: Dict[str, Any]) -> str:
+    """Why a PDF proof does not count as working, with what was measured."""
+    count = measured.get("pages") or 0
+    pages = "1 page" if count == 1 else "%d pages" % count
+    size = measured.get("page_size")
+    if size:
+        found = "%s, first page %s x %s pt" % (pages, size[0], size[1])
+    else:
+        found = pages
+    width, height = pdf_export.paper_size("A4")
+    return "The PDF came out wrong: it has %s; expected 3 pages of %d x %d pt." % (
+        found, round(width), round(height)
+    )
+
+
 class Api:
     def __init__(self, conn: Optional[sqlite3.Connection] = None) -> None:
         self._conn = conn if conn is not None else db.open_db()
@@ -398,6 +413,8 @@ class Api:
                 "The PDF could not be made (%s). Use the system print dialog "
                 "and choose Save as PDF instead." % exc,
             )
+        if not pdf_export.matches_proof(measured):
+            raise ApiError("export_failed", _proof_mismatch(measured))
         return {
             "path": measured["path"],
             "pages": measured["pages"],

@@ -8,6 +8,7 @@
 // ?os=old (macOS too old for Claude Code), ?lang=fr (system language), ?fail=1 (AI runs fail),
 // ?measured=1 (AI runs report measured progress, to see the running and finishing states),
 // ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails),
+// ?pdf=wrong (the PDF export test makes a PDF with the wrong page count),
 // ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check).
 // window.cvtMockCalls counts the calls per method, for checks driven from DevTools.
 
@@ -374,6 +375,9 @@ function createMock() {
     export_pdf_proof() {
       if (params.get('pdf') === 'fail') {
         return fail('export_failed', 'print_failed: the print operation returned no file');
+      }
+      if (params.get('pdf') === 'wrong') {
+        return fail('export_failed', 'The PDF came out wrong: it has 2 pages, first page 595.28 x 841.89 pt; expected 3 pages of 595 x 842 pt.');
       }
       return ok({ path: '~/Library/Application Support/CV Tailor (mock)/files/pdf-proof.pdf', pages: 3, page_size: [595, 842] });
     },
