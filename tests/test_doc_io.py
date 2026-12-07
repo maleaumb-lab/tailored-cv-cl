@@ -138,11 +138,33 @@ def test_import_with_photo_copies_it_and_sets_the_header(conn, profile, source, 
     assert photo.exists()
 
 
-@pytest.mark.parametrize("bad", ["missing", "notes.txt"])
+def test_import_accepts_a_jpeg_photo(conn, profile, source, tmp_path, capsys):
+    jpeg = tmp_path / "me.JPEG"
+    jpeg.write_bytes(b"\xff\xd8\xff\xe0" + b"0" * 64)
+    code, _, err = run(
+        ["import", "--profile", profile["id"], "--title", "T", "--photo", str(jpeg), str(source)],
+        capsys,
+    )
+    assert (code, err) == (0, "")
+    assert only_document(conn, profile["id"])["content"]["header"]["photo"].endswith(".jpeg")
+
+
+BAD_PHOTOS = {
+    "missing": None,
+    "notes.txt": b"hello",
+    "me.webp": b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"0" * 32,
+    "me.gif": b"GIF89a" + b"0" * 32,
+    "text.png": b"hello, not an image",
+    "gif-named.jpg": b"GIF89a" + b"0" * 32,
+    "big.png": b"\x89PNG\r\n\x1a\n" + b"0" * (2 * 1024 * 1024),
+}
+
+
+@pytest.mark.parametrize("bad", sorted(BAD_PHOTOS))
 def test_import_with_bad_photo_exits_1_and_creates_nothing(conn, profile, source, tmp_path, capsys, bad):
     target = tmp_path / bad
-    if bad != "missing":
-        target.write_text("hello")
+    if BAD_PHOTOS[bad] is not None:
+        target.write_bytes(BAD_PHOTOS[bad])
     code, _, err = run(
         ["import", "--profile", profile["id"], "--title", "T", "--photo", str(target), str(source)],
         capsys,
@@ -150,6 +172,10 @@ def test_import_with_bad_photo_exits_1_and_creates_nothing(conn, profile, source
     assert code == 1 and err
     assert documents.list_all(conn, profile["id"], "resume") == []
     assert list(paths.profile_photos_dir(profile["id"]).iterdir()) == []
+    if bad in ("me.webp", "me.gif", "text.png", "gif-named.jpg", "notes.txt"):
+        assert err == "error: The photo must be a PNG or JPEG image\n"
+    if bad == "big.png":
+        assert err == "error: The photo is larger than 2 MB\n"
 
 
 def test_failed_import_removes_the_copied_photo(conn, profile, source, photo, capsys):

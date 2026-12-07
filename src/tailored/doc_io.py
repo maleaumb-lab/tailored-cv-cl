@@ -19,13 +19,16 @@ from pathlib import Path
 from typing import Any, Dict, NoReturn, Optional, Sequence
 
 from . import content as content_model
-from . import db, documents, paths, profiles
+from . import db, doc_export, documents, paths, profiles
 from .content import ContentError
 from .documents import DocumentError
 from .profiles import ProfileError
 
-PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
-MAX_PHOTO_BYTES = 10 * 1024 * 1024
+# The app shows only PNG and JPEG photos of 2 MB or less (doc_export.photo_data_url): refuse
+# anything else here rather than import a photo that would never show.
+PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png")
+MAX_PHOTO_BYTES = doc_export.MAX_PHOTO_BYTES
+NOT_AN_IMAGE = "The photo must be a PNG or JPEG image"
 
 
 class CliError(Exception):
@@ -87,15 +90,19 @@ def _read_json(path: str) -> Any:
 def _check_photo(path: str) -> Path:
     source = Path(path)
     if source.suffix.lower() not in PHOTO_SUFFIXES:
-        raise CliError("The photo must be one of: %s" % ", ".join(PHOTO_SUFFIXES))
+        raise CliError(NOT_AN_IMAGE)
     try:
         size = source.stat().st_size if source.is_file() else -1
+        with open(str(source), "rb") as fh:
+            head = fh.read(16)
     except OSError:
         size = -1
     if size < 0:
         raise CliError("Cannot read the photo %s" % path)
     if size > MAX_PHOTO_BYTES:
         raise CliError("The photo is larger than %d MB" % (MAX_PHOTO_BYTES // (1024 * 1024)))
+    if not any(head.startswith(magic) for magic, _ in doc_export.PHOTO_TYPES):
+        raise CliError(NOT_AN_IMAGE)
     return source
 
 
