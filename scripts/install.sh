@@ -18,6 +18,10 @@ REPO="maleaumb-lab/tailored-cv-cl"
 APP_NAME="Tailored CV + CL"
 BUNDLE_ID="io.github.maleaumb-lab.tailored-cv-cl"
 PYTHON_URL="https://www.python.org/downloads/macos/"
+# LEGACY: the working name this app had before it was renamed. Used only to carry one
+# test install over (move its data folder, remove its app); nothing else may name it.
+LEGACY_APP_NAME="CV Tailor"
+LEGACY_BUNDLE_ID="io.github.maleaumb-lab.cv-tailor"
 
 say() { printf '%s\n' "$*"; }
 step() { printf '==> %s\n' "$*"; }
@@ -40,6 +44,16 @@ path_python() {
     return 0
   fi
   printf '%s\n' "$p"
+}
+
+# True when the environment at $1 was made at that very location. A venv records its own
+# path in its scripts, so one that was moved (the data folder was renamed) must be rebuilt
+# even though bin/python still runs.
+venv_is_here() {
+  [ -f "$1/bin/activate" ] || return 1
+  grep -qF -- "$1" "$1/bin/activate" 2>/dev/null && return 0
+  real=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+  grep -qF -- "$real" "$1/bin/activate" 2>/dev/null
 }
 
 # Prints the path of the best usable Python (see PY_PREFERRED), or nothing.
@@ -155,9 +169,22 @@ EOF
   fi
   say "Using $("$PY" --version 2>&1) ($PY)"
 
-  DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/Tailored CV + CL}"
+  DATA="${TAILORED_DATA_DIR:-$HOME/Library/Application Support/$APP_NAME}"
+  case "$DATA" in
+    /) ;;
+    */) DATA="${DATA%/}" ;;
+  esac
   RUNTIME="$DATA/runtime"
   APP="$HOME/Applications/$APP_NAME.app"
+
+  # One-time move from the old name: the whole data folder (database, files, runtime) is
+  # renamed in place, before anything is created. Only on a default install, only when the
+  # new folder does not exist yet. If the move fails, carry on with a new empty folder.
+  OLD_DATA="$HOME/Library/Application Support/$LEGACY_APP_NAME"
+  if [ -z "${TAILORED_DATA_DIR:-}" ] && [ ! -e "$DATA" ] && [ -d "$OLD_DATA" ] && [ ! -L "$OLD_DATA" ]; then
+    step "Moving your data to $DATA"
+    mv "$OLD_DATA" "$DATA" || say "Could not move the old data folder $OLD_DATA; starting with an empty one."
+  fi
 
   TMP=$(mktemp -d "${TMPDIR:-/tmp}/tailored-install.XXXXXX") || die "cannot create a temporary folder"
   trap 'rm -rf "$TMP"' EXIT
@@ -226,13 +253,20 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
 
   step "Preparing Tailored CV + CL's own Python environment"
   VPY="$RUNTIME/venv/bin/python"
-  # Reuse the environment only if it runs and was made by the same Python version as $PY;
-  # otherwise a Mac that installed with another Python would keep it for ever.
-  if [ -x "$VPY" ]; then
+  # Reuse the environment only if it runs, was made by the same Python version as $PY and
+  # was made at this very location; otherwise a Mac that installed with another Python, or
+  # whose data folder was renamed, would keep a broken one for ever.
+  if [ -d "$RUNTIME/venv" ]; then
     want=$(py_version "$PY")
     have=$(py_version "$VPY")
-    if [ -z "$have" ] || [ "$have" != "$want" ]; then
-      say "Rebuilding Tailored CV + CL's Python environment for Python $want"
+    if [ -z "$have" ]; then
+      say "Rebuilding $APP_NAME's Python environment (the old one does not run)"
+      rm -rf "$RUNTIME/venv"
+    elif [ "$have" != "$want" ]; then
+      say "Rebuilding $APP_NAME's Python environment for Python $want"
+      rm -rf "$RUNTIME/venv"
+    elif ! venv_is_here "$RUNTIME/venv"; then
+      say "Rebuilding $APP_NAME's Python environment (it was made in another folder)"
       rm -rf "$RUNTIME/venv"
     fi
   fi
@@ -339,6 +373,15 @@ EOF
   plutil -lint "$APP/Contents/Info.plist" >/dev/null || die "the app's Info.plist is not valid"
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
     || say "Could not sign the app on this Mac; it should still open."
+
+  # The previous name of this app: remove that bundle, and only if it really is this app's.
+  OLD_APP="$HOME/Applications/$LEGACY_APP_NAME.app"
+  if [ -d "$OLD_APP" ] && [ ! -L "$OLD_APP" ] && [ "$OLD_APP" != "$APP" ]; then
+    old_id=$(plutil -extract CFBundleIdentifier raw -o - "$OLD_APP/Contents/Info.plist" 2>/dev/null) || old_id=""
+    if [ "$old_id" = "$LEGACY_BUNDLE_ID" ]; then
+      rm -rf "$OLD_APP" && say "Removed the old $LEGACY_APP_NAME.app (the previous name of this app)."
+    fi
+  fi
 
   # Show the app in Finder. Best effort; TAILORED_NO_REVEAL=1 skips it (tests).
   if [ "${TAILORED_NO_REVEAL:-}" != "1" ]; then

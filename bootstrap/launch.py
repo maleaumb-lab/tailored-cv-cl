@@ -56,18 +56,51 @@ class BrokenInstall(Exception):
 # ---------------------------------------------------------------------------
 
 
+APP_FOLDER = "Tailored CV + CL"
+# LEGACY: the app's working name before it was renamed; used only by the one-time folder move below.
+LEGACY_APP_FOLDER = "CV Tailor"
+
+
+def migrate_legacy_folder(support: Path) -> None:
+    """Same one-time move as ``tailored.paths`` (which we cannot import): the old data folder
+    becomes the new one, by an atomic rename, only when the new one does not exist yet."""
+    new = support / APP_FOLDER
+    old = support / LEGACY_APP_FOLDER
+    if new.exists() or not old.is_dir():
+        return
+    try:
+        os.rename(str(old), str(new))
+    except OSError as exc:
+        sys.stderr.write("warning: could not move %s to %s: %s\n" % (old, new, exc))
+
+
 def runtime_dir() -> Path:
     """Same rule as ``tailored.paths.runtime_dir()`` (which we cannot import)."""
     env = os.environ.get("TAILORED_DATA_DIR")
     if env:
         base = Path(env)
     else:
-        base = Path.home() / "Library" / "Application Support" / "Tailored CV + CL"
+        support = Path.home() / "Library" / "Application Support"
+        migrate_legacy_folder(support)
+        base = support / APP_FOLDER
     return base / "runtime"
 
 
 def venv_python(runtime: Path) -> Path:
     return runtime / "venv" / "bin" / "python"
+
+
+def venv_is_stale(runtime: Path) -> bool:
+    """True when the environment was made at another location (the data folder was moved or
+    renamed since): its scripts still name the old path, so only the installer can fix it.
+    ``bin/python`` itself may still run, so the path recorded in ``bin/activate`` is what tells.
+    When that file cannot be read there is nothing to compare, so it is not called stale."""
+    venv = Path(runtime) / "venv"
+    try:
+        text = (venv / "bin" / "activate").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return str(venv) not in text and os.path.realpath(str(venv)) not in text
 
 
 def log(runtime: Path, message: str) -> None:
@@ -612,7 +645,11 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     runtime = runtime_dir()
     python = venv_python(runtime)
-    if not python.exists() or not (runtime / "current" / "src" / "tailored").is_dir():
+    if (
+        not python.exists()
+        or venv_is_stale(runtime)
+        or not (runtime / "current" / "src" / "tailored").is_dir()
+    ):
         show_error(
             "Tailored CV + CL is not installed correctly.\n\n"
             "Please run the install line from the README again (it keeps your data)."

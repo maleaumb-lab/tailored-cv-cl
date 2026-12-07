@@ -119,6 +119,83 @@ def test_runtime_dir_default_is_application_support(launch, tmp_path, monkeypatc
     assert launch.runtime_dir() == expected
 
 
+def old_support(tmp_path, monkeypatch):
+    monkeypatch.delenv("TAILORED_DATA_DIR", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    support = tmp_path / "Library" / "Application Support"
+    old = support / "CV Tailor"  # LEGACY name, by design
+    (old / "files").mkdir(parents=True)
+    (old / "app.db").write_bytes(b"old database")
+    return support, old
+
+
+def test_runtime_dir_moves_the_old_data_folder_once(launch, tmp_path, monkeypatch):
+    support, old = old_support(tmp_path, monkeypatch)
+    assert launch.runtime_dir() == support / "Tailored CV + CL" / "runtime"
+    assert not old.exists()
+    assert (support / "Tailored CV + CL" / "app.db").read_bytes() == b"old database"
+    assert launch.runtime_dir() == support / "Tailored CV + CL" / "runtime"  # second call: nothing more
+
+
+def test_runtime_dir_leaves_the_old_folder_when_the_new_one_exists(launch, tmp_path, monkeypatch):
+    support, old = old_support(tmp_path, monkeypatch)
+    (support / "Tailored CV + CL").mkdir()
+    launch.runtime_dir()
+    assert (old / "app.db").exists()
+
+
+def test_runtime_dir_survives_a_failed_move(launch, tmp_path, monkeypatch, capsys):
+    support, old = old_support(tmp_path, monkeypatch)
+
+    def refuse(src, dst):
+        raise PermissionError("no")
+
+    monkeypatch.setattr(launch.os, "rename", refuse)
+    assert launch.runtime_dir() == support / "Tailored CV + CL" / "runtime"
+    assert (old / "app.db").exists()
+    assert "could not move" in capsys.readouterr().err
+
+
+def test_runtime_dir_env_override_moves_nothing(launch, tmp_path, monkeypatch):
+    support, old = old_support(tmp_path, monkeypatch)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path / "else"))
+    launch.runtime_dir()
+    assert (old / "app.db").exists()
+
+
+# ---------- a venv made at another location --------------------------------
+
+
+def write_activate(runtime: Path, recorded: str) -> None:
+    (runtime / "venv" / "bin" / "activate").write_text('VIRTUAL_ENV="%s"\nexport VIRTUAL_ENV\n' % recorded)
+
+
+def test_venv_is_stale_when_it_records_another_location(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    write_activate(runtime, "/Users/x/Library/Application Support/old-name/runtime/venv")
+    assert launch.venv_is_stale(runtime) is True
+
+
+def test_venv_is_not_stale_at_its_own_location(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    write_activate(runtime, str(runtime / "venv"))
+    assert launch.venv_is_stale(runtime) is False
+
+
+def test_main_shows_the_reinstall_dialog_for_a_stale_venv(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    write_activate(runtime, "/old/place/runtime/venv")  # bin/python still runs: only the record is wrong
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_NO_UPDATE", "1")
+    shown = []
+    monkeypatch.setattr(launch, "show_error", lambda msg: shown.append(msg))
+    monkeypatch.setattr(launch.os, "execve", lambda *a: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as e:
+        launch.main()
+    assert e.value.code != 0
+    assert shown and "install line" in shown[0]
+
+
 # ---------- latest_release ------------------------------------------------
 
 
