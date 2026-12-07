@@ -10,13 +10,26 @@ import { createProgress, watchTask } from './progress.js';
 const CONNECT_POLL_MS = 3000;
 const CONNECT_POLL_FOR_MS = 120000;
 
-// "Connect your Claude" keeps checking while the user signs in in Terminal, across re-renders.
-const connect = { phase: 'idle', timer: null, until: 0 }; // phase: idle | install | waiting | timeout
+// "Connect your Claude" re-checks every 3 s while the user signs in in Terminal, for 2 minutes.
+// It only runs while Home is shown: leaving Home pauses it, showing Home again resumes it
+// within the same 2 minutes. At most one check is scheduled or running at a time.
+const connect = { phase: 'idle', timer: null, until: 0, checking: false }; // phase: idle | install | waiting | timeout
 let connectNote = null; // the banner's note element in the current render
+
+// Called by main.js whenever another view is shown.
+export function leaveHome() {
+  stopPolling();
+}
 
 // ctx: { state, setAi(ai), refresh() }
 export function renderHome(ctx) {
   const { state } = ctx;
+  if (state.ai.mode !== 'none') {
+    stopPolling();
+    if (connect.phase === 'waiting') connect.phase = 'idle';
+  } else {
+    resumePolling(ctx);
+  }
   return h(
     'section',
     { class: 'view view-home' },
@@ -63,26 +76,42 @@ function setPhase(phase) {
   }
 }
 
+// True while the banner of the current Home render is in the page.
+function onHome() {
+  return Boolean(connectNote && connectNote.isConnected);
+}
+
 function pollStatus(ctx) {
   stopPolling();
+  if (connect.checking) return; // the running check schedules the next one
   connect.timer = setTimeout(async () => {
     connect.timer = null;
+    if (connect.phase !== 'waiting' || !onHome()) return; // paused: renderHome resumes it
+    connect.checking = true;
     let ai = null;
     try {
       ai = await call('ai_status', true);
     } catch (ignored) {
       // try again on the next round
     }
+    connect.checking = false;
     if (connect.phase !== 'waiting') return; // the user chose something else meanwhile
     if (ai && ai.mode !== 'none') {
       setPhase('idle');
       ctx.setAi(ai);
-      ctx.refresh();
+      if (onHome()) ctx.refresh(); // never re-render another view
       return;
     }
     if (Date.now() >= connect.until) setPhase('timeout');
-    else pollStatus(ctx);
+    else if (onHome()) pollStatus(ctx);
   }, CONNECT_POLL_MS);
+}
+
+// Home is shown again: carry on within the original 2 minutes, or say it timed out.
+function resumePolling(ctx) {
+  if (connect.phase !== 'waiting' || connect.timer || connect.checking) return;
+  if (Date.now() >= connect.until) connect.phase = 'timeout';
+  else pollStatus(ctx);
 }
 
 function banner(ctx) {

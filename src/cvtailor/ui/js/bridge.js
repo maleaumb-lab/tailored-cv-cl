@@ -7,7 +7,9 @@
 // Mock options in the query string: ?seed=1 (two sample profiles), ?claude=on|off|absent,
 // ?os=old (macOS too old for Claude Code), ?lang=fr (system language), ?fail=1 (AI runs fail),
 // ?measured=1 (AI runs report measured progress, to see the running and finishing states),
-// ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails).
+// ?interrupted=1 (one interrupted AI task at launch), ?pdf=fail (the PDF export test fails),
+// ?signin=never|late (after "Connect your Claude", never sign in, or sign in at the 2nd status check).
+// window.cvtMockCalls counts the calls per method, for checks driven from DevTools.
 
 const DESKTOP = window.location.hash === '#desktop';
 const READY_TIMEOUT_MS = 30000;
@@ -126,6 +128,8 @@ function createMock() {
     const wanted = params.get('lang') || navigator.language || 'en';
     return wanted.toLowerCase().startsWith('fr') ? 'fr' : 'en';
   }
+
+  let signInAfter = 0; // ?signin=late: status checks left before the pretend sign-in lands
 
   const owns = (profileId) => profileId === null || profileId === db.active;
 
@@ -270,10 +274,25 @@ function createMock() {
       db.settings[key] = value;
       return ok({ key, value });
     },
-    ai_status: () => ok(aiState()),
+    ai_status() {
+      if (signInAfter > 0) {
+        signInAfter -= 1;
+        if (signInAfter === 0) {
+          claude.logged_in = true;
+          claude.auth_method = 'claude.ai';
+        }
+      }
+      return ok(aiState());
+    },
     ai_connect_claude() {
       if (!claude.os_supported) return fail('unsupported_os');
       if (!claude.installed) return fail('not_installed');
+      const signin = params.get('signin');
+      if (signin === 'never') return ok(null);
+      if (signin === 'late') {
+        signInAfter = 2;
+        return ok(null);
+      }
       claude.logged_in = true; // pretend the Terminal sign-in worked
       claude.auth_method = 'claude.ai';
       return ok(null);
@@ -372,8 +391,13 @@ function createMock() {
 
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};
+  const counts = {};
+  window.cvtMockCalls = counts;
   for (const name of Object.keys(api)) {
-    delayed[name] = (...args) => later(api[name](...args));
+    delayed[name] = (...args) => {
+      counts[name] = (counts[name] || 0) + 1;
+      return later(api[name](...args));
+    };
   }
   console.info('[CV Tailor] No Python bridge: using the in-memory browser mock.');
   return delayed;

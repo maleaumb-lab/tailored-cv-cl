@@ -3,7 +3,7 @@
 import { call } from './bridge.js';
 import { h, icon, initial } from './dom.js';
 import * as i18n from './i18n.js';
-import { renderHome } from './home.js';
+import { leaveHome, renderHome } from './home.js';
 import { openPicker } from './picker.js';
 import { renderPlaceholder } from './placeholder.js';
 import { createRouter } from './router.js';
@@ -42,17 +42,26 @@ if (darkQuery.addEventListener) darkQuery.addEventListener('change', onSystemThe
 else if (darkQuery.addListener) darkQuery.addListener(onSystemThemeChange);
 
 // A file dropped anywhere outside a drop zone must not replace the app with the file.
+// Dragged text is left alone, so it can still be dropped into a text box.
+function carriesFiles(event) {
+  const types = event.dataTransfer ? event.dataTransfer.types : null;
+  return Boolean(types) && Array.prototype.indexOf.call(types, 'Files') >= 0;
+}
 window.addEventListener('dragover', (event) => {
+  if (!carriesFiles(event)) return;
   event.preventDefault();
   const zone = event.target && event.target.closest ? event.target.closest('.dropzone') : null;
-  if (!zone && event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+  if (!zone) event.dataTransfer.dropEffect = 'none';
 });
-window.addEventListener('drop', (event) => event.preventDefault());
+window.addEventListener('drop', (event) => {
+  if (carriesFiles(event)) event.preventDefault();
+});
 
 // ---------- views ----------
 
 function renderView(view) {
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
+  leaveHome();
   if (view === 'settings') {
     return renderSettings({ state, setLanguage, setTheme, setAi });
   }
