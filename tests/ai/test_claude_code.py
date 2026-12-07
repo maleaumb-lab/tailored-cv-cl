@@ -145,11 +145,28 @@ def test_complete_not_installed(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    "version,expected", [("11.7.10", False), ("13.0", True), ("26.4.1", True), ("", False)]
+    "version,expected",
+    [("11.7.10", False), ("13.0", True), ("26.4.1", True), ("", False), ("10.16", False)],
 )
 def test_os_supported(monkeypatch, version, expected):
     monkeypatch.setattr("platform.mac_ver", lambda: (version, ("", "", ""), ""))
     assert claude_code.os_supported() is expected
+
+
+@pytest.mark.parametrize(
+    "version,expected",
+    [
+        ("10.16", 11),  # macOS 11 seen through the compatibility shim
+        ("10.16.1", 11),
+        ("10.15.7", 10),
+        ("11.7.10", 11),
+        ("26.4.1", 26),
+        ("", None),
+        ("abc", None),
+    ],
+)
+def test_macos_major(version, expected):
+    assert claude_code.macos_major(version) == expected
 
 
 def test_login_opens_command_file(fake, monkeypatch):

@@ -47,12 +47,29 @@ def find_claude() -> Optional[str]:
     return None
 
 
+def macos_major(version: str) -> Optional[int]:
+    """Major macOS version from ``platform.mac_ver()[0]``, or None.
+
+    Some Python builds on macOS 11 and later see "10.16" (Apple's compatibility
+    answer for old programs); that is macOS 11.
+    """
+    try:
+        parts = [int(p) for p in str(version).split(".")[:2]]
+    except (ValueError, TypeError):
+        return None
+    if not parts:
+        return None
+    if parts[0] == 10 and len(parts) > 1 and parts[1] >= 16:
+        return 11
+    return parts[0]
+
+
 def os_supported() -> bool:
     try:
-        version = platform.mac_ver()[0]
-        return int(version.split(".")[0]) >= MIN_MACOS_MAJOR
-    except (ValueError, IndexError, TypeError):
+        major = macos_major(platform.mac_ver()[0])
+    except Exception:
         return False
+    return major is not None and major >= MIN_MACOS_MAJOR
 
 
 def status() -> dict:

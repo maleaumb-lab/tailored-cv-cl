@@ -518,6 +518,13 @@ def test_build_launch_puts_current_src_first_on_pythonpath(launch, tmp_path):
     assert env["PYTHONPATH"].split(os.pathsep) == [str(runtime / "current" / "src"), "/elsewhere"]
 
 
+@pytest.mark.parametrize("environ", [{}, {"SYSTEM_VERSION_COMPAT": "1"}])
+def test_build_launch_asks_macos_for_its_real_version(launch, tmp_path, environ):
+    # Without it, some Python builds on macOS 11 report "10.16".
+    _, _, env = launch.build_launch(make_runtime(tmp_path), environ)
+    assert env["SYSTEM_VERSION_COMPAT"] == "0"
+
+
 def test_import_ok_true_for_good_install(launch, tmp_path):
     runtime = make_runtime(tmp_path)
     assert launch.import_ok(runtime) is True

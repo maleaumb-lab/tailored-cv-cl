@@ -407,6 +407,8 @@ def build_launch(
     src = str(src if src is not None else runtime / "current" / "src")
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
+    # Ask macOS for its real version: some Python builds on macOS 11 see "10.16".
+    env["SYSTEM_VERSION_COMPAT"] = "0"
     return python, [python, "-m", "cvtailor"], env
 
 

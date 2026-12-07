@@ -288,6 +288,8 @@ EOF
 DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
 RUNTIME="$DATA/runtime"
 PY="$RUNTIME/venv/bin/python"
+# Ask macOS for its real version: some Python builds on macOS 11 see "10.16".
+export SYSTEM_VERSION_COMPAT=0
 for LAUNCHER in "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"; do
   if [ -x "$PY" ] && [ -f "$LAUNCHER" ] && "$PY" "$LAUNCHER" --check >/dev/null 2>&1; then
     exec "$PY" "$LAUNCHER"

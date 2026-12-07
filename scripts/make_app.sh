@@ -35,6 +35,7 @@ EXE="$APP/Contents/MacOS/$APP_NAME"
   printf 'REPO=%q\n' "$REPO_DIR"
   cat <<'BODY'
 export CVT_NO_UPDATE=1
+export SYSTEM_VERSION_COMPAT=0
 export PYTHONPATH="$REPO/src"
 cd "$REPO" || exit 1
 exec "$REPO/.venv/bin/python" -m cvtailor
