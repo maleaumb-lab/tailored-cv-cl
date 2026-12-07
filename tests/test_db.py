@@ -7,6 +7,10 @@ import pytest
 from tailored import db, paths
 
 
+# The newest migration number in the folder (numbers may skip: other features reserve some).
+LATEST = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("*.sql"))
+
+
 def _tables(conn):
     rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     return {r["name"] for r in rows}
@@ -14,7 +18,7 @@ def _tables(conn):
 
 def test_open_db_fresh(data_dir):
     conn = db.open_db()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST
     assert {"profiles", "settings", "tasks", "proposals"} <= _tables(conn)
     assert {"documents", "document_versions"} <= _tables(conn)
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
@@ -23,8 +27,8 @@ def test_open_db_fresh(data_dir):
 
 
 def test_migrate_twice_is_noop(conn):
-    assert db.migrate(conn) == 2
-    assert db.migrate(conn) == 2
+    assert db.migrate(conn) == LATEST
+    assert db.migrate(conn) == LATEST
     assert not (paths.data_dir() / "app.db.bak-1").exists()
     assert not (paths.data_dir() / "app.db.bak-2").exists()
 
@@ -34,23 +38,23 @@ def test_new_migration_backs_up(conn, tmp_path_factory):
     real = db.MIGRATIONS_DIR
     for f in real.glob("*.sql"):
         (mig / f.name).write_text(f.read_text())
-    (mig / "003_x.sql").write_text("CREATE TABLE extra (id INTEGER);")
-    assert db.migrate(conn, migrations_dir=mig) == 3
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    (mig / ("%03d_x.sql" % (LATEST + 1))).write_text("CREATE TABLE extra (id INTEGER);")
+    assert db.migrate(conn, migrations_dir=mig) == LATEST + 1
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST + 1
     assert "extra" in _tables(conn)
-    assert (paths.data_dir() / "app.db.bak-2").exists()
+    assert (paths.data_dir() / ("app.db.bak-%d" % LATEST)).exists()
 
 
 def test_failing_migration_leaves_version(conn, tmp_path_factory):
     mig = tmp_path_factory.mktemp("mig")
     for f in db.MIGRATIONS_DIR.glob("*.sql"):
         (mig / f.name).write_text(f.read_text())
-    (mig / "003_bad.sql").write_text(
+    (mig / ("%03d_bad.sql" % (LATEST + 1))).write_text(
         "CREATE TABLE half (id INTEGER);\nTHIS IS NOT SQL;"
     )
     with pytest.raises(sqlite3.Error):
         db.migrate(conn, migrations_dir=mig)
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST
     assert "half" not in _tables(conn)
 
 

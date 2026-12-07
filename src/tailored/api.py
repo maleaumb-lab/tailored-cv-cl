@@ -6,15 +6,21 @@ pywebview calls these methods on worker threads, so each body runs under
 """
 from __future__ import annotations
 
+import base64
+import binascii
 import functools
 import json
 import logging
 import os
 import sqlite3
+import subprocess
+import tempfile
 import webbrowser
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from . import __version__, clipboard, db, documents, paths, pdf_export, profiles, settings, tasks
+from . import source_files
 from . import content as content_model
 from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
@@ -22,6 +28,7 @@ from .ai.claude_code import ClaudeError
 from .ai.copy_paste import correction_request, parse_answer
 from .documents import DocumentError
 from .profiles import ProfileError
+from .source_files import SourceFileError
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +56,12 @@ ERROR_CODES = (
     "title_empty",
     "title_too_long",
     "invalid_meta",
+    # source_files.SourceFileError (not_found and bad_request are shared with other errors)
+    "bad_type",
+    "bad_file",
+    "too_big",
+    "empty_file",
+    "cancelled",
     # claude_code.ClaudeError
     "not_installed",
     "not_logged_in",
@@ -136,7 +149,7 @@ def _endpoint(locked: bool = True) -> Callable:
                 return _error(exc.code, str(exc), exc.data)
             except DocumentError as exc:
                 return _error(exc.code, str(exc), {"errors": exc.errors} if exc.errors else None)
-            except (ProfileError, ClaudeError) as exc:
+            except (ProfileError, ClaudeError, SourceFileError) as exc:
                 return _error(exc.code, str(exc))
             except Exception as exc:
                 log.exception("Api.%s failed", fn.__name__)
@@ -149,6 +162,29 @@ def _endpoint(locked: bool = True) -> Callable:
 
 def _text(value: Any) -> str:
     return value if isinstance(value, str) else ""
+
+
+def _source_kind(kind: Any) -> str:
+    if kind not in source_files.KINDS:
+        raise ApiError("bad_request", "The kind must be resume or letter")
+    return str(kind)
+
+
+def _decode_upload(data: Any) -> bytes:
+    """Bytes from the page's base64 text. The size is checked before and after decoding."""
+    if not isinstance(data, str):
+        raise ApiError("bad_payload", "The file data must be text")
+    if len(data) > (source_files.MAX_BYTES + 2) // 3 * 4 + 4:
+        raise ApiError("too_big", "The file is larger than 25 MB")
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise ApiError("bad_payload", "The file data is not valid")
+    if len(raw) > source_files.MAX_BYTES:
+        raise ApiError("too_big", "The file is larger than 25 MB")
+    if not raw:
+        raise ApiError("empty_file", "The file is empty")
+    return raw
 
 
 def _proof_mismatch(measured: Dict[str, Any]) -> str:
@@ -347,6 +383,68 @@ class Api:
     @_endpoint()
     def document_version_get(self, document_id: Any, version_id: Any) -> Dict[str, Any]:
         return documents.version_get(self._conn, self._profile_id(), document_id, version_id)
+
+    # ---------- source files (the résumé and cover letter files the user brings in) ----------
+
+    @_endpoint(locked=False)
+    def source_choose(self, kind: Any) -> Dict[str, Any]:
+        """Open the Mac file window, then keep a copy of the chosen file (never under the lock)."""
+        profile_id = self._profile_id()
+        kind = _source_kind(kind)
+        path = self._ask_for_source_file()
+        return source_files.add(self._conn, profile_id, kind, path)
+
+    @_endpoint(locked=False)
+    def source_add_dropped(self, kind: Any, name: Any, data_base64: Any) -> Dict[str, Any]:
+        """A dropped file reaches the page, not Python: the page sends its bytes, base64 encoded."""
+        profile_id = self._profile_id()
+        kind = _source_kind(kind)
+        if not isinstance(name, str):
+            raise ApiError("bad_request", "The file name must be text")
+        # A name from the page is only ever text: keep the last part, drop any folder.
+        clean = name.replace("\\", "/").rsplit("/", 1)[-1]
+        extension = source_files.extension_of(clean)
+        if extension not in source_files.ALLOWED:
+            raise ApiError("bad_type", "Only Word, PDF and Pages files can be added")
+        data = _decode_upload(data_base64)
+        with tempfile.TemporaryDirectory(prefix="tailored-drop-") as folder:
+            staged = Path(folder) / ("upload" + extension)
+            staged.write_bytes(data)
+            del data
+            return source_files.add(self._conn, profile_id, kind, staged, original_name=clean)
+
+    @_endpoint()
+    def source_list(self) -> List[Dict[str, Any]]:
+        return source_files.list_all(self._conn, self._profile_id())
+
+    @_endpoint()
+    def source_delete(self, file_id: Any) -> None:
+        source_files.delete(self._conn, self._profile_id(), file_id)
+
+    @_endpoint(locked=False)
+    def source_reveal(self, file_id: Any) -> None:
+        """Show the stored copy in Finder. Best effort: a failure is logged, not reported."""
+        path = source_files.path_of(self._conn, self._profile_id(), file_id)
+        if os.environ.get("TAILORED_NO_REVEAL") == "1":
+            return
+        try:
+            subprocess.run(["open", "-R", str(path)], check=False, timeout=10)
+        except Exception as exc:
+            log.warning("could not show %s in Finder: %s", path.name, exc)
+
+    def _ask_for_source_file(self) -> Path:
+        if self._window is None:
+            raise ApiError("bad_request", "There is no window to show the file chooser in")
+        import webview  # pywebview: only inside the app, and only when the window exists
+
+        dialog_type = getattr(getattr(webview, "FileDialog", None), "OPEN", None)
+        if dialog_type is None:
+            dialog_type = webview.OPEN_DIALOG  # pywebview 5.0 before FileDialog
+        types = "Word PDF or Pages (%s)" % ";".join("*" + e for e in sorted(source_files.ALLOWED))
+        chosen = self._window.create_file_dialog(dialog_type, allow_multiple=False, file_types=(types,))
+        if not chosen:
+            raise ApiError("cancelled", "No file was chosen")
+        return Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
 
     # ---------- settings ----------
 
