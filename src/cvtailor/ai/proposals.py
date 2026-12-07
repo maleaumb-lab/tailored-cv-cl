@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import uuid
+from datetime import datetime, timezone
+from typing import Dict, List, Optional
+
+from .. import db
+
+_COLUMNS = (
+    "id, profile_id, task, provider, request_json, raw_answer, parsed_json, "
+    "status, created_at, decided_at"
+)
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _row(row: sqlite3.Row) -> Dict[str, object]:
+    parsed = row["parsed_json"]
+    return {
+        "id": row["id"],
+        "profile_id": row["profile_id"],
+        "task": row["task"],
+        "provider": row["provider"],
+        "request": json.loads(row["request_json"]),
+        "raw_answer": row["raw_answer"],
+        "parsed": json.loads(parsed) if parsed is not None else None,
+        "status": row["status"],
+        "created_at": row["created_at"],
+        "decided_at": row["decided_at"],
+    }
+
+
+def create(
+    conn: sqlite3.Connection,
+    profile_id: Optional[str],
+    task: str,
+    provider: str,
+    request: dict,
+) -> str:
+    proposal_id = uuid.uuid4().hex
+    with db.LOCK:
+        conn.execute(
+            "INSERT INTO proposals (id, profile_id, task, provider, request_json, "
+            "status, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?)",
+            (proposal_id, profile_id, task, provider, json.dumps(request), _now()),
+        )
+    return proposal_id
+
+
+def record_answer(conn: sqlite3.Connection, proposal_id: str, raw: str, parsed) -> None:
+    with db.LOCK:
+        cur = conn.execute(
+            "UPDATE proposals SET raw_answer = ?, parsed_json = ? WHERE id = ?",
+            (raw, json.dumps(parsed) if parsed is not None else None, proposal_id),
+        )
+        if cur.rowcount == 0:
+            raise KeyError(proposal_id)
+
+
+def decide(conn: sqlite3.Connection, proposal_id: str, status: str) -> None:
+    if status not in ("accepted", "rejected"):
+        raise ValueError("status must be 'accepted' or 'rejected'")
+    with db.LOCK:
+        cur = conn.execute(
+            "UPDATE proposals SET status = ?, decided_at = ? "
+            "WHERE id = ? AND status = 'pending'",
+            (status, _now(), proposal_id),
+        )
+        if cur.rowcount == 0:
+            exists = conn.execute(
+                "SELECT 1 FROM proposals WHERE id = ?", (proposal_id,)
+            ).fetchone()
+            if exists is None:
+                raise KeyError(proposal_id)
+            raise ValueError("proposal already decided")
+
+
+def get(conn: sqlite3.Connection, proposal_id: str) -> Dict[str, object]:
+    with db.LOCK:
+        row = conn.execute(
+            "SELECT %s FROM proposals WHERE id = ?" % _COLUMNS, (proposal_id,)
+        ).fetchone()
+    if row is None:
+        raise KeyError(proposal_id)
+    return _row(row)
+
+
+def list_pending(conn: sqlite3.Connection, profile_id: Optional[str]) -> List[Dict[str, object]]:
+    with db.LOCK:
+        rows = conn.execute(
+            "SELECT %s FROM proposals WHERE profile_id IS ? AND status = 'pending' "
+            "ORDER BY created_at, id" % _COLUMNS,
+            (profile_id,),
+        ).fetchall()
+    return [_row(r) for r in rows]
