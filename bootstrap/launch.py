@@ -12,6 +12,8 @@ here.
 """
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -25,7 +27,7 @@ import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
-from typing import Dict, List, Mapping, Optional, Tuple
+from typing import Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 REPO = "maleaumb-lab/cv-tailor"
@@ -43,6 +45,10 @@ LOG_LIMIT_BYTES = 100 * 1024
 
 class UpdateError(Exception):
     """An update step failed; the installed version stays in place."""
+
+
+class BrokenInstall(Exception):
+    """The installed version itself no longer starts; only a reinstall can help."""
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +106,28 @@ def show_error(message: str) -> None:
         )
     except Exception:
         sys.stderr.write(message + "\n")
+
+
+def notify(message: str) -> None:
+    """Best-effort macOS notification; never fatal, silenced by CVT_NO_NOTIFY=1."""
+    if os.environ.get("CVT_NO_NOTIFY") == "1":
+        return
+    try:
+        subprocess.run(
+            [
+                "osascript",
+                "-e", "on run argv",
+                "-e", 'display notification (item 1 of argv) with title "CV Tailor"',
+                "-e", "end run",
+                message,
+            ],
+            timeout=10,
+            check=False,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -342,22 +370,6 @@ def apply_update(runtime: Path, new_dir: Path) -> None:
         raise UpdateError("update failed: %s" % exc)
 
 
-def rollback(runtime: Path) -> bool:
-    """Make ``previous`` the current version again. False when there is none."""
-    runtime = Path(runtime)
-    current = runtime / "current"
-    previous = runtime / "previous"
-    if not previous.is_dir():
-        return False
-    try:
-        if current.exists():
-            shutil.rmtree(str(current))
-        shutil.move(str(previous), str(current))
-    except Exception:
-        return False
-    return True
-
-
 def _bad_release_file(runtime: Path) -> Path:
     return Path(runtime) / "bad-release"
 
@@ -382,20 +394,25 @@ def _bad_release(runtime: Path) -> Tuple[int, ...]:
 # ---------------------------------------------------------------------------
 
 
-def build_launch(runtime: Path, environ: Mapping[str, str]) -> Tuple[str, List[str], Dict[str, str]]:
-    """The interpreter, argument list and environment that start the app."""
+def build_launch(
+    runtime: Path, environ: Mapping[str, str], src: Optional[Path] = None
+) -> Tuple[str, List[str], Dict[str, str]]:
+    """The interpreter, argument list and environment that start the app.
+
+    ``src`` is the folder holding the ``cvtailor`` package (default: the installed one).
+    """
     runtime = Path(runtime)
     python = str(venv_python(runtime))
     env = dict(environ)
-    src = str(runtime / "current" / "src")
+    src = str(src if src is not None else runtime / "current" / "src")
     existing = env.get("PYTHONPATH")
     env["PYTHONPATH"] = src + (os.pathsep + existing if existing else "")
     return python, [python, "-m", "cvtailor"], env
 
 
-def import_ok(runtime: Path) -> bool:
-    """True when ``python -c "import cvtailor"`` works against the code in ``current``."""
-    python, _, env = build_launch(runtime, os.environ)
+def import_ok(runtime: Path, src: Optional[Path] = None) -> bool:
+    """True when ``python -c "import cvtailor"`` works against ``src`` (default: installed code)."""
+    python, _, env = build_launch(runtime, os.environ, src)
     try:
         done = subprocess.run(
             [python, "-c", "import cvtailor"],
@@ -441,20 +458,42 @@ def run_pip(runtime: Path, requirements: Path) -> bool:
     return True
 
 
-def refresh_launcher(runtime: Path) -> None:
-    """Copy the new release's launcher over ``runtime/launch.py`` if it compiles."""
+def refresh_launcher(runtime: Path) -> bool:
+    """Replace ``runtime/launch.py`` with the new release's launcher, if that launcher works.
+
+    The new file must compile and must pass ``--check`` when run by the venv python.
+    The old copy is kept as ``launch.py.previous``. True when the copy was replaced.
+    """
     runtime = Path(runtime)
     source = runtime / "current" / "bootstrap" / "launch.py"
     if not source.is_file():
-        return
+        return False
+    staging = runtime / "launch.py.new"
     try:
         text = source.read_text(encoding="utf-8")
         compile(text, str(source), "exec")
-        staging = runtime / "launch.py.new"
         staging.write_text(text, encoding="utf-8")
-        os.replace(str(staging), str(runtime / "launch.py"))
-    except (OSError, SyntaxError, ValueError) as exc:
+        done = subprocess.run(
+            [str(venv_python(runtime)), str(staging), "--check"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=60,
+            check=False,
+        )
+        if done.returncode != 0:
+            raise ValueError("the new launcher failed its own check (exit %s)" % done.returncode)
+        target = runtime / "launch.py"
+        if target.exists():
+            shutil.copy2(str(target), str(runtime / "launch.py.previous"))
+        os.replace(str(staging), str(target))
+        return True
+    except (OSError, SyntaxError, ValueError, subprocess.SubprocessError) as exc:
         log(runtime, "launcher copy not refreshed: %s" % exc)
+        try:
+            staging.unlink()
+        except OSError:
+            pass
+        return False
 
 
 # ---------------------------------------------------------------------------
@@ -462,9 +501,44 @@ def refresh_launcher(runtime: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def update_if_newer(runtime: Path, repo: str = REPO) -> bool:
-    """Install the latest release when it is strictly newer. True when one was applied."""
+@contextlib.contextmanager
+def update_lock(runtime: Path) -> Iterator[bool]:
+    """Exclusive, non-blocking lock so two launches never update at the same time."""
     runtime = Path(runtime)
+    try:
+        runtime.mkdir(parents=True, exist_ok=True)
+        handle = open(str(runtime / "update.lock"), "w")
+    except OSError:
+        yield False
+        return
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        yield True
+    finally:
+        handle.close()  # closing releases the lock
+
+
+def update_if_newer(runtime: Path, repo: str = REPO) -> bool:
+    """Install the latest release when it is strictly newer. True when one was applied.
+
+    Everything is checked on the staged folder (libraries installed, package
+    imports) before the code is swapped, so a failed or interrupted update
+    leaves the installed version and its tag untouched. If another launcher is
+    already updating, this one skips the update.
+    """
+    runtime = Path(runtime)
+    with update_lock(runtime) as have_lock:
+        if not have_lock:
+            log(runtime, "another launcher is updating; starting the installed version")
+            return False
+        return _update_locked(runtime, repo)
+
+
+def _update_locked(runtime: Path, repo: str) -> bool:
     release = latest_release(repo)
     if release is None:
         return False
@@ -472,42 +546,68 @@ def update_if_newer(runtime: Path, repo: str = REPO) -> bool:
     wanted = parse_version(tag)
     if not wanted:
         return False
-    if wanted <= installed_version(runtime / "current") or wanted <= _bad_release(runtime):
+    current = runtime / "current"
+    if wanted <= installed_version(current) or wanted <= _bad_release(runtime):
         return False
 
     log(runtime, "updating to %s" % tag)
+    notify("Updating CV Tailor\u2026")
     incoming = runtime / "incoming"
     shutil.rmtree(str(incoming), ignore_errors=True)
     try:
         incoming.mkdir(parents=True)
         archive = incoming / "release.tar.gz"
-        archive.write_bytes(fetch(release["tarball_url"], DOWNLOAD_TIMEOUT))
-        new_dir = safe_extract(archive, incoming / "new")
+        try:
+            archive.write_bytes(fetch(release["tarball_url"], DOWNLOAD_TIMEOUT))
+            new_dir = safe_extract(archive, incoming / "new")
+        except (UpdateError, OSError) as exc:
+            log(runtime, "update to %s not applied: %s" % (tag, exc))
+            return False
+
+        # Verify the staged release before it replaces anything.
+        pip_ran = False
+        working = True
+        if needs_pip(new_dir, current):
+            pip_ran = True
+            working = run_pip(runtime, new_dir / "requirements.txt")
+        if working:
+            working = import_ok(runtime, new_dir / "src")
+        if not working:
+            log(runtime, "%s does not work here; keeping the installed version" % tag)
+            record_bad_release(runtime, tag)
+            if pip_ran:
+                restored = run_pip(runtime, current / "requirements.txt")
+                log(runtime, "libraries of the installed version restored: %s" % restored)
+            if not import_ok(runtime):
+                raise BrokenInstall("the installed version does not start after a failed update")
+            return False
+
         (new_dir / ".release-tag").write_text(tag + "\n", encoding="utf-8")
-        apply_update(runtime, new_dir)
-    except (UpdateError, OSError) as exc:
-        log(runtime, "update to %s not applied: %s" % (tag, exc))
-        return False
+        try:
+            apply_update(runtime, new_dir)
+        except (UpdateError, OSError) as exc:
+            log(runtime, "update to %s not applied: %s" % (tag, exc))
+            return False
     finally:
         shutil.rmtree(str(incoming), ignore_errors=True)
 
-    current = runtime / "current"
-    working = True
-    if needs_pip(current, runtime / "previous"):
-        working = run_pip(runtime, current / "requirements.txt")
-    if working:
-        working = import_ok(runtime)
-    if not working:
-        log(runtime, "%s does not work here; going back to the previous version" % tag)
-        record_bad_release(runtime, tag)
-        rollback(runtime)
-        return False
     refresh_launcher(runtime)
     log(runtime, "updated to %s" % tag)
     return True
 
 
-def main() -> None:
+def check() -> None:
+    """Self-test used before this file replaces the installed launcher (``--check``)."""
+    runtime = runtime_dir()
+    build_launch(runtime, os.environ)
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    args = sys.argv[1:] if argv is None else argv
+    if "--check" in args:
+        check()
+        sys.exit(0)
+
     runtime = runtime_dir()
     python = venv_python(runtime)
     if not python.exists() or not (runtime / "current" / "src" / "cvtailor").is_dir():
@@ -520,11 +620,18 @@ def main() -> None:
     if os.environ.get("CVT_NO_UPDATE") != "1":
         try:
             update_if_newer(runtime)
+        except BrokenInstall as exc:
+            log(runtime, str(exc))
+            show_error(
+                "CV Tailor could not start after an update attempt.\n\n"
+                "Please run the install line from the README again (it keeps your data)."
+            )
+            sys.exit(1)
         except Exception as exc:  # an update problem must never stop the app
             log(runtime, "update check failed: %s" % exc)
 
-    program, argv, env = build_launch(runtime, os.environ)
-    os.execve(program, argv, env)
+    program, argv_out, env = build_launch(runtime, os.environ)
+    os.execve(program, argv_out, env)
 
 
 if __name__ == "__main__":

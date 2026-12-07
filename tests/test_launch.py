@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import io
 import json
 import os
 import ssl
+import subprocess
 import sys
 import tarfile
 import time
@@ -22,6 +24,11 @@ def launch():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+@pytest.fixture(autouse=True)
+def no_notifications(monkeypatch):
+    monkeypatch.setenv("CVT_NO_NOTIFY", "1")
 
 
 # ---------- helpers -------------------------------------------------------
@@ -362,21 +369,6 @@ def test_apply_update_without_current_installs_new(launch, tmp_path):
     assert launch.installed_version(runtime / "current") == (0, 2, 0)
 
 
-def test_rollback_brings_previous_back(launch, tmp_path):
-    runtime = tmp_path / "runtime"
-    make_release_tree(runtime / "current", "0.2.0")
-    make_release_tree(runtime / "previous", "0.1.0")
-    assert launch.rollback(runtime) is True
-    assert launch.installed_version(runtime / "current") == (0, 1, 0)
-
-
-def test_rollback_without_previous_is_false(launch, tmp_path):
-    runtime = tmp_path / "runtime"
-    make_release_tree(runtime / "current", "0.2.0")
-    assert launch.rollback(runtime) is False
-    assert launch.installed_version(runtime / "current") == (0, 2, 0)
-
-
 # ---------- update_if_newer (the whole update step) -----------------------
 
 
@@ -575,3 +567,196 @@ def test_update_error_never_stops_launch(launch, tmp_path, monkeypatch):
     monkeypatch.setattr(launch.os, "execve", lambda path, argv, env: seen.update(path=path))
     launch.main()
     assert seen["path"] == str(runtime / "venv" / "bin" / "python")
+
+
+# ---------- verify before swapping, lock, safe self-replace ---------------
+
+
+def test_second_launcher_skips_update_while_lock_held(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    with open(str(runtime / "update.lock"), "w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setattr(launch, "latest_release", lambda *a, **k: pytest.fail("must not even check"))
+        assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+
+
+def test_lock_is_released_after_an_update(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    assert launch.update_if_newer(runtime, "o/r") is True
+    with open(str(runtime / "update.lock"), "w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)  # would raise if still held
+
+
+def test_lock_is_released_when_the_update_raises(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\nx\n")
+
+    def boom(*a, **k):
+        raise RuntimeError("killed")
+
+    monkeypatch.setattr(launch, "run_pip", boom)
+    with pytest.raises(RuntimeError):
+        launch.update_if_newer(runtime, "o/r")
+    with open(str(runtime / "update.lock"), "w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def test_checks_run_on_the_staged_folder_before_the_swap(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\nx\n")
+    seen = {}
+
+    def fake_pip(rt, req):
+        seen["pip_req"] = Path(req)
+        seen["version_during_pip"] = launch.installed_version(rt / "current")
+        return True
+
+    real_import_ok = launch.import_ok
+
+    def spy_import_ok(rt, src=None):
+        if "import_src" not in seen:
+            seen["import_src"] = Path(src)
+            seen["version_during_import"] = launch.installed_version(rt / "current")
+        return real_import_ok(rt, src)
+
+    monkeypatch.setattr(launch, "run_pip", fake_pip)
+    monkeypatch.setattr(launch, "import_ok", spy_import_ok)
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert seen["version_during_pip"] == (0, 1, 0)
+    assert seen["version_during_import"] == (0, 1, 0)
+    assert "incoming" in seen["pip_req"].parts
+    assert "incoming" in seen["import_src"].parts
+
+
+def test_release_failing_import_is_never_swapped_and_venv_is_restored(launch, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(launch, "run_pip", lambda rt, req: calls.append(Path(req)) or True)
+    runtime = make_runtime(tmp_path)
+    (runtime / "current" / ".release-tag").write_text("v0.1.0\n")
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\nx\n", broken=True)
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+    assert (runtime / "current" / ".release-tag").read_text() == "v0.1.0\n"
+    assert not (runtime / "previous").exists()
+    assert len(calls) == 2
+    assert "incoming" in calls[0].parts            # new libraries installed to test the release
+    assert calls[1] == runtime / "current" / "requirements.txt"  # then the old ones put back
+
+
+def test_no_venv_restore_when_pip_did_not_run(launch, tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(launch, "run_pip", lambda rt, req: calls.append(Path(req)) or True)
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", broken=True)
+    assert launch.update_if_newer(runtime, "o/r") is False
+    assert calls == []
+
+
+def test_force_quit_during_pip_leaves_install_and_tag_intact(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    (runtime / "current" / ".release-tag").write_text("v0.1.0\n")
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0", requirements="pypdf\nx\n")
+
+    def killed(rt, req):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(launch, "run_pip", killed)
+    with pytest.raises(KeyboardInterrupt):
+        launch.update_if_newer(runtime, "o/r")
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+    assert (runtime / "current" / ".release-tag").read_text() == "v0.1.0\n"
+    assert not (runtime / "previous").exists()
+    assert not (runtime / "incoming").exists()
+
+
+def test_installed_version_that_no_longer_imports_raises_after_failed_update(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    monkeypatch.setattr(launch, "import_ok", lambda rt, src=None: False)
+    with pytest.raises(launch.BrokenInstall):
+        launch.update_if_newer(runtime, "o/r")
+
+
+def test_main_shows_dialog_and_stops_when_install_is_broken(launch, tmp_path, monkeypatch):
+    make_runtime(tmp_path)
+    monkeypatch.setenv("CVT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("CVT_NO_UPDATE", raising=False)
+
+    def broken(*a, **k):
+        raise launch.BrokenInstall("x")
+
+    monkeypatch.setattr(launch, "update_if_newer", broken)
+    shown = []
+    monkeypatch.setattr(launch, "show_error", lambda msg: shown.append(msg))
+    monkeypatch.setattr(launch.os, "execve", lambda *a: pytest.fail("must not start"))
+    with pytest.raises(SystemExit) as e:
+        launch.main([])
+    assert e.value.code != 0
+    assert shown and "install" in shown[0].lower()
+
+
+def test_notification_is_shown_before_download_and_can_be_silenced(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    order = []
+    monkeypatch.setattr(launch, "notify", lambda msg: order.append("notify"))
+    real_fetch = launch.fetch
+    monkeypatch.setattr(launch, "fetch", lambda url, *a, **k: order.append("fetch:" + url[-4:]) or real_fetch(url, *a, **k))
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert order.index("notify") < order.index("fetch:.tgz")
+
+
+def test_notify_uses_osascript_unless_silenced(launch, monkeypatch):
+    ran = []
+    monkeypatch.setattr(launch.subprocess, "run", lambda args, **k: ran.append(args))
+    launch.notify("Updating CV Tailor...")
+    assert ran == []  # CVT_NO_NOTIFY=1 from the autouse fixture
+    monkeypatch.delenv("CVT_NO_NOTIFY")
+    launch.notify("Updating CV Tailor...")
+    assert len(ran) == 1 and ran[0][0] == "osascript" and "Updating CV Tailor..." in ran[0]
+
+
+def test_notify_never_raises(launch, monkeypatch):
+    monkeypatch.delenv("CVT_NO_NOTIFY")
+
+    def boom(*a, **k):
+        raise OSError("no osascript")
+
+    monkeypatch.setattr(launch.subprocess, "run", boom)
+    launch.notify("x")
+
+
+def test_check_mode_exits_zero(launch, tmp_path):
+    env = dict(os.environ, CVT_DATA_DIR=str(tmp_path))
+    done = subprocess.run([sys.executable, str(LAUNCH_PATH), "--check"], env=env, capture_output=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+
+
+def test_new_launcher_failing_check_is_not_installed(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    (runtime / "launch.py").write_text("# old launcher\n")
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    (tree / "bootstrap" / "launch.py").write_text("import module_that_does_not_exist_xyz\n")  # compiles, fails at import
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    assert launch.update_if_newer(runtime, "o/r") is True  # the app update itself is fine
+    assert (runtime / "launch.py").read_text() == "# old launcher\n"
+    assert not (runtime / "launch.py.new").exists()
+    assert not (runtime / "launch.py.previous").exists()
+
+
+def test_old_launcher_is_kept_as_previous_after_self_replace(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    (runtime / "launch.py").write_text("# old launcher\n")
+    tree = make_release_tree(tmp_path / "tree", "0.2.0")
+    (tree / "bootstrap" / "launch.py").write_text("# new launcher\n")
+    tar = make_tarball(tmp_path / "r.tgz", tree)
+    rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
+    monkeypatch.setenv("CVT_UPDATE_URL", rel.as_uri())
+    assert launch.update_if_newer(runtime, "o/r") is True
+    assert (runtime / "launch.py").read_text() == "# new launcher\n"
+    assert (runtime / "launch.py.previous").read_text() == "# old launcher\n"

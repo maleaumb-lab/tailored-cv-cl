@@ -212,7 +212,11 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
   fi
 
   step "Putting the program in place"
+  if [ -f "$RUNTIME/launch.py" ]; then
+    cp "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"
+  fi
   cp "$SRC/bootstrap/launch.py" "$RUNTIME/launch.py.new" || die "cannot write the launcher"
+  "$VPY" "$RUNTIME/launch.py.new" --check >/dev/null 2>&1 || die "the launcher in this download does not start"
   mv "$RUNTIME/launch.py.new" "$RUNTIME/launch.py" || die "cannot write the launcher"
   rm -rf "$RUNTIME/previous"
   if [ -d "$RUNTIME/current" ]; then
@@ -232,9 +236,18 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
   cat > "$APP/Contents/MacOS/$APP_NAME" <<'EOF'
 #!/bin/bash
 # Starts CV Tailor through its launcher, which looks for updates first.
+# Each launcher copy is tried only after it passes its own --check, so a
+# damaged launcher falls back to the previous copy instead of doing nothing.
 DATA="${CVT_DATA_DIR:-$HOME/Library/Application Support/CV Tailor}"
 RUNTIME="$DATA/runtime"
-exec "$RUNTIME/venv/bin/python" "$RUNTIME/launch.py"
+PY="$RUNTIME/venv/bin/python"
+for LAUNCHER in "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"; do
+  if [ -x "$PY" ] && [ -f "$LAUNCHER" ] && "$PY" "$LAUNCHER" --check >/dev/null 2>&1; then
+    exec "$PY" "$LAUNCHER"
+  fi
+done
+osascript -e 'display dialog "CV Tailor could not start. Please run the install line from the README again. It keeps your data." with title "CV Tailor" buttons {"OK"} default button "OK" with icon stop' >/dev/null 2>&1
+exit 1
 EOF
   chmod 755 "$APP/Contents/MacOS/$APP_NAME"
   cat > "$APP/Contents/Info.plist" <<EOF
