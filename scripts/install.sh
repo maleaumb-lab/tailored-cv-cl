@@ -211,6 +211,25 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     die "the libraries could not be installed (full details: $LOG)"
   fi
 
+  step "Checking that the libraries load"
+  # Run against the new code before anything is swapped in. webview.platforms.cocoa
+  # is imported too because plain "import webview" does not load pyobjc yet.
+  if ! CHECK_OUT=$(cd "$TMP" && PYTHONPATH="$SRC/src" "$VPY" -c \
+      'import webview, docx, pypdf, cvtailor; import webview.platforms.cocoa' 2>&1); then
+    printf '%s\n' "$CHECK_OUT" >>"$LOG"
+    printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
+    cat >&2 <<EOF
+
+CV Tailor's libraries were installed but do not load with this Python
+($("$PY" --version 2>&1)), so the new version was not put in place and the app
+was not built. Install Python 3.12 from $PYTHON_URL, then run the install line
+again. If it still fails, send the file below to the person who gave you the
+app:
+  $LOG
+EOF
+    exit 1
+  fi
+
   step "Putting the program in place"
   if [ -f "$RUNTIME/launch.py" ]; then
     cp "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"

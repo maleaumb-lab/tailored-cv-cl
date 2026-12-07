@@ -199,5 +199,6 @@
   "error.unsupported_os": "This Mac's macOS version cannot run Claude Code.",
   "error.export_failed": "The PDF could not be created.",
   "error.internal": "Something went wrong. Please try again.",
-  "error.no_bridge": "The window lost contact with CV Tailor. Quit the app and open it again."
+  "error.no_bridge": "The window lost contact with CV Tailor. Quit the app and open it again.",
+  "startup.crash_dialog": "CV Tailor could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app."
 }

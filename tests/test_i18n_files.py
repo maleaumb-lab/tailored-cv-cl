@@ -11,7 +11,13 @@ from cvtailor import api
 UI = Path(__file__).resolve().parents[1] / "src" / "cvtailor" / "ui"
 
 # Keys produced by Python code (registry labels and task stages).
-PYTHON_KEYS = ("ai.sent.language", "ai.sent.note", "ai.stage.sending", "ai.stage.reading_answer")
+PYTHON_KEYS = (
+    "ai.sent.language",
+    "ai.sent.note",
+    "ai.stage.sending",
+    "ai.stage.reading_answer",
+    "startup.crash_dialog",
+)
 
 
 def load(lang):
