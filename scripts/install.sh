@@ -8,7 +8,8 @@
 # app.db or files/. No sudo. Works with the bash 3.2, curl, tar, plutil and
 # codesign that ship with macOS 11.
 #
-# Test hook: CVT_UPDATE_URL replaces the GitHub release address (same as the launcher).
+# Test hooks: CVT_UPDATE_URL replaces the GitHub release address (same as the
+# launcher); CVT_NO_REVEAL=1 does not show the app in Finder at the end.
 #
 # The whole script lives in one function so that, when piped into bash, the
 # shell has read all of it before anything runs.
@@ -22,32 +23,53 @@ say() { printf '%s\n' "$*"; }
 step() { printf '==> %s\n' "$*"; }
 die() { printf '\nSomething went wrong: %s\n' "$*" >&2; exit 1; }
 
-# Prints the path of a Python 3.9 or later, or nothing.
-find_python() {
-  best=""
-  best_key=0
-  for p in /Library/Frameworks/Python.framework/Versions/3.*/bin/python3; do
-    [ -x "$p" ] || continue
-    key=$("$p" -c 'import sys; print("%d%03d" % sys.version_info[:2]) if sys.version_info >= (3, 9) else print(0)' 2>/dev/null) || continue
-    if [ "${key:-0}" -gt "$best_key" ]; then
-      best="$p"
-      best_key="$key"
-    fi
-  done
-  if [ -n "$best" ]; then
-    printf '%s\n' "$best"
-    return 0
-  fi
+# Python versions CV Tailor works with, best first. 3.12 is the one to install.
+PY_PREFERRED="3.12 3.11 3.10 3.9 3.13"
+PY_FRAMEWORKS="/Library/Frameworks/Python.framework/Versions"
+
+# Prints "3.12" for a Python 3.12 interpreter, or nothing.
+py_version() {
+  "$1" -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null
+}
+
+# The python3 on the PATH, unless it is the stub that only opens an install
+# prompt (/usr/bin/python3 on a Mac without developer tools).
+path_python() {
   p=$(command -v python3 2>/dev/null) || return 0
-  # On a Mac without developer tools /usr/bin/python3 is only a stub that
-  # opens an install prompt; do not run it.
   if [ "$p" = "/usr/bin/python3" ] && ! xcode-select -p >/dev/null 2>&1; then
     return 0
   fi
-  if "$p" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
-    printf '%s\n' "$p"
-  fi
+  printf '%s\n' "$p"
+}
+
+# Prints the path of the best usable Python (see PY_PREFERRED), or nothing.
+find_python() {
+  generic=$(path_python)
+  for v in $PY_PREFERRED; do
+    for p in "$PY_FRAMEWORKS/$v/bin/python3" "$(command -v "python$v" 2>/dev/null)" "$generic"; do
+      [ -n "$p" ] && [ -x "$p" ] || continue
+      if [ "$(py_version "$p")" = "$v" ]; then
+        printf '%s\n' "$p"
+        return 0
+      fi
+    done
+  done
   return 0
+}
+
+# Prints the versions of every Python found, e.g. "3.8 3.14" (used when none fits).
+other_pythons() {
+  found=""
+  for p in "$PY_FRAMEWORKS"/3.*/bin/python3 "$(path_python)"; do
+    [ -n "$p" ] && [ -x "$p" ] || continue
+    v=$(py_version "$p")
+    [ -n "$v" ] || continue
+    case " $found " in
+      *" $v "*) ;;
+      *) found="${found:+$found }$v" ;;
+    esac
+  done
+  printf '%s\n' "$found"
 }
 
 # Refuses archives with absolute paths, .. segments or links.
@@ -116,10 +138,16 @@ main() {
   step "Looking for Python"
   PY=$(find_python)
   if [ -z "$PY" ]; then
+    others=$(other_pythons)
+    if [ -n "$others" ]; then
+      found="This Mac has Python $others, which CV Tailor cannot use (it works with 3.9 to 3.13)."
+    else
+      found="This Mac does not have Python yet."
+    fi
     cat >&2 <<EOF
 
-CV Tailor needs Python 3.9 or later, and this Mac does not have it yet.
-1. Download the macOS installer from $PYTHON_URL
+CV Tailor needs Python 3.12. $found
+1. Download the Python 3.12 macOS installer from $PYTHON_URL
 2. Open it and click Continue until it is done.
 3. Run the install line again.
 EOF
@@ -290,9 +318,18 @@ EOF
   codesign --force --deep --sign - "$APP" >/dev/null 2>&1 \
     || say "Could not sign the app on this Mac; it should still open."
 
+  # Show the app in Finder. Best effort; CVT_NO_REVEAL=1 skips it (tests).
+  if [ "${CVT_NO_REVEAL:-}" != "1" ]; then
+    open -R "$APP" >/dev/null 2>&1 || true
+  fi
   say ""
   say "Installed CV Tailor ${TAG:-from $from}."
-  say "To start it, open Finder > Home > Applications > $APP_NAME (drag it to the Dock to keep it close)."
+  say ""
+  say "To open it: double-click $APP_NAME in the Finder window that just opened."
+  say "Next time: press Command + Space, type \"$APP_NAME\" and press Return."
+  say "(It is in the Applications folder inside your Home folder, not the one in the Finder sidebar."
+  say "You can drag it to the Dock to keep it close.)"
+  say ""
   say "Your data stays in $DATA, and the app updates itself each time you open it."
 }
 

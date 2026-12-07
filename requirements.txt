@@ -1,3 +1,11 @@
-pywebview>=5,<7
-python-docx
-pypdf
+# The exact versions CV Tailor was tested with. pywebview needs the pyobjc
+# packages on macOS; they are pinned here so every Mac gets the same ones.
+pywebview==6.2.1
+python-docx==1.2.0
+pypdf==6.21.4
+pyobjc-core==11.1
+pyobjc-framework-Cocoa==11.1
+pyobjc-framework-Quartz==11.1
+pyobjc-framework-Security==11.1
+pyobjc-framework-UniformTypeIdentifiers==11.1
+pyobjc-framework-WebKit==11.1

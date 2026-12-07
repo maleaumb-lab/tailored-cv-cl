@@ -1,14 +1,23 @@
 # CV Tailor
 
+> **Preview.** This first version lets you create profiles, connect Claude or use copy-paste mode, and run the
+> AI connection test and the diagnostics. Importing your documents, tailoring them and the editors arrive in the
+> next versions.
+>
+> **Aperçu.** Cette première version permet de créer des profils, de connecter Claude ou d'utiliser le mode
+> copier-coller, et de lancer le test de connexion à l'IA et les diagnostics. L'import de vos documents, leur
+> adaptation et les éditeurs arrivent dans les prochaines versions.
+
 English first, then [français](#français).
 
 ## English
 
 ### What it does
 
-CV Tailor helps you adapt your résumé and your cover letter to each job ad. You bring your own documents,
-the app keeps them organised in profiles on your Mac, and it prepares a tailored version for every job you
-apply to. You always read and edit the result before you use it.
+CV Tailor is being built to help you adapt your résumé and your cover letter to each job ad. When it is
+complete, you will bring your own documents, the app will keep them organised in profiles on your Mac, and it
+will prepare a tailored version for every job you apply to, which you read and edit before you use it. See the
+Preview note above for what works today.
 
 Everything stays on your Mac. The app has no account and no subscription.
 
@@ -16,9 +25,9 @@ Everything stays on your Mac. The app has no account and no subscription.
 
 You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You do not need to be technical.
 
-1. **Install Python.** Go to <https://www.python.org/downloads/macos/>, download the macOS installer, open it
-   and click Continue until it finishes. Any version from 3.9 up is fine (3.12 or 3.13 is a safe pick).
-   If Python is already installed, skip this step.
+1. **Install Python 3.12.** Go to <https://www.python.org/downloads/macos/>, find the latest **Python 3.12**
+   release in the list, download its **macOS 64-bit universal2 installer**, open it and click Continue until it
+   finishes. Choose 3.12 even if a newer Python is offered. If Python 3.12 is already installed, skip this step.
 2. **Paste one line in Terminal.** Press Command + Space, type `Terminal` and press Return. Copy the line below,
    paste it into the Terminal window and press Return. It takes a few minutes the first time.
 
@@ -26,8 +35,12 @@ You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You 
    curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
    ```
 
-3. **Open the app.** In Finder, open your Home folder, then **Applications**, then double-click **CV Tailor**.
-   You can drag it to the Dock to keep it close.
+3. **Open the app.** At the end, the install line opens a Finder window with **CV Tailor** selected:
+   double-click it. Later, press Command + Space, type `CV Tailor` and press Return. You can also drag it to the
+   Dock to keep it close.
+
+   The app is in the **Applications** folder inside your Home folder, which is not the Applications folder shown
+   in the Finder sidebar. If you look for it there, use Command + Space instead.
 
 The app is built on your Mac by the pasted line instead of being downloaded as a finished file, which is why
 macOS does not show an "unidentified developer" warning.
@@ -50,14 +63,16 @@ without it, using **Copy-paste mode**, which needs only a Claude or ChatGPT acco
 The app checks the answer. If something is wrong with it, it tells you and offers a **Copy correction request**
 button to send back. Before the first request of each kind, the app shows exactly what will be sent.
 
-You can create profiles, import Word files, browse and edit your documents without any AI.
+Profiles, settings and the diagnostics work without any AI.
 
 ### Where your data lives
 
 In the folder `~/Library/Application Support/CV Tailor` on your Mac:
 
-- `app.db` holds your profiles, documents and history.
-- `files` holds your original files and your exports.
+- `app.db` holds your profiles and settings (and, in later versions, your documents and history).
+- `files` will hold your imported files and your exports.
+- `cvtailor.log` and, if the app ever fails to start, `crash.log` record problems. If something goes wrong,
+  send these files to the person who gave you the app.
 - `runtime` holds the program itself and can always be rebuilt by the install line.
 
 To open it: in Finder, choose **Go > Go to Folder...**, paste `~/Library/Application Support/CV Tailor` and
@@ -87,9 +102,10 @@ The program is open source under the MIT licence, so anyone can read what it doe
 
 ### À quoi ça sert
 
-CV Tailor vous aide à adapter votre CV et votre lettre de motivation à chaque offre d'emploi. Vous apportez vos
-propres documents, l'application les range par profil sur votre Mac et prépare une version adaptée à chaque
-offre. Vous relisez et modifiez toujours le résultat avant de l'utiliser.
+CV Tailor est en cours de construction pour vous aider à adapter votre CV et votre lettre de motivation à chaque
+offre d'emploi. Une fois terminée, vous apporterez vos propres documents, l'application les rangera par profil
+sur votre Mac et préparera une version adaptée à chaque offre, que vous relirez et modifierez avant de
+l'utiliser. Voyez la note Aperçu en haut de la page pour ce qui fonctionne aujourd'hui.
 
 Tout reste sur votre Mac. L'application n'a ni compte ni abonnement.
 
@@ -98,9 +114,10 @@ Tout reste sur votre Mac. L'application n'a ni compte ni abonnement.
 Il vous faut un Mac sous macOS 11 (Big Sur) ou plus récent, et une connexion internet. Pas besoin d'être
 technicien.
 
-1. **Installez Python.** Allez sur <https://www.python.org/downloads/macos/>, téléchargez l'installateur pour
-   macOS, ouvrez-le et cliquez sur Continuer jusqu'à la fin. Toute version à partir de la 3.9 convient (la 3.12
-   ou la 3.13 est un choix sûr). Si Python est déjà installé, passez cette étape.
+1. **Installez Python 3.12.** Allez sur <https://www.python.org/downloads/macos/>, cherchez la dernière version
+   **Python 3.12** dans la liste, téléchargez son **macOS 64-bit universal2 installer**, ouvrez-le et cliquez sur
+   Continuer jusqu'à la fin. Choisissez la 3.12 même si une version plus récente est proposée. Si Python 3.12
+   est déjà installé, passez cette étape.
 2. **Collez une ligne dans le Terminal.** Appuyez sur Commande + Espace, tapez `Terminal` et appuyez sur Entrée.
    Copiez la ligne ci-dessous, collez-la dans la fenêtre du Terminal et appuyez sur Entrée. La première fois,
    cela prend quelques minutes.
@@ -109,8 +126,13 @@ technicien.
    curl -fsSL https://raw.githubusercontent.com/maleaumb-lab/cv-tailor/main/scripts/install.sh | bash
    ```
 
-3. **Ouvrez l'application.** Dans le Finder, ouvrez votre dossier personnel, puis **Applications**, puis
-   double-cliquez sur **CV Tailor**. Vous pouvez la glisser dans le Dock pour l'avoir sous la main.
+3. **Ouvrez l'application.** À la fin, la ligne d'installation ouvre une fenêtre du Finder où **CV Tailor** est
+   sélectionnée : double-cliquez dessus. Plus tard, appuyez sur Commande + Espace, tapez `CV Tailor` et appuyez
+   sur Entrée. Vous pouvez aussi la glisser dans le Dock pour l'avoir sous la main.
+
+   L'application se trouve dans le dossier **Applications** de votre dossier personnel, qui n'est pas le dossier
+   Applications affiché dans la barre latérale du Finder. Si vous la cherchez là, utilisez plutôt
+   Commande + Espace.
 
 L'application est construite sur votre Mac par la ligne collée, et non téléchargée comme un fichier déjà fini :
 c'est pourquoi macOS n'affiche pas d'avertissement de « développeur non identifié ».
@@ -137,14 +159,17 @@ L'application vérifie la réponse. Si quelque chose ne va pas, elle vous l'expl
 **Copier la demande de correction** à renvoyer. Avant la première demande de chaque type, l'application montre
 exactement ce qui sera envoyé.
 
-Vous pouvez créer des profils, importer des fichiers Word, consulter et modifier vos documents sans aucune IA.
+Les profils, les réglages et les diagnostics fonctionnent sans aucune IA.
 
 ### Où sont vos données
 
 Dans le dossier `~/Library/Application Support/CV Tailor` de votre Mac :
 
-- `app.db` contient vos profils, vos documents et votre historique.
-- `files` contient vos fichiers d'origine et vos exports.
+- `app.db` contient vos profils et vos réglages (et, dans les prochaines versions, vos documents et votre
+  historique).
+- `files` contiendra vos fichiers importés et vos exports.
+- `cvtailor.log` et, si l'application n'arrive pas à démarrer, `crash.log` notent les problèmes. En cas de souci,
+  envoyez ces fichiers à la personne qui vous a donné l'application.
 - `runtime` contient le programme lui-même et peut toujours être refait avec la ligne d'installation.
 
 Pour l'ouvrir : dans le Finder, choisissez **Aller > Aller au dossier...**, collez
