@@ -94,7 +94,7 @@
   --on-accent: #1E1712;
   --gold: #D9B56A;
   --copper: #D08A52;
-  --copper-ink: #D08A52;
+  --copper-ink: #DE9A66;    /* 5.4:1 on the copper tint of a badge */
   --copper-soft: rgba(208, 138, 82, 0.14);
   --success: #5FAE84;
   --error-ink: #E8907A;
