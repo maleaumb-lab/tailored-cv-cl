@@ -14,7 +14,7 @@ import sqlite3
 import webbrowser
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from . import __version__, db, paths, pdf_export, profiles, settings, tasks
+from . import __version__, clipboard, db, paths, pdf_export, profiles, settings, tasks
 from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
 from .ai.claude_code import ClaudeError
@@ -60,6 +60,9 @@ ERROR_CODES = (
     "task_running",
     "unsupported_os",
     "export_failed",
+    "bad_request",
+    "too_long",
+    "copy_failed",
     "internal",
 )
 
@@ -391,6 +394,20 @@ class Api:
         if url is None:
             raise ApiError("bad_target", "Unknown link")
         webbrowser.open(url)
+
+    @_endpoint(locked=False)
+    def copy_text(self, text: Any) -> None:
+        """Put ``text`` on the system clipboard (the UI tries this before its own ways)."""
+        if not isinstance(text, str):
+            raise ApiError("bad_request", "The text to copy must be a string")
+        if len(text) > clipboard.MAX_CHARS:
+            raise ApiError(
+                "too_long", "The text to copy is longer than %d characters" % clipboard.MAX_CHARS
+            )
+        try:
+            clipboard.copy(text)
+        except clipboard.ClipboardError as exc:
+            raise ApiError("copy_failed", str(exc))
 
     # ---------- diagnostics ----------
     # Both run a print job in a hidden window: never under db.LOCK.

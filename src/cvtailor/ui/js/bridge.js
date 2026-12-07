@@ -381,6 +381,12 @@ function createMock() {
       }
       return ok({ path: '~/Library/Application Support/CV Tailor (mock)/files/pdf-proof.pdf', pages: 3, page_size: [595, 842] });
     },
+    copy_text(text) {
+      if (typeof text !== 'string') return fail('bad_request');
+      if (text.length > 2000000) return fail('too_long');
+      // No system clipboard from the mock: the interface falls back to its own ways to copy.
+      return fail('copy_failed', 'mock: no system clipboard');
+    },
     open_external(target) {
       const urls = {
         claude: 'https://claude.ai/new',

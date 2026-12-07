@@ -198,6 +198,9 @@
   "error.task_running": "Cette tâche est encore en cours.",
   "error.unsupported_os": "La version de macOS de ce Mac ne permet pas d'utiliser Claude Code.",
   "error.export_failed": "Le PDF n'a pas pu être créé.",
+  "error.bad_request": "Cette demande n'est pas valide.",
+  "error.too_long": "Ce texte est trop long pour être copié.",
+  "error.copy_failed": "La copie dans le presse-papiers n'a pas fonctionné.",
   "error.internal": "Un problème est survenu. Réessayez.",
   "error.no_bridge": "La fenêtre a perdu le contact avec CV Tailor. Quittez l'app et rouvrez-la.",
   "startup.crash_dialog": "CV Tailor n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application."

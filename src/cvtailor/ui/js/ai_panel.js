@@ -25,9 +25,16 @@ function charCount(n) {
   return n === 1 ? t('ai.sent.char_one') : t('ai.sent.chars', { count: formatNumber(n) });
 }
 
-// Copies text to the clipboard. Older WebKit in an app web view may refuse the async API,
-// so a hidden textarea and execCommand('copy') take over. Resolves true when it worked.
+// Copies text to the clipboard. Python writes to the system clipboard first (copy_text).
+// If that fails (or in the browser mock), the async clipboard API is tried, then, for older
+// WebKit that refuses it, a hidden textarea and execCommand('copy'). Resolves true when it worked.
 export async function copyText(text) {
+  try {
+    await call('copy_text', text);
+    return true;
+  } catch (ignored) {
+    // fall through to the web view's own ways
+  }
   try {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
