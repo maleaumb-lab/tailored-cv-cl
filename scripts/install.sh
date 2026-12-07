@@ -347,7 +347,11 @@ EOF
   say ""
   say "Installed CV Tailor ${TAG:-from $from}."
   say ""
-  say "To open it: double-click $APP_NAME in the Finder window that just opened."
+  if [ "${CVT_NO_REVEAL:-}" != "1" ]; then
+    say "To open it: double-click $APP_NAME in the Finder window that just opened."
+  else
+    say "To open it: double-click $APP_NAME in the Applications folder inside your Home folder."
+  fi
   say "Next time: press Command + Space, type \"$APP_NAME\" and press Return."
   say "(It is in the Applications folder inside your Home folder, not the one in the Finder sidebar."
   say "You can drag it to the Dock to keep it close.)"
