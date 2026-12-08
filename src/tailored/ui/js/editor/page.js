@@ -163,6 +163,12 @@ export function createPage(options) {
       return;
     }
     if (cause === 'apply' && op.source === 'page') {
+      if (composing) {
+        // An input method is composing in the field (pinyin, a dead key): drawing it again
+        // would end the composition and corrupt the text. Once it ends.
+        deferredOp = op;
+        return;
+      }
       changedSectionId = sectionWithStaleLead(op) || sectionWithStaleShape(op);
       if (!changedSectionId) return; // the page already shows it
     }
@@ -333,6 +339,21 @@ export function createPage(options) {
     chooseSectionType: options.chooseSectionType || (() => Promise.resolve('custom')),
   });
 
+  // Input-method compositions on the page: see onChange.
+  let composing = false;
+  let deferredOp = null;
+  const onCompositionStart = () => {
+    composing = true;
+  };
+  const onCompositionEnd = () => {
+    composing = false;
+    const op = deferredOp;
+    deferredOp = null;
+    if (op) onChange({ op, cause: 'apply', changedSectionId: null });
+  };
+  element.addEventListener('compositionstart', onCompositionStart);
+  element.addEventListener('compositionend', onCompositionEnd);
+
   const onScroll = () => {
     if (!selbar.element.hidden) editing.updateBar();
   };
@@ -383,6 +404,8 @@ export function createPage(options) {
       controls.destroy();
       if (resizeObserver) resizeObserver.disconnect();
       scroller.removeEventListener('scroll', onScroll);
+      element.removeEventListener('compositionstart', onCompositionStart);
+      element.removeEventListener('compositionend', onCompositionEnd);
       selbar.element.remove();
     },
   };

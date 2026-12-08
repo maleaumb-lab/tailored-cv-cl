@@ -615,6 +615,36 @@ test('page: typing that changes a compact entry\'s shape draws its section again
   page.destroy();
 });
 
+test('page: no section is drawn again during an input-method composition, only once it ends', () => {
+  const { state, page, field } = setup('classic');
+  const shape = () => ['is-untitled', 'is-bare', 'is-long-label', 'is-labelled'].filter((c) => page.element.querySelector('[data-id="e7"]').classList.contains(c));
+  assert(page.focusPath('sections.s4.entries.e7.title'), 'the label can be focused');
+  let title = field('sections.s4.entries.e7.title');
+  const s4 = page.element.querySelector('[data-id="s4"]');
+  const composing = (text) => {
+    title.textContent = text;
+    title.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertCompositionText', isComposing: true }));
+  };
+  typeInto(title, '');
+  assertEqual(shape(), ['is-untitled']);
+  const untitled = page.element.querySelector('[data-id="s4"]');
+  assert(untitled !== s4, 'typing outside a composition draws the section again');
+  title = field('sections.s4.entries.e7.title');
+  assert(document.activeElement === title, 'set-up: the new label has the focus');
+  title.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true, data: '' }));
+  composing('z');
+  composing('zh');
+  assert(page.element.querySelector('[data-id="s4"]') === untitled, 'the field being composed is left alone');
+  assert(document.activeElement === title, 'the field keeps the focus');
+  assertEqual(entry(state.get(), 's4', 'e7').title, 'zh', 'the text is still saved as it goes');
+  composing('中文');
+  title.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '中文' }));
+  assertEqual(shape(), ['is-labelled'], 'drawn again once the composition ends');
+  assertEqual(entry(state.get(), 's4', 'e7').title, '中文');
+  assertEqual(document.activeElement && document.activeElement.dataset.path, 'sections.s4.entries.e7.title', 'focus kept');
+  page.destroy();
+});
+
 test('page: a structural change re-renders only its section; undo puts the old text back', () => {
   const { state, page, field } = setup();
   const s3 = page.element.querySelector('[data-id="s3"]');
