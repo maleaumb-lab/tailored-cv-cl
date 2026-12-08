@@ -34,7 +34,8 @@ MAX_TEXT = 2000  # text fields: bullets, entry text, links
 MAX_TITLE = 200  # title-like fields: names, titles, dates, tags
 
 TOP_KEYS = ("schema", "kind", "language", "header", "sections", "style", "labels")
-HEADER_KEYS = ("name", "title", "contacts", "photo")
+# photo_visible is optional (absent = shown): false keeps the photo but leaves it off the page.
+HEADER_KEYS = ("name", "title", "contacts", "photo", "photo_visible")
 CONTACT_KEYS = ("id", "type", "label", "url")
 SECTION_KEYS = ("id", "type", "title", "visible", "entries")
 ENTRY_KEYS = (
@@ -284,6 +285,8 @@ def _check_header(check: _Check, value: Dict[str, Any]) -> None:
         isinstance(header["photo"], str) and _PHOTO_RE.match(header["photo"])
     ):
         check.add("header.photo", "must be null or a plain file name")
+    if "photo_visible" in header and not isinstance(header["photo_visible"], bool):
+        check.add("header.photo_visible", "must be true or false")
     contacts = check.items("header", header, "contacts", MAX_CONTACTS)
     for i, contact in enumerate(contacts or []):
         path = _join("header.contacts", i)
@@ -512,6 +515,11 @@ def _fix_header(fx: _Fixer, raw: Any) -> Dict[str, Any]:
         fx.notes.add("defaulted")
         photo = None
     header["photo"] = photo
+    if "photo_visible" in raw:
+        if isinstance(raw["photo_visible"], bool):
+            header["photo_visible"] = raw["photo_visible"]
+        else:
+            fx.notes.add("defaulted")  # not a yes or no: shown, as without the field
     return header
 
 

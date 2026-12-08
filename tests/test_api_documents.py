@@ -217,7 +217,9 @@ def test_the_browser_mock_answers_every_document_method():
     methods = [
         n for n in dir(Api) if (n.startswith("document_") or n == "documents_list")
     ]
-    assert len(methods) == 13  # + document_photo, document_export_pdf, document_reveal_export
+    # + document_photo, document_export_pdf, document_reveal_export, document_photo_choose,
+    # document_photo_add_dropped
+    assert len(methods) == 15
     for name in methods:
         assert re.search(r"^\s+(async )?%s\(" % name, bridge, re.MULTILINE), name
 

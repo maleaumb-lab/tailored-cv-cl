@@ -13,6 +13,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -163,6 +164,94 @@ def photo_data_url(profile_id: str, name: Any) -> str:
         if data.startswith(magic):
             return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii"))
     raise PhotoError("bad_photo", "The photo is not a PNG or JPEG image")
+
+
+# A photo the person picks (or drops) in the editor: phone pictures are often larger than the
+# page needs, or HEIC. macOS's own `sips` (on every macOS since 10.x) reads them and makes a
+# JPEG of at most PHOTO_MAX_SIDE pixels on its long side.
+SIPS = "/usr/bin/sips"
+PHOTO_MAX_SIDE = 1200
+PHOTO_MAX_SOURCE_BYTES = 60 * 1024 * 1024  # a larger file is not a photo worth reading
+PHOTO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".heic")
+_SIPS_SIZE = re.compile(r"pixel(Width|Height):\s*(\d+)")
+
+
+def _sips(args: List[str]) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(
+        [SIPS] + args, capture_output=True, text=True, timeout=60, check=False
+    )
+
+
+def _image_size(path: Path) -> Any:
+    """(width, height) in pixels as `sips` reads them, or None when it cannot read the file."""
+    if not os.path.isfile(SIPS):
+        return None
+    try:
+        result = _sips(["-g", "pixelWidth", "-g", "pixelHeight", str(path)])
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = dict(_SIPS_SIZE.findall(result.stdout or ""))
+    if result.returncode != 0 or "Width" not in found or "Height" not in found:
+        return None
+    width, height = int(found["Width"]), int(found["Height"])
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _new_photo_name(folder: Path, suffix: str) -> Path:
+    for _ in range(20):
+        target = folder / ("photo-%s%s" % (uuid.uuid4().hex[:8], suffix))
+        if not target.exists():
+            return target
+    raise PhotoError("write_failed", "No free photo name")
+
+
+def store_photo(profile_id: str, source: Path) -> str:
+    """Copy an image into the profile's photos folder under a new app-made name and return
+    that name. A PNG or JPEG of 2 MB or less and at most PHOTO_MAX_SIDE pixels is copied as it
+    is; anything else `sips` can read (a larger photo, HEIC) becomes a JPEG of at most
+    PHOTO_MAX_SIDE pixels. PhotoError ``photo_unreadable`` when it is not an image."""
+    try:
+        size = source.stat().st_size
+        with open(str(source), "rb") as fh:
+            head = fh.read(16)
+    except OSError:
+        raise PhotoError("photo_unreadable", "The file cannot be read")
+    if size == 0 or size > PHOTO_MAX_SOURCE_BYTES:
+        raise PhotoError("photo_unreadable", "The file is not a photo the app can read")
+    mime = next((m for magic, m in PHOTO_TYPES if head.startswith(magic)), None)
+    dims = _image_size(source)
+    folder = paths.profile_photos_dir(profile_id)
+    fits = size <= MAX_PHOTO_BYTES and (dims is None or max(dims) <= PHOTO_MAX_SIDE)
+    if mime is not None and fits and (dims is not None or not os.path.isfile(SIPS)):
+        # As it is (without sips, as on a test machine with no macOS tools, unchecked).
+        target = _new_photo_name(folder, ".png" if mime == "image/png" else ".jpg")
+        shutil.copyfile(str(source), str(target))
+        return target.name
+    if dims is None:
+        raise PhotoError("photo_unreadable", "The file is not a photo the app can read")
+    target = _new_photo_name(folder, ".jpg")
+    for quality, side in (("85", PHOTO_MAX_SIDE), ("70", 900)):
+        args = ["-s", "format", "jpeg", "-s", "formatOptions", quality]
+        if max(dims) > side:
+            args += ["-Z", str(side)]  # -Z also enlarges: only ever to shrink
+        try:
+            result = _sips(args + [str(source), "--out", str(target)])
+        except (OSError, subprocess.SubprocessError):
+            result = None
+        ok = (
+            result is not None and result.returncode == 0 and target.is_file()
+            and 0 < target.stat().st_size <= MAX_PHOTO_BYTES
+        )
+        if ok:
+            with open(str(target), "rb") as fh:
+                ok = fh.read(3) == b"\xff\xd8\xff"
+        if ok:
+            return target.name
+        try:
+            target.unlink()
+        except OSError:
+            pass
+    raise PhotoError("photo_unreadable", "The photo could not be made smaller than 2 MB")
 
 
 def _run_reveal(argv: List[str]) -> None:
