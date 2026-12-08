@@ -337,6 +337,36 @@ def test_cancel_and_the_deadline_act_inside_a_page(tmp_path):
     assert time.monotonic() - start < 1.2
 
 
+@pytest.mark.parametrize("layout_fails", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_pdf_checks_stop_after_layout_before_fallback_or_empty_page(tmp_path, monkeypatch, layout_fails, cancel):
+    from pypdf import PageObject
+
+    data = F.long_pdf(tmp_path / "layout.pdf", 1).read_bytes()
+    passes = []
+    tick = 0.0
+
+    def extract_text(self, *, extraction_mode="plain", visitor_text=None, **kwargs):
+        nonlocal tick
+        if visitor_text is not None:
+            passes.append("styles")
+        elif extraction_mode == "layout":
+            passes.append("layout")
+            tick = 2.0
+            if layout_fails:
+                raise ValueError("layout unavailable")
+        else:
+            passes.append("fallback")
+        return ""
+
+    monkeypatch.setattr(PageObject, "extract_text", extract_text)
+    monkeypatch.setattr(X.time, "monotonic", lambda: tick)
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(data, stop=lambda: cancel and tick > 0, seconds=1.0)
+    assert exc.value.code == ("import_cancelled" if cancel else "import_timeout")
+    assert passes == ["styles", "layout"]
+
+
 def test_styles_are_found_by_lookup_not_by_scanning():
     pieces = [["Jordan Blake", 24.0, True, False], ["Export Sales Manager", 13.0, False, False],
               ["Leeds", 10.0, False, False]]

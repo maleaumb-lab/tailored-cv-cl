@@ -935,6 +935,7 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
             ok = 0
         if not ok:
             raise ImportError("import_encrypted", "This PDF is protected by a password. Remove the protection or import a Word file.")
+    clock.check()
     count = len(reader.pages)
     if count > MAX_PAGES:
         raise ImportError("import_too_long", "This PDF has %d pages; at most %d can be imported." % (count, MAX_PAGES))
@@ -956,7 +957,9 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
         except ImportError:
             raise
         except Exception:
+            clock.check()
             text = page.extract_text() or ""
+        clock.check()
         rows, split = _reading_order(text or "")
         two_columns += 1 if split else 0
         out = []
@@ -968,15 +971,18 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
             size, bold = index.style_of(row)
             out.append((row, column, size, bold))
         pages.append(out)
+    clock.check()
     if letters < MIN_TEXT:
         raise ImportError("import_no_text", NO_TEXT)
     repeated = _repeated_rows(pages)
     lines = _Lines()
     for number, rows in enumerate(pages, start=1):
+        clock.check()
         for i, (row, column, size, bold) in enumerate(rows):
             if (number - 1, i) in repeated:
                 continue
             lines.add(row, page=number, size=size, bold=bold, source="body", column=column)
+    clock.check()
     warnings = []
     if two_columns:
         warnings.append({"code": "columns", "count": two_columns})
