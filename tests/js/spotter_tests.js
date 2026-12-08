@@ -257,6 +257,18 @@ test('sheet: fields, both scores with reasons, the original text, and the action
   }
 });
 
+test('sheet: an AI score with only strengths shows no "null" text', () => {
+  const o = offer(3, { ai_score: 55, ai_reasons: { strengths: ['Export experience'], gaps: [], advice: '' } });
+  const sheet = renderSheet(o, { onClose() {}, act: async () => {} });
+  const host = mount(sheet);
+  try {
+    assert(sheet.textContent.includes('Export experience'), 'the strength is shown');
+    assert(!sheet.textContent.includes('null'), 'no "null" text in the sheet');
+  } finally {
+    host.remove();
+  }
+});
+
 test('sheet: no link, no Open; an archived offer has no Archive and no Mark as applied; Applied neither', () => {
   const sheet = renderSheet(offer(4, { link: null, stage: 'archived', description: '' }), { onClose() {}, act: async () => {} });
   const actions = Array.from(sheet.querySelectorAll('[data-action]')).map((b) => b.dataset.action);

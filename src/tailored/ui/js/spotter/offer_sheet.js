@@ -117,7 +117,7 @@ export function renderSheet(offer, ctx) {
     offer.adjust_reasons && offer.adjust_reasons.length ? reasonList(offer.adjust_reasons, 'sp-reasons is-adjust') : null);
   const ai = offer.ai_reasons;
   if (typeof offer.ai_score === 'number' && ai) {
-    scores.append(
+    scores.append(...[
       h('div', { class: 'sp-score-line' },
         h('span', { class: 'sp-score-name', text: t('spotter.sheet.ai_score') }),
         h('span', { class: 'sp-score-value', text: formatNumber(offer.ai_score) })),
@@ -125,7 +125,8 @@ export function renderSheet(offer, ctx) {
       (ai.strengths || []).length ? h('ul', { class: 'sp-ai-list' }, ai.strengths.map((s) => h('li', { text: s }))) : null,
       (ai.gaps || []).length ? h('p', { class: 'sp-ai-label', text: t('spotter.sheet.gaps') }) : null,
       (ai.gaps || []).length ? h('ul', { class: 'sp-ai-list' }, ai.gaps.map((s) => h('li', { text: s }))) : null,
-      ai.advice ? h('p', { class: 'sp-ai-advice', text: ai.advice }) : null);
+      ai.advice ? h('p', { class: 'sp-ai-advice', text: ai.advice }) : null,
+    ].filter(Boolean));
   }
   scores.append(h('div', { class: 'sp-sheet-row' }, button('ai', typeof offer.ai_score === 'number' ? 'spotter.sheet.ai_again' : 'spotter.sheet.ai', 'spark')));
 
