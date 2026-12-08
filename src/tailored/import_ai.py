@@ -392,35 +392,30 @@ def _domains(text: str, any_case: bool = False) -> List[str]:
 
 
 def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
-    """Include footers and up to 8 lines at the top, stopping at the first body marker.
-
-    With document structure, also include a letter's sender and recipient or a résumé's parsed
-    header and Contact sections. Untitled documents use the bounded zone and footers.
-    """
+    """Include page headers and footers, structured contact blocks and up to 8 lines at the top."""
     order = [line["n"] for line in extracted["lines"]]
-    footers = {line["n"] for line in extracted["lines"] if line.get("source") == "footer"}
+    margins = {line["n"] for line in extracted["lines"] if line.get("source") in ("header", "footer")}
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
     if local.get("kind") == "letter":
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
-        zone = set(top) | footers
+        zone = set(top) | margins
         if greeting is not None or any("subject" in paths[n] for n in order):
             zone.update(n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n]))
         return zone
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
-    zone = set(order[: min(end, _ZONE_LINES)]) | footers
+    zone = set(order[: min(end, _ZONE_LINES)]) | margins
+    zone.update(n for n in order if any(p.startswith("header.") for p in paths[n]))
     roles = local.get("roles", {})
     contact_titles = set(roles.get("contact_titles", []))
     section_titles = {section["title"] for section in roles.get("sections", []) if section["title"] is not None}
-    if not (section_titles or contact_titles):
-        return zone
     in_contact = False
     for line in extracted["lines"]:
         n = line["n"]
         if n in contact_titles or n in section_titles:
             in_contact = n in contact_titles
-        if in_contact or line.get("source") == "header" or any(p.startswith("header.") for p in paths[n]):
+        if in_contact:
             zone.add(n)
     return zone
 

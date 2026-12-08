@@ -427,7 +427,10 @@ def test_titleless_contact_zone_is_bounded_even_with_late_parsed_contacts(kind):
     local = P.parse(extracted["lines"], kind, "en")
     prefix = "header.contacts." if kind == "resume" else "sender.contacts."
     assert any(path.startswith(prefix) for path in local["placement"]["9"])
-    assert A.contact_zone(extracted, local) == set(range(1, 9)) | {12}
+    structured = {n for n in range(9, 12) if kind == "resume"
+                  and any(path.startswith(prefix) for path in local["placement"][str(n)])}
+    assert 9 in structured if kind == "resume" else not structured
+    assert A.contact_zone(extracted, local) == set(range(1, 9)) | {12} | structured
 
 
 @pytest.mark.parametrize("text, zone, streets, postcodes", [
@@ -513,3 +516,21 @@ def test_contact_sidebar_keeps_addresses_after_labels(sidebar):
         assert local["roles"]["sections"][-1]["type"] == "skills"
         assert "Calle Nueva 31" in payload["lines"]
     assert "Managed 15000 customers" in payload["lines"]
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_untitled_docx_keeps_page_headers_beyond_the_top_fallback(kind):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for _ in range(8):
+        source.add("Did things for 15000 customers")
+    source.add("Hauptstraße 12, Berlin", source="header")
+    source.add("Kerkstraat 5", source="header")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    assert {10, 11} <= A.contact_zone(extracted, local)
+    assert {"Hauptstraße 12", "Kerkstraat 5"} <= set(mapping.values())
+    assert "Hauptstraße" not in payload["lines"]
+    assert "Kerkstraat" not in payload["lines"]
+    assert "Did things for 15000 customers" in payload["lines"]
