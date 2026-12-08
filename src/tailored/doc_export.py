@@ -9,8 +9,10 @@ import base64
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
@@ -97,6 +99,42 @@ def reserved_export(profile_id: str, title: Any, when: datetime) -> Iterator[Tup
     finally:
         if staging is not None:
             shutil.rmtree(str(staging), ignore_errors=True)
+
+
+# What an export killed mid-way (the app quit or crashed) leaves in exports/: its hidden
+# staging folder and its empty placeholder. Older than this, no export can still be using them.
+STALE_EXPORT_SECONDS = 10 * 60
+
+
+def sweep_stale_exports(profile_id: str) -> int:
+    """Remove stale ``.export-*`` folders and empty placeholder PDFs; return how many went.
+
+    Best effort, only directly inside this profile's exports folder, which must be a real
+    folder (not a link). Links inside it are never followed or removed. Never raises.
+    """
+    folder = paths.data_dir() / "files" / profile_id / "exports"
+    removed = 0
+    try:
+        if not stat.S_ISDIR(os.lstat(str(folder)).st_mode):
+            return 0
+        entries = list(os.scandir(str(folder)))
+    except OSError:
+        return 0
+    limit = time.time() - STALE_EXPORT_SECONDS
+    for entry in entries:
+        try:
+            info = entry.stat(follow_symlinks=False)
+            if info.st_mtime > limit:
+                continue
+            if entry.name.startswith(".export-") and stat.S_ISDIR(info.st_mode):
+                shutil.rmtree(entry.path)  # does not follow links inside the folder
+                removed += 1
+            elif stat.S_ISREG(info.st_mode) and info.st_size == 0 and entry.name.lower().endswith(".pdf"):
+                os.unlink(entry.path)
+                removed += 1
+        except OSError:
+            continue
+    return removed
 
 
 def photo_data_url(profile_id: str, name: Any) -> str:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import os
 import re
 import threading
 from datetime import datetime
@@ -559,3 +560,89 @@ def test_the_export_is_recorded_under_the_db_lock(api, conn, fake_export, monkey
     ok(api.document_export_pdf(doc["id"]))
     assert seen == [True]
 
+
+# ---------- integration: what a killed export left behind is swept away ----------
+
+def _age(path, seconds):
+    old = path.lstat().st_mtime - seconds
+    os.utime(str(path), (old, old), follow_symlinks=False)
+
+
+def test_sweep_removes_old_staging_folders_and_empty_placeholders_only(data_dir, tmp_path):
+    folder = paths.profile_files_dir("p1") / "exports"
+    folder.mkdir(parents=True, exist_ok=True)
+    stale_dir = folder / ".export-abc123"
+    stale_dir.mkdir()
+    (stale_dir / "export.pdf").write_bytes(b"%PDF half")
+    _age(stale_dir / "export.pdf", 3600)
+    _age(stale_dir, 3600)
+    stale_placeholder = folder / "My CV-20261207-0905.pdf"
+    stale_placeholder.write_bytes(b"")
+    _age(stale_placeholder, 3600)
+    fresh_dir = folder / ".export-fresh"  # an export running now
+    fresh_dir.mkdir()
+    fresh_placeholder = folder / "My CV-20261208-1200.pdf"
+    fresh_placeholder.write_bytes(b"")
+    real_pdf = folder / "Kept CV-20261201-0900.pdf"
+    real_pdf.write_bytes(b"%PDF-1.4 a real export")
+    _age(real_pdf, 3600)
+    other_empty = folder / "notes.txt"  # not ours: never touched
+    other_empty.write_bytes(b"")
+    _age(other_empty, 3600)
+    other_hidden = folder / ".exporter"
+    other_hidden.mkdir()
+    _age(other_hidden, 3600)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.pdf").write_bytes(b"")
+    link_dir = folder / ".export-link"  # a symlink is never followed nor removed
+    link_dir.symlink_to(outside, target_is_directory=True)
+    link_pdf = folder / "Link-20261201-0900.pdf"
+    link_pdf.symlink_to(outside / "keep.pdf")
+    for link in (link_dir, link_pdf):
+        _age(link, 3600)
+
+    removed = doc_export.sweep_stale_exports("p1")
+
+    assert removed == 2
+    assert not stale_dir.exists() and not stale_placeholder.exists()
+    for kept in (fresh_dir, fresh_placeholder, real_pdf, other_empty, other_hidden):
+        assert kept.exists(), kept
+    assert link_dir.is_symlink() and link_pdf.is_symlink()
+    assert (outside / "keep.pdf").exists()
+
+
+def test_sweep_never_follows_a_symlinked_exports_folder(data_dir, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    victim = elsewhere / ".export-victim"
+    victim.mkdir()
+    _age(victim, 3600)
+    profile_dir = paths.data_dir() / "files" / "p1"
+    profile_dir.mkdir(parents=True)
+    (profile_dir / "exports").symlink_to(elsewhere, target_is_directory=True)
+    assert doc_export.sweep_stale_exports("p1") == 0
+    assert victim.exists()
+
+
+def test_sweep_without_an_exports_folder_does_nothing(data_dir):
+    assert doc_export.sweep_stale_exports("nobody") == 0
+    assert not (paths.data_dir() / "files" / "nobody").exists()
+
+
+def test_each_export_sweeps_first_and_a_sweep_failure_never_fails_it(api, conn, fake_export, monkeypatch):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+    folder = paths.profile_files_dir(pid) / "exports"
+    folder.mkdir(parents=True, exist_ok=True)
+    left = folder / ".export-left"
+    left.mkdir()
+    _age(left, 3600)
+    ok(api.document_export_pdf(doc["id"]))
+    assert not left.exists()
+
+    def broken(profile_id):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(doc_export, "sweep_stale_exports", broken)
+    assert ok(api.document_export_pdf(doc["id"]))["pages"] == 2

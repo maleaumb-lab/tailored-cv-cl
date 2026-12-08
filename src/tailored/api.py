@@ -687,6 +687,10 @@ class Api:
         with db.LOCK:
             profile_id = self._profile_id()
             doc = documents.get(self._conn, profile_id, document_id)
+        try:
+            doc_export.sweep_stale_exports(profile_id)  # what a killed export left behind
+        except Exception:
+            log.exception("Sweeping old export files failed")
         query = "?%s#desktop" % urlencode({"doc": doc["id"], "template": doc["template"]})
         try:
             # The file name is reserved before printing; a failure removes only this export's file.
