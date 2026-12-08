@@ -207,7 +207,7 @@
 .doc-row { padding: 12px 14px 12px 18px; }
 .doc-row + .doc-row { border-top: 1px solid var(--border); }
 .doc-summary { display: flex; align-items: center; gap: 16px; }
-.doc-main { flex: 1; min-width: 0; }
+.doc-summary .doc-main { flex: 1; min-width: 0; } /* scoped: the résumé's Modern column is .doc-main too */
 .doc-title { font-weight: 600; overflow-wrap: anywhere; }
 .doc-meta { margin-top: 2px; font-size: var(--fs-sm); color: var(--ink-2); }
 .doc-actions { display: flex; gap: 6px; }
