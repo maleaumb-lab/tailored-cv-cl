@@ -1331,60 +1331,66 @@ class Api:
             "tailoring_id": tailoring_id,
         }
 
-    @_endpoint()
+    @_endpoint(locked=False)
     @_tailor_errors
     def tailoring_complete(self, tailoring_id: Any, proposal_id: Any) -> Dict[str, Any]:
         """Use the answer of ``proposal_id`` (a request made for this tailoring). Once done,
-        asking again returns the same résumé."""
-        profile_id = self._profile_id()
-        record = tailoring.get(self._conn, profile_id, tailoring_id)
-        proposal = self._owned_proposal(proposal_id)
-        # Only the latest request made for this tailoring (an older one is rejected when a new
-        # one is made), of this profile.
-        if (
-            proposal["profile_id"] != profile_id
-            or proposal["task"] not in TAILOR_TASKS
-            or proposal["id"] != record["proposal_id"]
-        ):
-            raise ApiError("not_found", "This answer is not for this job ad")
-        if record["status"] == "done":
-            return record
-        if proposal["status"] != "pending" or proposal["parsed"] is None:
-            raise ApiError("not_pending", "There is no answer to use yet")
+        asking again returns the same résumé. db.LOCK is taken for each database step, not
+        while the answer is read and checked (``tailoring.complete`` does that without it)."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            record = tailoring.get(self._conn, profile_id, tailoring_id)
+            proposal = self._owned_proposal(proposal_id)
+            # Only the latest request made for this tailoring (an older one is rejected when a
+            # new one is made), of this profile.
+            if (
+                proposal["profile_id"] != profile_id
+                or proposal["task"] not in TAILOR_TASKS
+                or proposal["id"] != record["proposal_id"]
+            ):
+                raise ApiError("not_found", "This answer is not for this job ad")
+            if record["status"] == "done":
+                return record
+            if proposal["status"] != "pending" or proposal["parsed"] is None:
+                raise ApiError("not_pending", "There is no answer to use yet")
         try:
             done = tailoring.complete(self._conn, profile_id, tailoring_id, proposal["parsed"])
         except TailoringError as exc:
             if exc.code != "bad_answer":
                 raise
-            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            with db.LOCK:
+                proposals.decide(self._conn, str(proposal["id"]), "rejected")
             definition = registry.get(str(proposal["task"]))
             raw = proposal["raw_answer"] or json.dumps(proposal["parsed"], ensure_ascii=False)
             raise ApiError(
                 "bad_answer", str(exc),
                 {"errors": exc.errors, "correction": correction_request(definition, str(raw), exc.errors)},
             )
-        # Accepted also when "Both" made one part and asks again for the other (a new request).
-        proposals.decide(self._conn, str(proposal["id"]), "accepted")
-        made = done.pop("made", None) or ["resume"]
-        company = (done["job_ad"] or {}).get("company")
-        if "resume" in made:
-            activity.log(
-                self._conn, profile_id, "resume_tailored", done["result_document_id"],
-                {
-                    "title": activity.document_title(self._conn, profile_id, done["result_document_id"]),
-                    "company": company,
-                    "checks": len(done["checks"]),
-                },
-            )
-        if "letter" in made:
-            activity.log(
-                self._conn, profile_id, "letter_tailored", done["letter_document_id"],
-                {
-                    "title": activity.document_title(self._conn, profile_id, done["letter_document_id"]),
-                    "company": company,
-                    "checks": len((done["letter"] or {}).get("checks") or []),
-                },
-            )
+        made = done.pop("made", None) or []
+        if not made:
+            return done  # finished by another call meanwhile: that call logged it
+        with db.LOCK:
+            # Accepted also when "Both" made one part and asks again for the other (a new request).
+            proposals.decide(self._conn, str(proposal["id"]), "accepted")
+            company = (done["job_ad"] or {}).get("company")
+            if "resume" in made:
+                activity.log(
+                    self._conn, profile_id, "resume_tailored", done["result_document_id"],
+                    {
+                        "title": activity.document_title(self._conn, profile_id, done["result_document_id"]),
+                        "company": company,
+                        "checks": len(done["checks"]),
+                    },
+                )
+            if "letter" in made:
+                activity.log(
+                    self._conn, profile_id, "letter_tailored", done["letter_document_id"],
+                    {
+                        "title": activity.document_title(self._conn, profile_id, done["letter_document_id"]),
+                        "company": company,
+                        "checks": len((done["letter"] or {}).get("checks") or []),
+                    },
+                )
         return done
 
     @_endpoint()

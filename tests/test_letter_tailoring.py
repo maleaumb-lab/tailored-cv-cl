@@ -107,17 +107,18 @@ def prompt_of(request):
 
 
 def test_resume_choice_sends_exactly_what_it_always_did(conn, setup):
+    """Compared with a payload captured from the code before letters (commit 03458e6), with
+    the same invented résumé, ad and inputs: not with today's code."""
     s = setup
-    old = tailoring.start(conn, s["pid"], s["ad"]["id"], s["resume"]["id"], {"emphasis": "distributor networks", "topics": []})
-    request = tailoring.prepare(conn, s["pid"], old["id"])
-    assert request["task"] == "tailor_resume"
-    assert old["inputs"] == {"emphasis": "distributor networks", "angle": "", "notes": "", "topics": []}
-    assert old["prompt_version"] == tailoring.PROMPT_VERSION == "tailor-resume-3"
-    tailoring.discard(conn, s["pid"], old["id"])
-    record, explicit = start(conn, s, "resume")
-    assert explicit["task"] == "tailor_resume" and record["inputs"].get("choice") is None
-    assert explicit["payload"] == request["payload"]
-    assert list(explicit["payload"]) == [k for k in letter_tailoring.RESUME_KEYS if k in explicit["payload"]]
+    frozen = json.loads((Path(__file__).resolve().parent / "fixtures" / "resume_choice_payload_03458e6.json").read_text(encoding="utf-8"))
+    for inputs in (frozen["inputs"], dict(frozen["inputs"], choice="resume"), dict(frozen["inputs"], choice=None)):
+        record = tailoring.start(conn, s["pid"], s["ad"]["id"], s["resume"]["id"], inputs)
+        request = tailoring.prepare(conn, s["pid"], record["id"])
+        assert request["task"] == frozen["task"] == "tailor_resume"
+        assert record["inputs"] == frozen["stored_inputs"]
+        assert record["prompt_version"] == frozen["prompt_version"]
+        assert request["payload"] == frozen["payload"]
+        tailoring.discard(conn, s["pid"], record["id"])
 
 
 def test_both_is_the_resume_request_plus_the_letter_fields(conn, setup):
@@ -492,7 +493,8 @@ def test_removal_counts_letters(conn, setup):
     tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"], letter=letter))
     counts = tailoring.removal_counts(conn, s["pid"], s["ad"]["id"])
     assert counts["letters"] == 1 and counts["finished"] == 1
-    assert counts["checks"] >= 2
+    assert counts["letter_checks"] >= 2  # the letter's facts to check, apart from the résumé's
+    assert counts["checks"] == len(tailoring.get(conn, s["pid"], record["id"])["checks"])
 
 
 def test_deleting_one_document_of_a_both_keeps_the_other(conn, setup):
@@ -531,13 +533,17 @@ def test_an_older_stored_tailoring_still_completes(conn, setup):
 
 def test_default_choice(conn, setup):
     s = setup
-    assert tailoring.default_choice(conn, s["pid"]) == "both"  # has letters
+    assert tailoring.default_choice(conn, s["pid"]) == "both"  # letters, nothing remembered
+    start(conn, s, "resume")
+    assert tailoring.default_choice(conn, s["pid"]) == "resume"  # remembered, letters or not
+    start(conn, s, "letter")
+    assert tailoring.default_choice(conn, s["pid"]) == "letter"
     lone = profiles.create(conn, "Lone")["id"]
-    assert tailoring.default_choice(conn, lone) == "both"  # never tailored
+    assert tailoring.default_choice(conn, lone) == "resume"  # no letter, nothing remembered
     resume = documents.create(conn, lone, "resume", "CV", "en", sample())
     ad = job_ads.add(conn, lone, AD)
-    tailoring.start(conn, lone, ad["id"], resume["id"], {"choice": "resume", "topics": []})
-    assert tailoring.default_choice(conn, lone) == "resume"
+    tailoring.start(conn, lone, ad["id"], resume["id"], {"choice": "both", "topics": []})
+    assert tailoring.default_choice(conn, lone) == "both"  # remembered
 
 
 def test_the_standard_fixture_assembles_to_the_committed_letter(monkeypatch):
@@ -572,3 +578,272 @@ def test_a_partial_both_left_alone_follows_the_clean_up_rules(conn, setup):
     assert done["status"] == "done" and done["parts"] == {"resume": "done", "letter": "done"}
     stored = json.loads(conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()[0])
     assert set(stored) == {"prompt_version", "payload_sha256"}  # trimmed once finished
+
+
+# ---------- fix round 1 ----------
+
+
+def test_the_base_letter_cannot_also_be_a_voice_example(conn, setup):
+    s = setup
+    for choice in ("letter", "both"):
+        with pytest.raises(TailoringError) as exc:
+            tailoring.start(conn, s["pid"], s["ad"]["id"], s["resume"]["id"], {
+                "choice": choice, "topics": [], "base_letter_id": s["voice"]["id"], "voice_ids": [s["voice"]["id"]],
+            })
+        assert exc.value.code == "bad_request"
+    record, request = start(conn, s, "letter", base_letter_id=s["base"]["id"], voice_ids=[s["voice"]["id"]])
+    assert request["payload"]["voice_examples"].startswith("Example 1:\nCalder Valves builds")
+
+
+@pytest.mark.parametrize("key, value", [
+    ("length", ["short"]), ("length", {"a": 1}), ("length", 3),
+    ("letter_language", ["en"]), ("letter_language", 1),
+    ("hook", ["x"]), ("hook", 5),
+    ("base_letter_id", ["x"]), ("base_letter_id", 4),
+    ("voice_ids", "abc"), ("voice_ids", [1]), ("voice_ids", {"a": 1}),
+    ("choice", ["letter"]), ("choice", {"x": 1}), ("choice", 2),
+])
+def test_a_letter_input_of_the_wrong_type_is_a_bad_request(conn, setup, key, value):
+    s = setup
+    inputs = {"choice": "letter", "topics": []}
+    inputs[key] = value
+    with pytest.raises(TailoringError) as exc:
+        tailoring.start(conn, s["pid"], s["ad"]["id"], s["resume"]["id"], inputs)
+    assert exc.value.code == "bad_request"
+
+
+@pytest.mark.parametrize("label, city", [
+    ("12 rue des Lilas, 69003 Lyon", "Lyon"),
+    ("3 impasse des Roses, 13001 Marseille", "Marseille"),
+    ("12 rue des Lilas, 69003 Lyon, France", "Lyon"),
+    ("4 Harbour Road, Gothenburg", "Gothenburg"),
+    ("Flat 2, 18 Mill Lane, Bristol BS1 4AB", "Bristol"),
+    ("Lyon, France", "Lyon"),
+    ("75011 Paris", "Paris"),
+    ("Saint-Étienne", "Saint-Étienne"),
+    ("12 rue des Lilas", ""),
+    ("69003", ""),
+])
+def test_the_place_is_the_town_of_an_address(label, city):
+    sender = {"contacts": [{"id": "c", "type": "city", "label": label}]}
+    assert letter_tailoring.sender_city(sender) == city
+    en = letter_tailoring.place_date(sender, "en", date(2026, 12, 8))
+    fr = letter_tailoring.place_date(sender, "fr", date(2026, 12, 8))
+    if city:
+        assert en == "%s, 8 December 2026" % city and fr == "%s, le 8 décembre 2026" % city
+    else:  # nothing usable: the date alone
+        assert en == "8 December 2026" and fr == "Le 8 décembre 2026"
+
+
+TRUTH_USER = ["Camille Durand. Export sales at Calvane Pumps since 2019; grew export revenue by a third. French native, English fluent."]
+TRUTH_AD = ("Nordvik Pumps, founded in 1952, seeks an Export Sales Manager. German speaker. SAP and Salesforce. "
+            "10 years of experience. Lead a team of 12.")
+TRUTH_EMPLOYER = ["Nordvik Pumps", "Export Sales Manager"]
+
+
+def truth(paragraph):
+    content = {"subject": "", "greeting": "Dear Hiring Team,", "closing": "Yours sincerely,",
+               "paragraphs": [{"id": "p1", "text": paragraph}]}
+    checks = letter_tailoring.letter_checks(content, TRUTH_USER, TRUTH_AD, TRUTH_EMPLOYER, {"names": [], "sentences": []})
+    return sorted((c["kind"], c["text"]) for c in checks)
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("German speaker, SAP expert, ten years in the trade.", [("from_ad", "10"), ("from_ad", "German"), ("from_ad", "SAP")]),
+    ("Managed a team of 12 at Calvane Pumps.", [("from_ad", "12")]),
+    ("Fluent in German and certified in Salesforce.", [("fact", "certified"), ("from_ad", "German"), ("from_ad", "Salesforce"), ("language", "Fluent")]),
+    ("Je parle allemand.", [("language_name", "allemand")]),
+    ("Je parle allemand et japonais.", [("language_name", "allemand"), ("language_name", "japonais")]),
+    ("Je parle couramment allemand.", [("language", "couramment"), ("language_name", "allemand")]),
+])
+def test_facts_about_the_user_taken_from_the_ad_are_checked(sentence, expected):
+    assert truth(sentence) == expected
+
+
+def test_facts_about_the_employer_are_not_checked():
+    assert truth("Founded in 1952, Nordvik Pumps is a company I have long admired.") == []
+    assert truth("Your team speaks German, and Nordvik Pumps uses SAP.") == []
+    # Two clauses: the ad's 10 is the employer's; the six is the user's, and no source holds it.
+    assert truth("Your ad asks for 10 years of experience; I bring six.") == [("number", "6")]
+
+
+def test_ordinary_words_starting_a_sentence_are_not_names():
+    assert truth("Revenue grew by a third. Ten years later I still love export.") == [("from_ad", "10")]
+    assert truth("Revenue grew by a third at Calvane Pumps.") == []
+
+
+def test_a_numbered_list_is_refused_like_bullets():
+    assert any("bullet" in e for e in errors_of(dict(GOOD_LETTER, paragraphs=["a", "1. Did this\n2. Did that"])))
+    assert any("bullet" in e for e in errors_of(dict(GOOD_LETTER, paragraphs=["a", "1) Did this\n2) Did that"])))
+    ok = read(dict(GOOD_LETTER, paragraphs=["In 2021, I opened Spain.", "Second paragraph, 3. place."]))
+    assert len(ok["paragraphs"]) == 2
+
+
+def test_a_link_the_ai_made_up_is_removed_and_reported(conn, setup):
+    s = setup
+    record, request = start(conn, s, "letter")
+    letter = dict(GOOD_LETTER, paragraphs=[
+        "I presented at the [Lyon Export Forum](https://example.com/export-forum) last year.",  # in the résumé
+        "See [my portfolio](https://invented.example.net/camille) for more.",
+    ])
+    done = tailoring.complete(conn, s["pid"], record["id"], {"letter": letter})
+    content = documents.get(conn, s["pid"], done["letter_document_id"])["content"]
+    assert content["paragraphs"][0]["text"].startswith("I presented at the [Lyon Export Forum](https://example.com/export-forum)")
+    assert content["paragraphs"][1]["text"] == "See my portfolio for more."
+    links = [c for c in done["letter"]["checks"] if c["kind"] == "link"]
+    assert [(c["text"], c["snippet"], c["paragraph"]) for c in links] == [
+        ("https://invented.example.net/camille", "my portfolio", 2),
+    ]
+
+
+def test_recipient_lines_are_bounded():
+    many = dict(GOOD_LETTER, recipient_lines=["Nordvik Pumps"] + ["Line %d" % i for i in range(100000)])
+    errors = errors_of(many)
+    assert errors == ["letter.recipient_lines: at most 6 lines (100001 given)"]
+    twelve = dict(GOOD_LETTER, recipient_lines=["Nordvik Pumps"] * 6 + ["Invented %d" % i for i in range(6)])
+    out = read(twelve)
+    assert len(out["recipient_lines"]) == 6 and len(out["recipient_dropped"]) == 6
+    assert {d["reason"] for d in out["recipient_dropped"]} == {"too_many"}
+
+
+def test_every_list_of_a_letter_answer_is_capped(conn, setup):
+    s = setup
+    record, request = start(conn, s, "letter")
+    long_text = " ".join("Invented%d Company won %d awards." % (i, 100 + i) for i in range(60))
+    letter = dict(
+        GOOD_LETTER,
+        paragraphs=[long_text[:1900], long_text[1900:3800] or "x", "[EMAIL 1] [EMAIL 2] [EMAIL 3] [PHONE 9]"],
+        recipient_lines=["Nordvik Pumps"] + ["Invented %d" % i for i in range(11)],
+    )
+    answer = {"letter": letter, "gaps": ["gap %d" % i for i in range(500)], "changes": ["change %d" % i for i in range(500)]}
+    done = tailoring.complete(conn, s["pid"], record["id"], answer)
+    checks = done["letter"]["checks"]
+    kinds_of = [c["kind"] for c in checks]
+    facts = [k for k in kinds_of if k not in ("placeholder", "link", "recipient", "recipient_contact")]
+    assert len(facts) == letter_tailoring.MAX_CHECKS
+    assert kinds_of.count("recipient") == 11
+    assert len(done["gaps"]) == tailoring.MAX_GAPS and len(done["summary"]["changes"]) == tailoring.MAX_CHANGES
+    assert len(checks) <= letter_tailoring.MAX_CHECKS + letter_tailoring.MAX_LINKS + letter_tailoring.MAX_PLACEHOLDERS + 2 * letter_tailoring.MAX_RECIPIENT_LINES
+
+
+def test_voice_names_are_cleaned_and_counted_once():
+    letters = [{"company": "Calder Valves", "content": {"paragraphs": [
+        {"text": "At Calder Valves I learned a lot. Calder Valves I admire."},
+        {"text": "Dear Ms Rosa Ferreira, thank you."},
+    ]}}]
+    names = letter_tailoring.voice_profile(letters, TRUTH_USER, TRUTH_AD)["names"]
+    assert "Calder Valves I" not in names and names.count("Calder Valves") == 1
+    assert "Rosa Ferreira" in names and "Ms Rosa Ferreira" not in names
+
+
+def test_deleting_the_letter_of_a_both_forgets_its_checks(conn, setup):
+    s = setup
+    record, request = start(conn, s, "both")
+    letter = dict(GOOD_LETTER, paragraphs=["I won 15 awards at Orbis Hydraulics.", "I would welcome an interview."])
+    done = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"], letter=letter))
+    assert done["letter"]["checks"]
+    documents.delete(conn, s["pid"], done["letter_document_id"])
+    kept = tailoring.get(conn, s["pid"], record["id"])
+    assert kept["letter"] is None and kept["letter_document_id"] is None
+    assert kept["summary"]["changes"] == done["summary"]["changes"]  # the résumé's summary stays
+    assert tailoring.removal_counts(conn, s["pid"], s["ad"]["id"]).get("letters", 0) == 0
+
+
+def test_the_worst_case_answer_is_checked_quickly(conn, setup):
+    """A maximum-size letter of made-up names and numbers, a maximum-size ad and voice
+    examples: the check stays far under the 2 s asked for on the slowest Mac (a generous bound
+    here, so a busy test machine does not fail it)."""
+    import random
+    import time
+
+    rng = random.Random(4)
+
+    def made_up(n):
+        out = []
+        while len(" ".join(out)) < n:
+            word = lambda: "".join(rng.choice("bcdfgklmnprstvz") + rng.choice("aeiou") for _ in range(3)).capitalize()
+            out.append("I met %s and %s in 19%02d with %d people." % (word(), word(), rng.randint(0, 99), rng.randint(13, 999)))
+        return " ".join(out)[:n]
+
+    content = {"subject": made_up(190), "greeting": "Dear Mr Berg,", "closing": "Yours sincerely,",
+               "paragraphs": [{"id": "p%d" % i, "text": made_up(2000)} for i in range(letter_tailoring.MAX_PARAGRAPHS)]}
+    user = [made_up(30000), made_up(8000), made_up(2000)]
+    ad = made_up(20000)
+    voice = letter_tailoring.voice_profile(
+        [{"company": "Calder Valves", "content": {"paragraphs": [{"text": made_up(3000)}]}} for _ in range(2)], user, ad
+    )
+    began = time.perf_counter()
+    checks = letter_tailoring.letter_checks(content, user, ad, ["Nordvik Pumps"], voice)
+    took = time.perf_counter() - began
+    assert len(checks) == letter_tailoring.MAX_CHECKS
+    assert took < 2.0, took
+
+
+def test_the_answer_is_read_without_the_lock(conn, setup, monkeypatch):
+    s = setup
+    record, request = start(conn, s, "both")
+    from tailored import db
+
+    held = []
+    real = letter_tailoring.letter_checks
+
+    def spy(*args, **kwargs):
+        held.append(db.LOCK._is_owned())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(letter_tailoring, "letter_checks", spy)
+    done = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"]))
+    assert done["status"] == "done" and held == [False]
+
+
+def test_an_answer_for_a_request_changed_meanwhile_is_refused(conn, setup, monkeypatch):
+    s = setup
+    record, request = start(conn, s, "letter")
+    real = letter_tailoring.letter_checks
+
+    def meanwhile(*args, **kwargs):
+        conn.execute("UPDATE tailorings SET request_json = NULL, status = 'draft' WHERE id = ?", (record["id"],))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(letter_tailoring, "letter_checks", meanwhile)
+    with pytest.raises(TailoringError) as exc:
+        tailoring.complete(conn, s["pid"], record["id"], {"letter": GOOD_LETTER})
+    assert exc.value.code == "not_pending"
+    assert len(documents.list_all(conn, s["pid"], "letter")) == 3  # nothing saved
+
+
+def test_a_version_8_database_with_a_waiting_tailoring_migrates_and_completes(data_dir, monkeypatch):
+    """A real database made by the code before letters (version 8): one finished résumé
+    tailoring, one waiting for its pasted answer. It migrates, and the waiting one completes."""
+    import shutil
+
+    from tailored import api as api_module
+    from tailored import db
+    from tailored.ai import proposals
+
+    shutil.copyfile(str(Path(__file__).resolve().parent / "fixtures" / "v8_waiting_tailoring.db"), str(data_dir / "app.db"))
+    conn = db.open_db()
+    latest = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"))
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
+    assert (data_dir / "app.db.bak-8").exists()
+    monkeypatch.setattr(api_module, "system_language", lambda: "en")
+    api = api_module.Api(conn)
+    api._ai_cache = {"mode": "copy_paste", "claude": {}, "can_connect": False}
+    pid = conn.execute("SELECT id FROM profiles").fetchone()[0]
+    assert api.profile_open(pid)["ok"]
+    finished = conn.execute("SELECT id FROM tailorings WHERE status = 'done'").fetchone()[0]
+    old = api.tailoring_get(finished)["data"]
+    assert old["choice"] == "resume" and old["letter"] is None and old["letter_document_id"] is None
+    assert api.tailoring_for_document(old["result_document_id"])["data"]["id"] == finished
+    waiting = conn.execute("SELECT id, proposal_id FROM tailorings WHERE status = 'waiting'").fetchone()
+    payload = proposals.get(conn, waiting["proposal_id"])["request"]
+    body = {"resume": json.loads(payload["resume"]), "gaps": ["SAP is asked for."], "changes": ["Aimed at export."]}
+    assert api.ai_submit_answer(waiting["proposal_id"], "```json\n%s\n```" % json.dumps(body))["ok"]
+    done = api.tailoring_complete(waiting["id"], waiting["proposal_id"])
+    assert done["ok"], done
+    done = done["data"]
+    assert done["status"] == "done" and done["choice"] == "resume" and "made" not in done
+    assert documents.get(conn, pid, done["result_document_id"])["company"] == "Orvane Systems"
+    kinds = [r[0] for r in conn.execute("SELECT kind FROM events WHERE profile_id = ?", (pid,))]
+    assert kinds.count("resume_tailored") == 2
+    conn.close()

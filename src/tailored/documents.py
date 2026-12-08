@@ -394,6 +394,22 @@ def delete(conn: sqlite3.Connection, profile_id: str, document_id: str) -> None:
                 # Write a cover letter: a tailoring that made a résumé and a letter keeps the
                 # one that stays (with its facts to check) and forgets the one deleted; one
                 # that made only this letter goes with it, as a résumé's does.
+                for kept in conn.execute(
+                    "SELECT id, summary_json FROM tailorings WHERE profile_id = ? AND letter_document_id = ? "
+                    "AND result_document_id IS NOT NULL",
+                    (profile_id, document_id),
+                ).fetchall():
+                    # The letter's facts to check go with it; the résumé's stay.
+                    try:
+                        summary = json.loads(kept["summary_json"] or "null")
+                    except ValueError:
+                        summary = None
+                    if isinstance(summary, dict) and "letter" in summary:
+                        summary.pop("letter")
+                        conn.execute(
+                            "UPDATE tailorings SET summary_json = ? WHERE id = ? AND profile_id = ?",
+                            (json.dumps(summary, ensure_ascii=False), kept["id"], profile_id),
+                        )
                 conn.execute(
                     "UPDATE tailorings SET letter_document_id = NULL WHERE profile_id = ? AND letter_document_id = ? "
                     "AND result_document_id IS NOT NULL",

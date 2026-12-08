@@ -675,19 +675,19 @@ def choice_of(inputs: Any) -> str:
 
 
 def default_choice(conn: sqlite3.Connection, profile_id: str) -> str:
-    """What "What do you want?" starts on: "both" when the profile has a letter or has never
-    tailored, otherwise the choice of its last tailoring (an older one, without a choice, was
-    a résumé)."""
+    """What "What do you want?" starts on: the remembered choice (that of the last tailoring;
+    an older one, without a choice, was a résumé); with none, "both" when the profile has a
+    letter, else "resume"."""
     with db.LOCK:
         letter = conn.execute(
             "SELECT 1 FROM documents WHERE profile_id = ? AND kind = 'letter' LIMIT 1", (profile_id,)
         ).fetchone()
         last = conn.execute(
-            "SELECT inputs_json FROM tailorings WHERE profile_id = ? ORDER BY created_at DESC LIMIT 1", (profile_id,)
+            "SELECT inputs_json FROM tailorings WHERE profile_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1", (profile_id,)
         ).fetchone()
-    if letter is not None or last is None:
-        return "both"
-    return choice_of(_loads(last["inputs_json"], {}))
+    if last is not None:
+        return choice_of(_loads(last["inputs_json"], {}))
+    return "both" if letter is not None else "resume"
 
 
 def _prompt_version(choice: str) -> str:
@@ -1038,8 +1038,9 @@ def forget_proposals_of_ad(conn: sqlite3.Connection, profile_id: str, job_ad_id:
 
 def removal_counts(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) -> Dict[str, int]:
     """What removing a job ad takes with it: its finished tailorings (with their facts to
-    check) and its unfinished ones. The résumés and letters they made stay; "letters" (only
-    when there is one) says how many letters, whose facts to check are counted too."""
+    check) and its unfinished ones. The résumés and letters they made stay; "letters" and
+    "letter_checks" (only when there is a letter) say how many letters lose their link to the
+    ad and their facts to check ("checks" stays the résumés')."""
     with db.LOCK:
         rows = conn.execute(
             "SELECT status, checks_json, summary_json, letter_document_id FROM tailorings "
@@ -1051,7 +1052,7 @@ def removal_counts(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) ->
     for row in done:
         items = _loads(row["checks_json"], [])
         checks += len(items) if isinstance(items, list) else 0
-    letters = 0
+    letters = letter_checks = 0
     for row in rows:
         if not row["letter_document_id"]:
             continue
@@ -1059,10 +1060,11 @@ def removal_counts(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) ->
         summary = _loads(row["summary_json"], {})
         letter = summary.get("letter") if isinstance(summary, dict) else None
         items = letter.get("checks") if isinstance(letter, dict) else None
-        checks += len(items) if isinstance(items, list) and row["status"] == "done" else 0
+        letter_checks += len(items) if isinstance(items, list) else 0
     out = {"finished": len(done), "checks": checks, "unfinished": len(rows) - len(done)}
     if letters:
         out["letters"] = letters
+        out["letter_checks"] = letter_checks
     return out
 
 
@@ -1218,7 +1220,9 @@ def _letter_part(stored: Dict[str, Any], answer: Dict[str, Any], literals: Seque
     if errors:
         raise TailoringError("bad_answer", "The letter is not valid: " + "; ".join(errors[:5]), ["letter." + e for e in errors])
     user_sources = source_texts(stored["base"], stored.get("sources", [])) + list(snap.get("typed", []))
+    links = letter_tailoring.strip_links(content, user_sources + [snap["ad_text"]])
     checks = letter_tailoring.letter_checks(content, user_sources, snap["ad_text"], snap.get("employer", []), snap.get("voice", {}))
+    checks += links
     checks += letter_tailoring.placeholder_checks(parts["placeholders"], content)
     checks += letter_tailoring.recipient_checks(parts["recipient_dropped"])
     order = {"paragraphs.%s.text" % p["id"]: i + 1 for i, p in enumerate(content["paragraphs"])}
@@ -1254,22 +1258,13 @@ def _merged(old: Sequence[str], new: Sequence[str], limit: int) -> List[str]:
     return out[:limit]
 
 
-def _complete_parts(
-    conn: sqlite3.Connection, profile_id: str, row: Any, stored: Dict[str, Any], answer: Any
-) -> Dict[str, Any]:
-    """``complete`` for "Cover letter" and "Both" (under db.LOCK). Each part still asked for
-    is read on its own: a valid part is saved even when the other is not; the tailoring then
-    stays open ("failed", with the other part's problems) and the next request asks only for
-    that part. When no part can be used, nothing is saved and bad_answer is raised."""
-    tailoring_id = row["id"]
+def _read_parts(row: Any, stored: Dict[str, Any], answer: Any, ad: Dict[str, Any]) -> Dict[str, Any]:
+    """The parts of an answer for "Cover letter" and "Both", read and checked (no database:
+    this runs without db.LOCK). Each part still asked for is read on its own."""
     choice = choice_of(_loads(row["inputs_json"], {}))
     pending = _pending(row, choice) or list(letter_tailoring.parts_of(choice))
     data = answer if isinstance(answer, dict) else {}
     literals = sent_literals(stored.get("payload"), stored["mapping"])
-    try:
-        ad = job_ads.get(conn, profile_id, row["job_ad_id"])
-    except JobAdError:
-        raise TailoringError("not_found", "Job ad not found")
     made: Dict[str, Dict[str, Any]] = {}
     failed: Dict[str, TailoringError] = {}
     if "resume" in pending:
@@ -1282,6 +1277,19 @@ def _complete_parts(
             made["letter"] = _letter_part(stored, data, literals, ad)
         except TailoringError as exc:
             failed["letter"] = exc
+    return {"made": made, "failed": failed, "data": data, "literals": literals}
+
+
+def _complete_parts(
+    conn: sqlite3.Connection, profile_id: str, row: Any, stored: Dict[str, Any], ad: Dict[str, Any],
+    read: Dict[str, Any],
+) -> Dict[str, Any]:
+    """``complete`` for "Cover letter" and "Both" (under db.LOCK), with the parts already read
+    by ``_read_parts``: a valid part is saved even when the other is not; the tailoring then
+    stays open ("failed", with the other part's problems) and the next request asks only for
+    that part. When no part can be used, nothing is saved and bad_answer is raised."""
+    tailoring_id = row["id"]
+    made, failed, data, literals = read["made"], read["failed"], read["data"], read["literals"]
     errors = [line for exc in failed.values() for line in (exc.errors or [str(exc)])]
     if not made:
         conn.execute(
@@ -1355,32 +1363,55 @@ def _complete_parts(
 
 def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answer: Any) -> Dict[str, Any]:
     """Use the answer: a new document, its gaps, the facts to check, a summary. Completing a
-    finished tailoring returns it unchanged (no second document)."""
-    with db.LOCK:  # re-entrant: two completions of one tailoring run one after the other
+    finished tailoring returns it unchanged (no second document). The record returned has
+    "made": the parts saved by this call ([] when it was already finished).
+
+    The answer is read and checked (the slow part) without db.LOCK: the row is read under it
+    before, and read again under it before anything is written. A tailoring finished in the
+    meantime is returned unchanged; one whose request changed in the meantime is refused
+    (not_pending), as its answer is no longer the one asked for."""
+    with db.LOCK:
         row = _fetch(conn, profile_id, tailoring_id)
         if row["status"] == "done":
-            return _record(conn, row)
+            return dict(_record(conn, row), made=[])
         stored = _loads(row["request_json"], None)
         if stored is None:
             raise TailoringError("not_pending", "The request was not made yet")
-        if choice_of(_loads(row["inputs_json"], {})) != "resume":
-            return _complete_parts(conn, profile_id, row, stored, answer)  # a cover letter, or both
+        try:
+            ad: Optional[Dict[str, Any]] = job_ads.get(conn, profile_id, row["job_ad_id"])
+        except JobAdError:
+            ad = None
+    resume_only = choice_of(_loads(row["inputs_json"], {})) == "resume"
+    if not resume_only and ad is None:
+        raise TailoringError("not_found", "Job ad not found")
+    # Without the lock: nothing below reads or writes the database until the next "with".
+    if resume_only:
         literals = sent_literals(stored.get("payload"), stored["mapping"])
         try:
-            part = _resume_part(stored, answer, literals)
+            part: Any = _resume_part(stored, answer, literals)
         except TailoringError as exc:
+            part = exc
+    else:
+        read = _read_parts(row, stored, answer, ad or {})
+    with db.LOCK:  # re-entrant: two completions of one tailoring write one after the other
+        now = _fetch(conn, profile_id, tailoring_id)
+        if now["status"] == "done":
+            return dict(_record(conn, now), made=[])
+        if now["request_json"] != row["request_json"] or now["inputs_json"] != row["inputs_json"]:
+            raise TailoringError("not_pending", "This answer is for an older request")
+        if not resume_only:
+            return _complete_parts(conn, profile_id, now, stored, ad or {}, read)  # a cover letter, or both
+        if isinstance(part, TailoringError):
             conn.execute(
                 "UPDATE tailorings SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
-                ("\n".join(exc.errors or [str(exc)]), _now(), tailoring_id, profile_id),
+                ("\n".join(part.errors or [str(part)]), _now(), tailoring_id, profile_id),
             )
-            raise
+            raise part
         tailored = part["content"]
         checks = part["checks"]
         gaps = _lines(answer.get("gaps"), MAX_GAPS, stored["mapping"], literals)
         changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"], literals)
-        try:
-            ad = job_ads.get(conn, profile_id, row["job_ad_id"])
-        except JobAdError:
+        if ad is None:
             raise TailoringError("not_found", "Job ad not found")
         try:
             doc = documents.create(
@@ -1407,7 +1438,7 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
             raise
         # Analytics: the job ad's application, a draft (never fails the tailoring)
         applications.record_tailoring(conn, profile_id, ad, doc["id"])
-        return get(conn, profile_id, tailoring_id)
+        return dict(get(conn, profile_id, tailoring_id), made=["resume"])
 
 
 def list_open(conn: sqlite3.Connection, profile_id: str) -> List[Dict[str, Any]]:

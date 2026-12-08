@@ -21,6 +21,7 @@ letter or both (``CHOICES``), and this module is its letter part.
 """
 from __future__ import annotations
 
+import collections
 import copy
 import difflib
 import re
@@ -48,6 +49,10 @@ DEFAULT_LENGTH = "standard"
 MIN_PARAGRAPHS = 2
 MAX_PARAGRAPHS = 6
 MAX_RECIPIENT_LINES = 6
+# An answer with more recipient lines than this is refused (bad_answer); up to it, the lines
+# past MAX_RECIPIENT_LINES are left out and listed (so at most 12 items "left out").
+MAX_RECIPIENT_ANSWER_LINES = 2 * MAX_RECIPIENT_LINES
+MAX_PLACEHOLDERS = 20  # changed contact placeholders listed, at most
 MAX_HOOK = 300
 MAX_VOICE = 2
 MAX_VOICE_CHARS = 3000  # characters of one voice example sent
@@ -154,7 +159,7 @@ def clean_letter_inputs(inputs: Dict[str, Any], error: Any) -> Dict[str, Any]:
     choice = inputs.get("choice", "resume")
     if choice is None:
         choice = "resume"
-    if choice not in CHOICES:
+    if not isinstance(choice, str) or choice not in CHOICES:
         raise error("bad_request", "Choose a résumé, a cover letter or both")
     if choice == "resume":
         return {}
@@ -167,11 +172,11 @@ def clean_letter_inputs(inputs: Dict[str, Any], error: Any) -> Dict[str, Any]:
         raise error("too_long", "hook can be at most %d characters" % MAX_HOOK)
     out["hook"] = hook
     length = inputs.get("length") or DEFAULT_LENGTH
-    if length not in LENGTHS:
+    if not isinstance(length, str) or length not in LENGTHS:
         raise error("bad_request", "Unknown length of letter")
     out["length"] = length
     language = inputs.get("letter_language") or ""
-    if language not in content_model.LANGUAGES and language != "":
+    if not isinstance(language, str) or (language not in content_model.LANGUAGES and language != ""):
         raise error("bad_request", "The letter is written in English or French")
     out["letter_language"] = language
     base = inputs.get("base_letter_id")
@@ -185,6 +190,10 @@ def clean_letter_inputs(inputs: Dict[str, Any], error: Any) -> Dict[str, Any]:
         raise error("bad_request", "voice_ids must be a list of document ids")
     if len(set(voice)) != len(voice) or len(voice) > MAX_VOICE:
         raise error("bad_request", "Choose at most %d different letters as examples" % MAX_VOICE)
+    if out["base_letter_id"] and out["base_letter_id"] in voice:
+        # The base letter gives the layout and sender and its text is never sent: it cannot also
+        # be an example of tone (whose paragraphs are sent).
+        raise error("bad_request", "The letter chosen for the layout cannot also be an example of tone")
     out["voice_ids"] = list(voice)
     return out
 
@@ -279,7 +288,7 @@ def ordered(payload: Dict[str, Any], keys: Sequence[str]) -> Dict[str, Any]:
 
 _HTML_RE = re.compile(r"<\s*/?\s*[A-Za-z][A-Za-z0-9]*(?:\s[^<>]*)?/?\s*>")
 _HEADING_RE = re.compile(r"(?m)^\s{0,3}#{1,6}\s")
-_LIST_RE = re.compile(r"(?m)^\s*(?:[-•–]|\*(?!\*))\s+\S")
+_LIST_RE = re.compile(r"(?m)^\s*(?:[-•–]|\*(?!\*)|\d{1,2}[.)]|[a-z][)])\s+\S")
 IGNORED_KEYS = ("sender", "name", "date", "place_date", "place", "signature", "contacts", "address")
 
 
@@ -381,6 +390,12 @@ def read_letter(
     if not isinstance(raw_lines, list):
         errors.append(_err("letter.recipient_lines", "expected a list"))
         raw_lines = []
+    if len(raw_lines) > MAX_RECIPIENT_ANSWER_LINES:
+        errors.append(_err(
+            "letter.recipient_lines",
+            "at most %d lines (%d given)" % (MAX_RECIPIENT_LINES, len(raw_lines)),
+        ))
+        raw_lines = []
     for i, item in enumerate(raw_lines):
         if not isinstance(item, str):
             errors.append(_err("letter.recipient_lines[%d]" % i, "expected a string"))
@@ -396,7 +411,7 @@ def read_letter(
     for p in out_paragraphs:
         fields["paragraphs.%s.text" % p["id"]] = p["text"]
     restored, altered = restore_contacts(fields, mapping, literals)
-    placeholders = [{"path": a["path"], "text": a["text"]} for a in altered]
+    placeholders = [{"path": a["path"], "text": a["text"]} for a in altered][:MAX_PLACEHOLDERS]
 
     kept_lines: List[str] = []
     dropped: List[Dict[str, str]] = []
@@ -446,16 +461,42 @@ def long_date(day: date, language: str) -> str:
     return "%d %s %d" % (day.day, _MONTHS["en"][day.month - 1], day.year)
 
 
+_STREET_WORDS = frozenset({
+    "rue", "avenue", "av", "ave", "boulevard", "bd", "blvd", "impasse", "chemin", "allée", "allee", "place",
+    "quai", "route", "cours", "passage", "square", "sentier", "lieu-dit", "résidence", "residence", "bâtiment",
+    "batiment", "street", "st", "road", "rd", "lane", "ln", "drive", "dr", "way", "court", "ct", "terrace",
+    "close", "crescent", "highway", "strasse", "straße", "weg", "platz", "via", "calle", "piazza",
+})
+_COUNTRIES = frozenset({
+    "france", "suisse", "switzerland", "schweiz", "belgique", "belgium", "luxembourg", "allemagne", "germany",
+    "deutschland", "espagne", "spain", "españa", "italie", "italy", "italia", "portugal", "royaume-uni",
+    "united kingdom", "uk", "england", "angleterre", "ireland", "irlande", "pays-bas", "netherlands", "sweden",
+    "suède", "suede", "norway", "norvège", "denmark", "danemark", "austria", "autriche", "monaco", "canada",
+    "usa", "united states", "états-unis", "etats-unis", "maroc", "morocco", "tunisie", "algérie", "sénégal",
+})
+_HOUSE_NUMBER = re.compile(r"^\d{1,3}(?:\s?(?:bis|ter|[a-z]))?\b", re.IGNORECASE)
+
+
+def _street_like(part: str) -> bool:
+    words = [w.strip(".").casefold() for w in part.split()]
+    return any(w in _STREET_WORDS for w in words) or bool(_HOUSE_NUMBER.match(part.strip()))
+
+
 def sender_city(sender: Dict[str, Any]) -> str:
+    """The town of the sender's "city" contact: the last comma-separated part that is neither
+    street-like nor a country, without its postcode ("12 rue des Lilas, 69003 Lyon" -> "Lyon",
+    "Lyon, France" -> "Lyon"); "" when nothing usable remains."""
     for contact in sender.get("contacts", []):
-        if contact.get("type") == "city":
-            label = str(contact.get("label") or "").strip()
-            city = label.split(",")[0].strip()
-            if city and not any(c.isdigit() for c in city):
-                return city
-            if city:  # "75011 Paris": the words without a digit
-                words = [w for w in city.split() if not any(c.isdigit() for c in w)]
-                return " ".join(words)
+        if contact.get("type") != "city":
+            continue
+        label = str(contact.get("label") or "")
+        for part in reversed([p.strip() for p in label.split(",") if p.strip()]):
+            if _street_like(part) or part.casefold() in _COUNTRIES:
+                continue
+            town = " ".join(w for w in part.split() if not any(c.isdigit() for c in w)).strip()
+            if town and town.casefold() not in _COUNTRIES:
+                return town[: letter_content.MAX_TITLE]
+        return ""
     return ""
 
 
@@ -564,6 +605,17 @@ def _generic(name: str) -> bool:
     return bool(words) and all(w in GENERIC_WORDS for w in words)
 
 
+def cleaned(name: str) -> str:
+    """A name without the titles and pronouns caught with it ("Mr Berg" -> "Berg",
+    "Harbourline Logistics I" -> "Harbourline Logistics")."""
+    tokens = name.split()
+    while tokens and _generic(tokens[0]):
+        tokens = tokens[1:]
+    while tokens and _generic(tokens[-1]):
+        tokens = tokens[:-1]
+    return " ".join(tokens).strip(" ,.;:")
+
+
 def voice_profile(
     letters: Sequence[Dict[str, Any]], user_sources: Sequence[str], ad_text: str
 ) -> Dict[str, Any]:
@@ -587,7 +639,7 @@ def voice_profile(
                 if len(words) >= COPY_MIN_WORDS:
                     out_sentences.append(words)
         for name in candidates:
-            name = name.strip()
+            name = cleaned(name.strip())  # "Calder Valves I" is "Calder Valves"
             if len(name) < 2 or _generic(name) or user.has_phrase(name) or ad.has_phrase(name):
                 continue
             found.setdefault(_norm(name), name)
@@ -606,6 +658,27 @@ def _short(sentence: str, limit: int = 240) -> str:
     return sentence if len(sentence) <= limit else sentence[: limit - 1].rsplit(" ", 1)[0] + "…"
 
 
+# Second person: a clause about the employer or the job ("Your ad asks for...", "votre équipe").
+SECOND_PERSON = frozenset({"you", "your", "yours", "vous", "votre", "vos"})
+_CLAUSE_SPLIT = re.compile(r"\s*;\s*|:\s+|\s+[—–]\s+")
+_LOWER_WORD = re.compile(r"(?<![\w'’])[a-zà-ÿœæ][\w'’-]*")
+MAX_CHECKS = 40  # facts to check of one letter, at most (recipient lines left out come on top)
+
+
+def clauses(sentence: str) -> List[str]:
+    """A sentence cut at ";", ":" and dashes: "Your ad asks for 10 years; I bring six." is two."""
+    return [c.strip() for c in _CLAUSE_SPLIT.split(sentence) if c and c.strip()]
+
+
+def _ordinary_words(texts: Sequence[str]) -> set:
+    """Words written in lower case somewhere ("revenue"), and number words ("ten"): at the
+    start of a clause their capital is the sentence's, not a name's."""
+    out = set(truth_check.NUMBER_WORDS)
+    for text in texts:
+        out.update(truth_check.fold(m.group(0)) for m in _LOWER_WORD.finditer(truth_check.strip_markup(text or "")))
+    return out
+
+
 def letter_checks(
     content: Dict[str, Any],
     user_sources: Sequence[str],
@@ -615,78 +688,140 @@ def letter_checks(
 ) -> List[Dict[str, str]]:
     """Facts of the letter to check, each with its path, kind and the sentence it sits in.
 
-    Kinds: those of the résumé check (number, year, name, fact, language) for what the user's
-    material does not hold; "from_ad" for a fact only the job ad holds, written in a sentence
-    about the person (with I, my, we, je, mon...); "other_letter" for a name taken from a voice
-    example; "copied" for a sentence copied nearly whole from one. A fact the ad holds in a
-    sentence about the employer (no first person), and the employer's name and the role from
-    the ad, are fine. Generic words of a greeting ("Hiring Team", "Madame, Monsieur") are not
-    facts. Never blocks; nothing is removed."""
+    The letter is read clause by clause (a sentence cut at ";", ":" and dashes). Kinds:
+    - those of the résumé check (number, year, name, fact, language) for what neither the
+      user's material nor the job ad holds;
+    - "from_ad" for a fact only the ad holds, in a clause about the user. A clause is about the
+      employer (the ad's facts are fine there) only when it names the employer or the role, or
+      speaks to the reader (your, vous, votre); any other clause, a fragment ("SAP expert, ten
+      years in the trade") or a sentence starting with a verb included, is about the user;
+    - "language_name" for a language named in a clause about the user ("Je parle allemand") that
+      the user's material does not hold;
+    - "other_letter" for a name taken from a voice example, "copied" for a sentence copied
+      nearly whole from one.
+    Generic words of a greeting ("Hiring Team", "Madame, Monsieur"), and a clause's first word
+    when it is an ordinary word ("Revenue grew", "Ten years"), are not names. At most
+    MAX_CHECKS items. Never blocks; nothing is removed."""
     out: List[Dict[str, str]] = []
     seen = set()
     employer_keys = [_norm(e) for e in employer if e and _norm(e)]
-    voice_names = [(n, _norm(n)) for n in voice.get("names", [])]
-    voice_sentences = voice.get("sentences", [])
+    voice_names = [(n, _norm(n)) for n in voice.get("names", []) if _norm(n)]
+    shown_voice = {key: name for name, key in voice_names}
+    # One pattern for every voice name (longest first), instead of one search per name.
+    voice_re = re.compile(
+        r"(?<!\w)(?:%s)(?!\w)" % "|".join(re.escape(k) for k in sorted(shown_voice, key=len, reverse=True))
+    ) if shown_voice else None
+    voice_sentences = [(other, collections.Counter(other)) for other in voice.get("sentences", [])]
+    fields = letter_fields_to_check(content)
+    # Built once for the whole letter; every clause is checked against these.
+    user = truth_check.Sources(user_sources)
+    ad = truth_check.Sources([ad_text] + list(employer))
+    ordinary = _ordinary_words(list(user_sources) + [ad_text] + [text for _, text in fields])
 
     def add(path: str, text: str, kind: str, sentence: str) -> None:
         key = (path, _norm(text) or text.casefold())
-        if key in seen:
+        if key in seen or len(out) >= MAX_CHECKS:
             return
         seen.add(key)
         out.append({"path": path, "text": text, "kind": kind, "snippet": _short(sentence)})
 
-    user = truth_check.Sources(user_sources)
-    ad = truth_check.Sources([ad_text] + list(employer))
+    def from_voice(key: str) -> bool:
+        return bool(key) and voice_re is not None and voice_re.search(key) is not None
 
-    def cleaned(name: str) -> str:
-        """A name without the titles and pronouns caught with it ("Mr Berg" -> "Berg",
-        "Harbourline Logistics I" -> "Harbourline Logistics")."""
-        tokens = name.split()
-        while tokens and _generic(tokens[0]):
-            tokens = tokens[1:]
-        while tokens and _generic(tokens[-1]):
-            tokens = tokens[:-1]
-        return " ".join(tokens).strip(" ,.;:")
+    def copied(words: List[str]) -> bool:
+        counts = collections.Counter(words)
+        for other, other_counts in voice_sentences:
+            total = len(words) + len(other)
+            # The ratio is at most 2 x (words in common) / (both lengths): skip the sure misses.
+            if 2 * sum((counts & other_counts).values()) < COPY_RATIO * total:
+                continue
+            if difflib.SequenceMatcher(None, words, other, autojunk=False).ratio() >= COPY_RATIO:
+                return True
+        return False
 
-    for path, field in letter_fields_to_check(content):
+    for path, field in fields:
+        if len(out) >= MAX_CHECKS:
+            break  # full: the rest would not be shown
         for sentence in sentences(field):
-            plain = truth_check.strip_markup(sentence)
-            items = truth_check.check_fields([(path, sentence, sentence)], user_sources, LETTER_OPENERS)
-            in_ad = truth_check.check_fields([(path, sentence, sentence)], [ad_text] + list(employer), LETTER_OPENERS)
-            not_in_ad = {(i["kind"], _norm(i["text"])) for i in in_ad}
-            about_person = bool(set(_words(plain)) & FIRST_PERSON)
-            folded = _norm(plain)
-            for item in items:
-                if item["kind"] == "name":
-                    name = cleaned(item["text"])
-                    if not name or user.has_phrase(name):
-                        continue
-                    if name != item["text"]:
-                        item = dict(item, text=name)
-                        if ad.has_phrase(name):
-                            if not about_person or any(_norm(name) in e for e in employer_keys):
-                                continue
-                            add(path, name, "from_ad", sentence)
+            if len(out) >= MAX_CHECKS:
+                break
+            for clause in clauses(sentence):
+                plain = truth_check.strip_markup(clause)
+                word_list = _words(plain)
+                words = set(word_list)
+                folded = " ".join(word_list)
+                # The greeting and the closing speak to the reader ("Dear Mr Berg").
+                about_employer = path in ("greeting", "closing") or bool(words & SECOND_PERSON) or any(
+                    re.search(r"(?<!\w)%s(?!\w)" % re.escape(k), folded) for k in employer_keys
+                )
+                first = word_list[0] if word_list else ""
+                items = truth_check.check_fields([(path, clause, clause)], user, LETTER_OPENERS)
+                in_ad = truth_check.check_fields([(path, clause, clause)], ad, LETTER_OPENERS)
+                not_in_ad = {_norm(i["text"]) for i in in_ad}  # whatever the kind it was found as
+                for item in items:
+                    text, kind = item["text"], item["kind"]
+                    if kind == "name":
+                        text = cleaned(text)
+                        if not text or user.has_phrase(text):
                             continue
-                key = _norm(item["text"])
-                if any(v and (v == key or re.search(r"(?<!\w)%s(?!\w)" % re.escape(v), key)) for _, v in voice_names):
-                    add(path, item["text"], "other_letter", sentence)
-                    continue
-                if (item["kind"], key) not in not_in_ad:  # the ad holds it
-                    if not about_person or any(key and key in e for e in employer_keys):
+                        key = _norm(text)
+                        if key == first and " " not in key and key in ordinary and not text.isupper():
+                            continue  # "Revenue grew...", "Ten years...": the sentence's capital
+                        held_by_ad = ad.has_phrase(text)
+                    else:
+                        key = _norm(text)
+                        held_by_ad = key not in not_in_ad
+                    if from_voice(key):
+                        add(path, text, "other_letter", sentence)
                         continue
-                    add(path, item["text"], "from_ad", sentence)
-                    continue
-                add(path, item["text"], item["kind"], sentence)
-            for name, key in voice_names:
-                if key and re.search(r"(?<!\w)%s(?!\w)" % re.escape(key), folded):
-                    add(path, name, "other_letter", sentence)
-            words = _words(plain)
-            if len(words) >= COPY_MIN_WORDS:
-                for other in voice_sentences:
-                    if difflib.SequenceMatcher(None, words, other, autojunk=False).ratio() >= COPY_RATIO:
-                        add(path, " ".join(plain.split()[:8]) + "…", "copied", sentence)
-                        break
+                    if held_by_ad:
+                        if about_employer or any(key and key in e for e in employer_keys):
+                            continue
+                        add(path, text, "from_ad", sentence)
+                        continue
+                    add(path, text, kind, sentence)
+                if not about_employer:
+                    for word in sorted(words & truth_check.LANGUAGES):
+                        if word in user.words:
+                            continue
+                        match = re.search(r"(?i)(?<!\w)%s(?!\w)" % re.escape(word), plain)
+                        add(path, match.group(0) if match else word, "language_name", sentence)
+                if voice_re is not None:
+                    for match in voice_re.finditer(folded):
+                        add(path, shown_voice[match.group(0)], "other_letter", sentence)
+            plain_sentence = truth_check.strip_markup(sentence)
+            sentence_words = _words(plain_sentence)
+            if len(sentence_words) >= COPY_MIN_WORDS and copied(sentence_words):
+                add(path, " ".join(plain_sentence.split()[:8]) + "…", "copied", sentence)
+    return out
+
+
+_LINK_RE = re.compile(r"\[([^\]\n]*)\]\(([^)\s]*)\)")
+MAX_LINKS = 10  # links removed and listed, at most (more are removed all the same)
+
+
+def strip_links(content: Dict[str, Any], known: Sequence[str]) -> List[Dict[str, str]]:
+    """Links the AI wrote ("[label](https://...)") whose address is neither in the user's
+    material nor in the ad: replaced by their label in ``content`` (changed in place), and
+    returned as facts to check (kind "link", at most MAX_LINKS)."""
+    known_text = "\n".join(known)
+    out: List[Dict[str, str]] = []
+
+    def strip(path: str, text: str) -> str:
+        def one(match: Any) -> str:
+            label, url = match.group(1), match.group(2)
+            if url and url.rstrip("/") in known_text:
+                return match.group(0)
+            if len(out) < MAX_LINKS:
+                out.append({"path": path, "text": url or label, "kind": "link", "snippet": _short(label or url)})
+            return label
+        return _LINK_RE.sub(one, text)
+
+    for key in ("subject", "greeting", "closing"):
+        if content.get(key):
+            content[key] = strip(key, content[key])
+    for p in content.get("paragraphs", []):
+        p["text"] = strip("paragraphs.%s.text" % p["id"], p.get("text", ""))
     return out
 
 

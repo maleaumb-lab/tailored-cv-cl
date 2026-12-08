@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 _NUMBER_WORDS = {
     "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
@@ -47,6 +47,8 @@ _LEVELS = {
     "natif", "native", "maternelle", "intermediate", "intermediaire", "beginner", "debutant",
     "advanced", "avance", "professional", "professionnel", "proficiency", "notions", "basic",
     "conversational", "elementary", "upper",
+    # the usual French and English level words of a letter's prose too
+    "couramment", "fluently", "maitrise", "scolaire", "operationnel", "operational",
 }
 _CONNECTORS = {"of", "de", "du", "des", "la", "le", "for", "&", "y", "di", "van", "von", "der"}
 _NOT_NAMES = {"I"}  # capitalised, but never a fact
@@ -104,6 +106,7 @@ class _Sources:
         self.contexts = [_with_digits(_fold(_strip_markup(c)), source_words) for c in contexts if c]
         self.text = "\n".join(self.contexts)
         self.words = set(_WORD_RE.findall(self.text))
+        self._phrases: Dict[str, bool] = {}
         self.numbers: Dict[str, List[Tuple[bool, set]]] = {}
         for context in self.contexts:
             for _, value, percent, magnitude, end in _numbers(context):
@@ -115,7 +118,20 @@ class _Sources:
 
     def has_phrase(self, phrase: str) -> bool:
         folded = _fold(phrase)
-        return bool(folded) and re.search(r"(?<!\w)%s(?!\w)" % re.escape(folded), self.text) is not None
+        if not folded or folded not in self.text:  # a plain search first: most names are not there
+            return False
+        found = self._phrases.get(folded)
+        if found is None:
+            # The phrase first (a literal start the regex engine finds fast), then the word
+            # boundary before it by hand: a look-behind first is tried at every position.
+            found = False
+            for match in re.finditer(r"%s(?!\w)" % re.escape(folded), self.text):
+                at = match.start()
+                if at == 0 or not re.match(r"\w", self.text[at - 1]):
+                    found = True
+                    break
+            self._phrases[folded] = found
+        return found
 
     def number_problem(self, value: str, percent: bool, magnitude: Optional[str]) -> bool:
         found = self.numbers.get(value)
@@ -239,7 +255,7 @@ def _names(text: str, openers: frozenset = frozenset()) -> Iterator[str]:
 
 
 def check_fields(
-    fields: Iterable[Tuple[str, str, str]], sources: Sequence[str], openers: frozenset = frozenset()
+    fields: Iterable[Tuple[str, str, str]], sources: Any, openers: frozenset = frozenset()
 ) -> List[Dict[str, str]]:
     """Facts of the tailored text that the sources do not hold, each with where it is.
 
@@ -252,8 +268,10 @@ def check_fields(
     - a year moved from one job to another passes (so does a figure moved between bullets);
     - tool names written in lower case ("excel", "sap") are not checked;
     - a claim built only from words that are in the sources is not caught.
-    A placeholder the AI altered is added by ``complete`` (kind "placeholder")."""
-    src = _Sources(sources)
+    A placeholder the AI altered is added by ``complete`` (kind "placeholder").
+    ``sources``: the texts, or a ``Sources`` already built from them (the letter's check calls
+    this once per clause and builds its sources once)."""
+    src = sources if isinstance(sources, _Sources) else _Sources(sources)
     out: List[Dict[str, str]] = []
     seen = set()
 
@@ -295,6 +313,8 @@ names = _names
 snippet = _snippet
 strip_markup = _strip_markup
 WORD_RE = _WORD_RE
+LANGUAGES = frozenset(_LANGUAGES)
+NUMBER_WORDS = frozenset(_NUMBER_WORDS)
 
 
 def fold(text: str) -> str:

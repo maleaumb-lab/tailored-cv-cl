@@ -36,10 +36,11 @@ def pasted(body):
 def test_choices_offer_the_letters_and_a_default(api):
     profile, base = open_new(api)
     data = ok(api.tailor_choices())
-    assert data["letters"] == [] and data["default_choice"] == "both"
+    assert data["letters"] == [] and data["default_choice"] == "resume"  # no letter, nothing remembered
     letter = documents.create(api._conn, profile["id"], "letter", "Calder letter", "en", voice_letter())
     data = ok(api.tailor_choices())
     assert [d["id"] for d in data["letters"]] == [letter["id"]]
+    assert data["default_choice"] == "both"  # a letter, nothing remembered
 
 
 def test_both_in_copy_paste_is_one_copy_and_one_paste(api):
