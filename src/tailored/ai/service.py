@@ -10,7 +10,9 @@ from .copy_paste import parse_answer
 
 MODES = ("auto", "copy_paste")
 # Tasks whose answer is long (a whole résumé) get more time than claude_code's default.
-TIMEOUTS = {"tailor_resume": 600, "import_structure": 600, "import_layout": 600}
+TIMEOUTS = {
+    "tailor_resume": 600, "tailor_letter": 600, "tailor_both": 600, "import_structure": 600, "import_layout": 600,
+}
 # Tasks that ask Claude Code for a given model (Import: recreating the layout asks for the most
 # capable one). If that model is refused, the request runs again with the program's default.
 MODELS = {"import_layout": "opus"}

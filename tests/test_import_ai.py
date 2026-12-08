@@ -315,6 +315,9 @@ def test_without_section_titles_the_zone_stops_after_8_lines(tmp_path):
     ("94105-1234", False, [], ["94105-1234"]),
     ("Projects 2019-2021", False, [], []),
     ("1012 AB Amsterdam", False, [], ["1012 AB"]),
+    ("2019 AB Testing", False, [], []),  # a year never starts a Dutch postcode
+    ("2019 AB Testing", True, [], []),
+    ("Since 2019 AB Testing at Acme", False, [], []),
     ("Top 1000 Paris", False, [], []),
     ("Lyon 2024", True, [], []),
     ("10000 hours of flight", True, [], []),

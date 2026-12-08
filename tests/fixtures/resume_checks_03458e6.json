@@ -1,0 +1,151 @@
+{
+ "ad": "Export Sales Manager, Southern Europe\n\nNordvik Pumps is hiring an Export Sales Manager to grow our distributor network in Spain and Italy.\nGerman speaker. SAP and Salesforce. 10 years of experience. Lead a team of 12.\n",
+ "checks": [
+  {
+   "kind": "number",
+   "path": "sections.s1.entries.e1.text",
+   "snippet": "…fluent in German and Japanese, 15 years in sales.",
+   "text": "15",
+   "where": "Profile"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s1.entries.e1.text",
+   "snippet": "Export manager, fluent in German and Japanese, 15 years in sales.",
+   "text": "German",
+   "where": "Profile"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s1.entries.e1.text",
+   "snippet": "Export manager, fluent in German and Japanese, 15 years in sales.",
+   "text": "Japanese",
+   "where": "Profile"
+  },
+  {
+   "kind": "year",
+   "path": "sections.s2.entries.e2.bullets.b1.text",
+   "snippet": "…fluently; certified in SAP since 2012.",
+   "text": "2012",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b1.text",
+   "snippet": "Speaks German couramment and Japanese fluently;…",
+   "text": "Speaks German",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b1.text",
+   "snippet": "Speaks German couramment and Japanese fluently; certified in SAP since 2012.",
+   "text": "Japanese",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b1.text",
+   "snippet": "…and Japanese fluently; certified in SAP since 2012.",
+   "text": "SAP",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "fact",
+   "path": "sections.s2.entries.e2.bullets.b1.text",
+   "snippet": "…couramment and Japanese fluently; certified in SAP since 2012.",
+   "text": "certified",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "number",
+   "path": "sections.s2.entries.e2.bullets.b2.text",
+   "snippet": "…Orbis Hydraulics, growing revenue by 35 % to 14 million euros.",
+   "text": "35 %",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "number",
+   "path": "sections.s2.entries.e2.bullets.b2.text",
+   "snippet": "…Hydraulics, growing revenue by 35 % to 14 million euros.",
+   "text": "14 million",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b2.text",
+   "snippet": "Led a team of 12 at Orbis Hydraulics, growing revenue by 35 % to 14 million…",
+   "text": "Orbis Hydraulics",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b3.text",
+   "snippet": "Allemand courant, japonais scolaire, anglais…",
+   "text": "Allemand",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b3.text",
+   "snippet": "…scolaire, anglais opérationnel (C2).",
+   "text": "C2",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "fact",
+   "path": "sections.s2.entries.e2.bullets.b3.text",
+   "snippet": "Allemand courant, japonais scolaire, anglais…",
+   "text": "courant",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b4.text",
+   "snippet": "Fluent in German; native Italian speaker; MBA from…",
+   "text": "German",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b4.text",
+   "snippet": "Fluent in German; native Italian speaker; MBA from Calder Business…",
+   "text": "Italian",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b4.text",
+   "snippet": "…in German; native Italian speaker; MBA from Calder Business School.",
+   "text": "MBA",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "name",
+   "path": "sections.s2.entries.e2.bullets.b4.text",
+   "snippet": "…native Italian speaker; MBA from Calder Business School.",
+   "text": "Calder Business School",
+   "where": "Experience · International Sales Manager, Harbourline Logistics"
+  },
+  {
+   "kind": "language",
+   "path": "sections.s5.entries.e11.text",
+   "snippet": "Fluently, conversational (B2)",
+   "text": "conversational",
+   "where": "Languages · Spanish"
+  }
+ ],
+ "inputs": {
+  "angle": "",
+  "emphasis": "distributor networks",
+  "notes": "",
+  "topics": []
+ },
+ "rewrites": [
+  "Speaks German couramment and Japanese fluently; certified in SAP since 2012.",
+  "Led a team of 12 at Orbis Hydraulics, growing revenue by 35 % to 14 million euros.",
+  "Allemand courant, japonais scolaire, anglais opérationnel (C2).",
+  "Fluent in German; native Italian speaker; MBA from Calder Business School."
+ ],
+ "summary_text": "Export manager, fluent in German and Japanese, 15 years in sales."
+}

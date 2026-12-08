@@ -17,9 +17,12 @@ const KINDS = [
   'source_added', 'source_deleted',
   'job_ad_added', 'resume_tailored', // Tailor a résumé to a job ad
   'application_recorded', 'application_status', // Analytics
+  'letter_tailored', // Write a cover letter for a job ad
+  'offers_added', 'offer_stage', // Job Spotter
 ];
 const CATEGORIES = ['generic', 'specific', 'industry'];
 const STATUS_KEYS = ['draft', 'sent', 'reply', 'interview', 'offer', 'rejected']; // Analytics
+const SPOTTER_STAGES = ['new', 'shortlisted', 'applied', 'interview', 'offer', 'rejected', 'archived']; // Job Spotter
 const MAX_INPUT = 30000;
 const LIST_PAGE = 50; // rows per page in the client-side lists
 const WARNINGS_SHOWN = 8;
@@ -489,7 +492,8 @@ function exportItem(item) {
 // ---------- tab 3: app log ----------
 
 function taskLabel(task) {
-  return task === 'ping' || task === 'label_notes' || task === 'tailor_resume' ? t(`ai.task.${task}`) : t('ai.task.other');
+  const known = ['ping', 'label_notes', 'tailor_resume', 'tailor_letter', 'tailor_both', 'score_offers'];
+  return known.includes(task) ? t(`ai.task.${task}`) : t('ai.task.other');
 }
 
 function eventText(event) {
@@ -534,13 +538,24 @@ function eventText(event) {
         name: [d.company, d.role].filter(Boolean).join(' · ') || d.file || t('data.log.job_ad_unnamed'),
       });
     case 'resume_tailored':
-      return t('data.log.resume_tailored', { title: d.title || t('data.log.untitled') });
+    case 'letter_tailored': // Write a cover letter for a job ad
+      return t(`data.log.${event.kind}`, { title: d.title || t('data.log.untitled') });
     // Analytics
     case 'application_recorded':
     case 'application_status':
       return t(`data.log.${event.kind}`, {
         name: [d.company, d.role].filter(Boolean).join(' · ') || t('data.log.application_unnamed'),
         status: STATUS_KEYS.includes(d.status) ? t(`analytics.status.${d.status}`) : '',
+      });
+    // Job Spotter
+    case 'offers_added':
+      return t(d.file ? 'data.log.offers_added_file' : 'data.log.offers_added', {
+        count: n(d.count), duplicates: n(d.duplicates), file: d.file || '',
+      });
+    case 'offer_stage':
+      return t('data.log.offer_stage', {
+        name: [d.company, d.title].filter(Boolean).join(' · ') || t('spotter.untitled'),
+        stage: SPOTTER_STAGES.includes(d.stage) ? t(`spotter.stage.${d.stage}`) : '',
       });
     default:
       return t('data.log.profile_opened');
@@ -658,6 +673,7 @@ async function download(reload) {
         letters: count(Number(done.letters) || 0, 'data.count.letter'),
       })],
     };
+    if (typeof done.offers === 'number') memory.notice.lines.push(t('data.download.offers', { count: formatNumber(done.offers) }));
   } catch (exc) {
     if (exc && exc.code === 'cancelled') return;
     memory.notice = { kind: 'error', title: errorText(exc) };
@@ -673,6 +689,9 @@ async function importData(reload) {
       t('data.import.documents', { added: count(done.documents_added, 'data.count.resume'), skipped: formatNumber(done.documents_skipped) }),
       t('data.import.letters', { added: count(Number(done.letters_added) || 0, 'data.count.letter'), skipped: formatNumber(Number(done.letters_skipped) || 0) }),
     ];
+    if (typeof done.offers_added === 'number') { // Job Spotter
+      lines.push(t('data.import.offers', { added: formatNumber(done.offers_added), skipped: formatNumber(Number(done.offers_skipped) || 0) }));
+    }
     const warnings = done.warnings || [];
     warnings.slice(0, WARNINGS_SHOWN).forEach((w) => lines.push(t(`data.import.warning.${w.code}`, { name: w.name })));
     if (warnings.length > WARNINGS_SHOWN) lines.push(t('data.import.more', { count: formatNumber(warnings.length - WARNINGS_SHOWN) }));

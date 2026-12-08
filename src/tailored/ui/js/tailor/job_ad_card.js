@@ -210,10 +210,14 @@ export function removalText(name, counts) {
   if (c.finished > 0) items.push(plural('finished', c.finished));
   if (c.checks > 0) items.push(plural('checks', c.checks));
   if (c.unfinished > 0) items.push(plural('unfinished', c.unfinished));
+  // Write a cover letter: the letters made for the ad lose their "Facts to check" note (an
+  // item of the list); the letters themselves stay, and the keep line says so.
+  const letters = Number(c.letters) || 0;
+  if (letters > 0) items.push(plural('letters', letters));
   return {
     lead: t(items.length ? 'tailor.ads.confirm_lead' : 'tailor.ads.confirm_lead_alone', { name }),
     items,
-    keep: c.finished > 0 ? t('tailor.ads.confirm_keep') : '',
+    keep: letters > 0 ? t('tailor.ads.confirm_keep_letters') : c.finished > 0 ? t('tailor.ads.confirm_keep') : '',
   };
 }
 

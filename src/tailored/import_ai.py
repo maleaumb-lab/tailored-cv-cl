@@ -18,7 +18,7 @@ import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import content as model
-from . import import_parse, letter_content, tailoring
+from . import import_parse, letter_content, withholding  # the withholding rules shared with tailoring
 
 TASK = "import_structure"
 LAYOUT_TASK = "import_layout"
@@ -208,7 +208,7 @@ def _local_contacts(result: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 # ---------------------------------------------------------------------------
 # What is withheld from the AI request. The rules are kept together here (they may later join
-# tailoring's): the local contacts and email addresses and phone numbers (tailoring's
+# withholding.py's): the local contacts and email addresses and phone numbers (withholding's
 # _Withholder), web addresses, streets and postcodes.
 
 _URL = re.compile(r"(?<![\w@])(?:https?://|www\.)[^\s<>()\[\]]+", re.IGNORECASE)
@@ -231,7 +231,7 @@ _NOT_DOMAINS = {"asp.net", "vb.net", "ado.net", "ext.net", "socket.io"}  # tech 
 # a letter only (labels of 2 characters or more, so "e.g" or "U.S" never match).
 _DOMAIN_ANY = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9][A-Za-z0-9-]+\.)+%s(?![\w@/-])" % _TLD, re.IGNORECASE)
 
-# Streets: tailoring's words, and the usual German, Spanish, Italian, Dutch and French ones it
+# Streets: withholding.py's words, and the usual German, Spanish, Italian, Dutch and French ones it
 # does not know (with "Via" only capitalised: "via LinkedIn" is no street).
 _MORE_STREETS = re.compile(
     r"(?<!\w)(?:calle|avenida|paseo|plaza|carrer|viale|piazza|corso|vicolo|straat|laan|plein|gracht|gasse|platz"
@@ -239,10 +239,11 @@ _MORE_STREETS = re.compile(
     r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
 _VIA = re.compile(r"(?<!\w)Via(?!\w)")
 # A postcode token: 4 or 5 digits, with a country prefix ("CH-1003", "F-75011") or not; a US
-# ZIP+4 ("94105-1234"); a Dutch postcode before its town ("1012 AB Amsterdam"). A year 1900 to
+# ZIP+4 ("94105-1234"); a Dutch postcode before its town ("1012 AB Amsterdam", never one that
+# starts with a year: "2019 AB Testing"). A year 1900 to
 # 2099 written alone is not one.
 _POSTCODE = re.compile(
-    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?(?:\d{5}-\d{4}|\d{4} ?[A-Z]{2}(?=\s+[A-ZÀ-Ý])|\d{4,5})(?![\w.,%/-])")
+    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?(?:\d{5}-\d{4}|(?!19|20)\d{4} ?[A-Z]{2}(?=\s+[A-ZÀ-Ý])|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
 _PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
 _CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
@@ -255,7 +256,7 @@ _ZONE_END = re.compile(r"^sections\.[^.]+\.(?:title$|entries\.[^.]+\.(?:bullets\
 
 
 def _street_word(text: str) -> bool:
-    return tailoring._street_like(text) or bool(_MORE_STREETS.search(text) or _VIA.search(text))
+    return withholding._street_like(text) or bool(_MORE_STREETS.search(text) or _VIA.search(text))
 
 
 def _year(token: str) -> bool:
@@ -331,8 +332,8 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
     streets: List[str] = []
     spans: List[Tuple[int, int]] = []
     # Digits of a phone number, an email address or a web address are never a postcode.
-    taken = [m.span() for m in tailoring._PHONE_RE.finditer(text)]
-    taken += [m.span() for m in tailoring._EMAIL_RE.finditer(text)]
+    taken = [m.span() for m in withholding._PHONE_RE.finditer(text)]
+    taken += [m.span() for m in withholding._EMAIL_RE.finditer(text)]
     taken += [m.span() for p in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER, _DOMAIN_ANY) for m in p.finditer(text)]
     has_contact = bool(taken)
     offset = 0
@@ -362,7 +363,7 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                     keep = any(named) or _postcode_shape(segment, match)
                 if keep:
                     spans.append((seg_at + match.start(), seg_at + match.end()))
-            for match in tailoring._UK_POSTCODE.finditer(segment):
+            for match in withholding._UK_POSTCODE.finditer(segment):
                 spans.append((seg_at + match.start(), seg_at + match.end()))
             seg_at += len(segment) + 1
     spans = [(a, b) for a, b in set(spans) if not any(x <= a and b <= y for x, y in taken)]
@@ -402,7 +403,7 @@ class _Held:
     """The withholder and the postcodes withheld where they stand (a 4-digit postcode would
     otherwise be replaced in every line that holds the same number)."""
 
-    def __init__(self, w: "tailoring._Withholder") -> None:
+    def __init__(self, w: "withholding._Withholder") -> None:
         self.w = w
         self.mapping = w.mapping
         self._spans: Dict[int, List[Tuple[int, int]]] = {}
@@ -428,14 +429,14 @@ class _Held:
 
 def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> _Held:
     """The contact details of the file, found two ways: the contacts the local parser read
-    (tailoring's rules), and patterns on every line: email addresses, phone numbers, web
+    (withholding.py's rules), and patterns on every line: email addresses, phone numbers, web
     addresses (see ``_domains``), streets and postcodes (see ``address_pieces``). Each gets a
     placeholder; the document is always built from the file's own lines, so nothing has to be
     restored in it."""
     lines = extracted["lines"]
     texts = [line["text"] for line in lines]
     holder = {"header": {"contacts": _local_contacts(local)}, "lines": texts}
-    w = tailoring._Withholder.for_content(holder, tailoring.placeholder_literals(texts))
+    w = withholding._Withholder.for_content(holder, withholding.placeholder_literals(texts))
     held = _Held(w)
     zone = contact_zone(extracted, local)
     letter = local.get("kind") == "letter"

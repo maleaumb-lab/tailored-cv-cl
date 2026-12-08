@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>frame</title>
+  <!-- Loaded by spotter_tests.js in an iframe as wide as the app window (1,100 or 1,280 px), so
+       the media queries see that width: the app's own sidebar (taken from index.html) beside the
+       Job Spotter view, with the browser mock's invented offers, in French by default. The menu,
+       the header's tool row, the filters, the table and the open offer sheet are measured. -->
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/data.css">
+  <link rel="stylesheet" href="/css/analytics.css">
+  <link rel="stylesheet" href="/css/spotter.css">
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body { display: flex; }
+  </style>
+  <script type="module">
+    import { call } from '/js/bridge.js';
+    import { icon } from '/js/dom.js';
+    import * as i18n from '/js/i18n.js';
+    import { renderSpotter } from '/js/spotter/spotter.js';
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    async function until(check) {
+      for (let i = 0; i < 150 && !check(); i += 1) await sleep(40);
+      return check();
+    }
+    const rect = (el) => el.getBoundingClientRect();
+    const visible = (el) => !el.closest('[hidden]') && rect(el).width > 0;
+
+    // A row of controls: on one line or wrapped on purpose, but nothing clipped, overlapping or
+    // past the edge of its box.
+    function checkRow(name, row, problems) {
+      if (!row) { problems.push(`${name}: missing`); return; }
+      const box = rect(row);
+      const items = Array.from(row.querySelectorAll('button, select, input:not([type="radio"]), .segmented label')).filter(visible);
+      for (const el of items) {
+        const r = rect(el);
+        if (r.right > box.right + 0.5 || r.left < box.left - 0.5) problems.push(`${name}: past the edge: ${el.textContent.trim() || el.className}`);
+        if (el.tagName === 'BUTTON' && el.scrollWidth > el.clientWidth + 1) problems.push(`${name}: clipped: ${el.textContent.trim()}`);
+      }
+      for (let i = 1; i < items.length; i += 1) {
+        const a = rect(items[i - 1]);
+        const b = rect(items[i]);
+        const sameLine = Math.abs(a.top - b.top) < 4;
+        if (sameLine && a.right > b.left + 0.5 && !items[i - 1].contains(items[i])) problems.push(`${name}: overlap: ${items[i - 1].textContent.trim()} / ${items[i].textContent.trim()}`);
+      }
+    }
+
+    function measure() {
+      const problems = [];
+      // the menu: every section on one line, nothing cut
+      const navItems = Array.from(document.querySelectorAll('.sidebar .nav-item'));
+      const menu = navItems.map((el) => el.textContent.trim());
+      for (const el of navItems) {
+        const label = el.querySelector('span[data-i18n]');
+        if (!label) continue;
+        if (label.scrollWidth > label.clientWidth + 1 || el.scrollWidth > el.clientWidth + 1) problems.push(`menu: cut: ${label.textContent}`);
+        if (label.getClientRects().length > 1 || rect(label).height > 24) problems.push(`menu: wraps: ${label.textContent}`);
+      }
+      const main = document.getElementById('view');
+      checkRow('header', main.querySelector('.sp-head-actions'), problems);
+      const head = main.querySelector('.sp-head');
+      if (head && head.scrollWidth > head.clientWidth + 1) problems.push('header: overflows');
+      checkRow('filters', main.querySelector('.sp-filters'), problems);
+      const wrap = main.querySelector('.sp-table-wrap');
+      if (wrap && wrap.scrollWidth > wrap.clientWidth + 1) problems.push(`table: scrolls sideways (${wrap.scrollWidth} > ${wrap.clientWidth})`);
+      for (const b of main.querySelectorAll('.sp-sort')) if (visible(b) && b.scrollWidth > b.clientWidth + 1) problems.push(`table: header cut: ${b.textContent}`);
+      const sheet = main.querySelector('.sp-sheet');
+      if (!sheet) problems.push('sheet: missing');
+      else {
+        checkRow('sheet actions', sheet.querySelector('.sp-sheet-actions'), problems);
+        checkRow('sheet tracking', sheet.querySelector('.sp-sheet-track'), problems);
+        if (sheet.scrollWidth > sheet.clientWidth + 1) problems.push('sheet: scrolls sideways');
+      }
+      if (document.documentElement.scrollWidth > window.innerWidth + 1) problems.push('the page scrolls sideways');
+      return { problems, menu, window: window.innerWidth };
+    }
+
+    window.__measure = (async () => {
+      const params = new URLSearchParams(location.search);
+      const ui = params.get('ui') === 'en' ? 'en' : 'fr';
+      document.documentElement.lang = ui;
+      await i18n.load(ui);
+      // the app's sidebar, from index.html itself
+      const page = new DOMParser().parseFromString(await (await fetch('/index.html')).text(), 'text/html');
+      const side = document.adoptNode(page.querySelector('.sidebar'));
+      document.body.prepend(side);
+      for (const slot of side.querySelectorAll('[data-icon]')) slot.replaceChildren(icon(slot.getAttribute('data-icon')));
+      i18n.apply(side);
+      const spotterItem = side.querySelector('[data-view="spotter"]');
+      if (spotterItem) spotterItem.setAttribute('aria-current', 'page');
+      const profile = await call('profile_create', 'Mesure');
+      await call('profile_open', profile.id);
+      const main = document.getElementById('view');
+      main.replaceChildren(renderSpotter({ state: { active: profile }, go: () => {}, setAi: () => {} }));
+      await until(() => main.querySelector('.sp-row .sp-open'));
+      main.querySelector('.sp-row .sp-open').click();
+      await until(() => main.querySelector('.sp-sheet'));
+      await sleep(100);
+      const out = measure();
+      if (params.get('dump') === '1') document.title = JSON.stringify(out);
+      return out;
+    })();
+  </script>
+</head>
+<body>
+  <main id="view" class="content" style="flex: 1; min-width: 0; height: 100vh; position: relative"></main>
+</body>
+</html>

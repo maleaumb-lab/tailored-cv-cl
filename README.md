@@ -18,6 +18,7 @@
 >   address written differently from your contact line (an abbreviation such as "r. des Lilas", the street name
 >   alone, a district); a square or place name without a number ("Place Bellecour"); a 4-digit postcode typed
 >   in an "Other" contact.
+> - **write a cover letter for a job ad**, alone or with the tailored résumé in one request (see below).
 >
 > Still to come: fonts per part of the document, turning a file you bring in into a
 > document you can edit, and the analytics.
@@ -42,6 +43,8 @@
 >   une adresse écrite autrement que dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la
 >   rue seul, un arrondissement) ; un nom de place ou de square sans numéro (« Place Bellecour ») ; un code
 >   postal à 4 chiffres tapé dans un contact « Autre ».
+> - **écrire une lettre de motivation pour une annonce**, seule ou avec le CV adapté en une seule demande (voir
+>   plus bas).
 >
 > À venir : les polices par partie du document, la transformation d'un fichier apporté en
 > document modifiable, et les statistiques.
@@ -114,6 +117,62 @@ your documents also has **From a file…**. Your file itself is never changed: t
   Without that, the app reads the small preview a Pages file keeps inside, which may hold only the first page;
   reading Pages files this way has not been checked on many real files. Scanned pages (pictures of text) cannot
   be read.
+
+### Write a cover letter for a job ad
+
+On the Tailor screen (from Home, from the Résumé Editor, or **New letter > For a job ad...** in the Cover Letter
+Editor), step 2 asks **What do you want?**: **Résumé** (the tailoring above, unchanged), **Cover letter** or
+**Both** (one request to the AI and one answer: in copy-paste mode, one copy and one paste).
+
+- The letter's facts come from the résumé you start from, the notes you tick and what you type. **Layout and
+  sender**: one of your letters (its template, typography and sender are reused, its text is not sent) or the
+  header of the résumé with the Classic template. **Examples of my tone**: up to two of your letters, none ticked at
+  first (the letter chosen for the layout cannot be one). **Why this employer**: one line. **Length**: Short (about
+  180 words), Standard (about 280) or Long (about 380). **Language**: the ad's by default. The screen starts on your
+  last choice; the first time, on **Both** if you have a letter, else on **Résumé**.
+- The app adds your name, contact details, the place and date (the town of your city line, today; the date alone
+  when there is no town) and the signature itself.
+- **Facts to check** lists every number, date, name, tool, degree, language or language level of the letter that is
+  not in your own material, with its sentence. The job ad counts only in a part of a sentence about the employer
+  (one naming the company or the role, or saying "your"); anything said about you must come from your material. A
+  name taken from one of your example letters, a sentence copied from one, a link the AI added (removed, its words
+  kept) and a recipient line that is not in the ad (left out) are listed too. At most 40 facts are listed. Nothing
+  else is removed for you.
+- If the letter runs onto a second page, the result says so, with **Open in the editor**. With **Both**, if one
+  part of the answer cannot be used, the other is kept and **Ask again** asks only for the missing part.
+- One job is one application: **Mark as sent** on the résumé or on the letter marks it. **Write a cover letter for
+  this job** on a finished résumé starts the letter from that résumé.
+
+What is sent to the AI for a letter: the job ad as you pasted it, the company and role, your résumé (without your
+contact details), the notes you ticked, what you typed (emphasis, angle, notes, why this employer), the points you
+labelled, the length and language, and the paragraphs of the letters you ticked as examples. Withheld everywhere,
+including in the example letters and the hook: your email, phone, links, street address and postcode (and any other
+email address or phone number written there). Not sent: your other letters, and the text, recipient and sender of
+the letter chosen for the layout.
+
+### Job Spotter
+
+Open **Job Spotter** in the sidebar to collect the job offers you come across and see which ones fit you best.
+**The app never searches job sites by itself and never goes online for this section**: offers come in only when you
+paste them or give it a file.
+
+- **Add offers**: paste one offer or a whole job alert email (the offers in it are split apart), with an optional
+  link, or choose or drop files: .txt, .md, .eml (the text of the email; attachments are ignored), .pdf with text
+  in it, and .docx. The title, company, place, contract, start date and language are guessed from the text, in
+  English and French; every guess can be corrected. The same offer added twice is kept once.
+- **My targets**: the job titles you want, keywords to look for or to avoid, places you want or avoid, the
+  languages of the job, and the résumé to compare with. **Fill from my résumé** proposes targets from that résumé.
+- **Quick score** (0 to 100): worked out on your Mac from your targets and your résumé, always the same for the
+  same offer, with the reasons listed. **Rate with AI** (optional, 10 offers at a time) goes through the AI you
+  chose in Settings; your contacts are left out of what is sent.
+- **More like this** and **Less like this** move similar offers a little up or down; click again to undo.
+- **Table** or **Cards**, filters by stage, score and text. Each offer has a sheet with its fields, its original
+  text, a note, its stage (New, Shortlisted, Applied, Interview, Offer, Rejected, Archived), and the buttons
+  **Tailor my résumé for this offer**, **Write a cover letter**, **Mark as applied** and **Open the offer**.
+  **Write a cover letter** opens the Tailor screen on **Cover letter** for that offer. An offer becomes Applied
+  on its own when its application is marked as sent in Analytics.
+- Deleting an offer keeps the job ads, résumés, letters and applications made from it. **Download my data**
+  and **Import** carry your offers and targets.
 
 ### Keyword labels
 
@@ -286,6 +345,69 @@ l'application en fait un nouveau document.
   importez le fichier Word). Sinon, l'application lit le petit aperçu contenu dans le fichier Pages, qui n'est
   parfois que la première page ; cette lecture n'a pas été vérifiée sur beaucoup de vrais fichiers. Les pages
   scannées (des images de texte) ne peuvent pas être lues.
+
+### Écrire une lettre de motivation pour une annonce
+
+Sur l'écran Adapter (depuis l'Accueil, l'Éditeur de CV, ou **Nouvelle lettre > Pour une annonce…** dans l'Éditeur
+de lettre), l'étape 2 demande **Que voulez-vous ?** : **CV** (l'adaptation ci-dessus, inchangée), **Lettre de
+motivation** ou **Les deux** (une seule demande à l'IA et une seule réponse : en mode copier-coller, une copie et
+un collage).
+
+- Les faits de la lettre viennent du CV de départ, des notes cochées et de ce que vous saisissez. **Mise en page et
+  expéditeur** : une de vos lettres (son modèle, sa typographie et son expéditeur sont repris, son texte n'est pas
+  envoyé) ou l'en-tête du CV avec le modèle Classique. **Exemples de mon ton** : jusqu'à deux de vos lettres,
+  aucune cochée au départ (la lettre choisie pour la mise en page ne peut pas en être une). **Pourquoi cet
+  employeur** : une ligne. **Longueur** : Courte (environ 180 mots), Standard (environ 280) ou Longue (environ 380).
+  **Langue** : celle de l'annonce par défaut. L'écran reprend votre dernier choix ; la première fois, **Les deux**
+  si vous avez une lettre, sinon **CV**.
+- L'application ajoute elle-même votre nom, vos coordonnées, le lieu et la date (la ville de votre ligne de ville,
+  aujourd'hui ; la date seule s'il n'y a pas de ville) et la signature.
+- **Faits à vérifier** liste chaque nombre, date, nom, outil, diplôme, langue ou niveau de langue de la lettre
+  absent de vos propres éléments, avec sa phrase. L'annonce ne compte que dans une partie de phrase sur l'employeur
+  (qui nomme l'entreprise ou le poste, ou dit « vous », « votre ») ; ce qui est dit de vous doit venir de vos
+  éléments. Un nom repris d'une de vos lettres d'exemple, une phrase copiée de l'une d'elles, un lien ajouté par
+  l'IA (retiré, ses mots gardés) et une ligne de destinataire absente de l'annonce (laissée de côté) sont aussi
+  listés. Au plus 40 faits sont listés. Rien d'autre n'est retiré à votre place.
+- Si la lettre déborde sur une deuxième page, le résultat le dit, avec **Ouvrir dans l'éditeur**. Avec **Les
+  deux**, si une partie de la réponse ne peut pas être utilisée, l'autre est gardée et **Redemander** ne redemande
+  que la partie manquante.
+- Une offre, une candidature : **Marquer comme envoyée** sur le CV ou sur la lettre la marque. **Écrire une lettre
+  de motivation pour ce poste** sur un CV adapté fait partir la lettre de ce CV.
+
+Ce qui est envoyé à l'IA pour une lettre : l'annonce telle que vous l'avez collée, l'entreprise et le poste, votre
+CV (sans vos coordonnées), les notes cochées, ce que vous avez saisi (points à mettre en avant, angle, notes,
+pourquoi cet employeur), les points étiquetés, la longueur et la langue, et les paragraphes des lettres cochées
+comme exemples. Retirés partout, y compris dans les lettres d'exemple et l'accroche : votre e-mail, votre
+téléphone, vos liens, votre rue et votre code postal (et toute autre adresse e-mail ou numéro de téléphone écrit à
+ces endroits). Non envoyés : vos autres lettres, et le texte, le destinataire et l'expéditeur de la lettre choisie
+pour la mise en page.
+
+### Repérage d'offres
+
+Ouvrez **Repérage d'offres** dans la barre latérale pour rassembler les offres d'emploi que vous trouvez et voir
+celles qui vous correspondent le mieux. **L'application ne cherche jamais d'elle-même sur les sites d'emploi et ne
+va jamais en ligne pour cette partie** : les offres n'arrivent que si vous les collez ou lui donnez un fichier.
+
+- **Ajouter des offres** : collez une offre ou un e-mail d'alerte entier (les offres qu'il contient sont séparées),
+  avec un lien facultatif, ou choisissez ou déposez des fichiers : .txt, .md, .eml (le texte de l'e-mail ; les
+  pièces jointes sont ignorées), .pdf contenant du texte et .docx. L'intitulé, l'entreprise, le lieu, le contrat,
+  la date de début et la langue sont devinés à partir du texte, en français et en anglais ; chaque champ peut être
+  corrigé. Une même offre ajoutée deux fois n'est gardée qu'une fois.
+- **Mes cibles** : les intitulés de poste voulus, les mots-clés à chercher ou à éviter, les lieux souhaités ou à
+  éviter, les langues du poste et le CV de référence. **Remplir depuis mon CV** propose des cibles tirées de ce CV.
+- **Note rapide** (de 0 à 100) : calculée sur votre Mac à partir de vos cibles et de votre CV, toujours la même
+  pour la même offre, avec ses raisons. **Noter avec l'IA** (facultatif, 10 offres à la fois) passe par l'IA
+  choisie dans les Réglages ; vos coordonnées sont retirées de ce qui est envoyé.
+- **Plus comme celle-ci** et **Moins comme celle-ci** font monter ou descendre un peu les offres semblables ; un
+  second clic annule.
+- **Tableau** ou **Cartes**, filtres par étape, note et texte. Chaque offre a une fiche avec ses champs, son texte
+  d'origine, une remarque, son étape (Nouvelle, Retenue, Postulée, Entretien, Proposition, Refusée, Archivée) et
+  les boutons **Adapter mon CV à cette offre**, **Écrire une lettre de motivation**, **Marquer comme postulée** et
+  **Ouvrir l'offre**. **Écrire une lettre de motivation** ouvre l'écran Adapter sur **Lettre de motivation** pour
+  cette offre. Une offre passe d'elle-même à Postulée quand sa candidature est marquée comme envoyée dans
+  Statistiques.
+- Supprimer une offre conserve les annonces, CV, lettres et candidatures créés à partir d'elle. **Télécharger mes
+  données** et **Importer** emportent vos offres et vos cibles.
 
 ### Étiquettes de mots-clés
 

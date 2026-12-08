@@ -6,8 +6,15 @@
 //      or Copy-paste mode: the same panel).
 //   3. The result: what changed, the facts to check, the gaps, and "Open in the editor".
 //
+// Write a cover letter for a job ad: step 2 starts with "What do you want?" (Résumé, Cover
+// letter, Both); a letter adds its own fields (the letter for the layout, up to two letters as
+// examples of tone, a hook, the length, the language). One request for Both. The result shows
+// the letter too, its facts to check and a word when it runs onto a second page; "Both" with
+// one part refused keeps the other and asks again only for that part.
+//
 // renderTailor({state, params, go, setAi}): params.jobAdId (an ad just added), params.tailoringId
-// (Continue from Home), params.baseDocumentId (from the editor), params.cut (the ad was cut).
+// (Continue from Home), params.baseDocumentId (from the editor), params.cut (the ad was cut),
+// params.choice ('letter' from the Cover Letter Editor's New menu or a finished résumé).
 // AI text is shown with textContent only.
 
 import { call } from '../bridge.js';
@@ -18,6 +25,7 @@ import { adInput } from './job_ad_card.js';
 import { factLine } from './facts_notice.js';
 import * as logic from './tailor_logic.js';
 import { sentBar } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
+import * as render from '../doc/render.js'; // the letter measured as it prints (one page?)
 
 let current = null; // {cleanup: []}
 
@@ -89,7 +97,86 @@ function block(titleText, ...content) {
   return h('section', { class: 'tailor-block' }, h('h3', { class: 'tailor-block-title', text: titleText }), ...content);
 }
 
-export function resultView(record, { onOpen }) {
+// The letter part of a result: its Open button, a word when it runs onto a second page (pages
+// given once measured), its facts to check. Exported for the tests.
+// The voice examples to tick (``state``: {base_letter_id, voice_ids}, changed in place). The
+// base letter's box is off and unticked with a short note: its text is never sent, so it
+// cannot be an example of tone. Call ``sync`` after the base letter changes.
+export function voicePicker(letters, state) {
+  const boxes = [];
+  const notes = [];
+  const sync = () => {
+    state.voice_ids = logic.withBase(state.voice_ids, state.base_letter_id);
+    boxes.forEach((box, i) => {
+      const isBase = box.value === state.base_letter_id;
+      box.disabled = isBase;
+      box.checked = state.voice_ids.includes(box.value);
+      notes[i].hidden = !isBase;
+    });
+  };
+  const labels = letters.map((d) => {
+    const id = `tailor-voice-${d.id}`;
+    const box = h('input', { type: 'checkbox', id, value: d.id, props: { checked: state.voice_ids.includes(d.id) } });
+    boxes.push(box);
+    const note = h('span', { class: 'tailor-hint tailor-voice-base', text: t('tailor.letter.voice_is_base') });
+    notes.push(note);
+    box.addEventListener('change', () => {
+      state.voice_ids = logic.toggleVoice(state.voice_ids, d.id, box.checked, state.base_letter_id);
+      sync();
+    });
+    return h('label', { class: 'tailor-topic tailor-voice', for: id }, box, h('span', { class: 'tailor-topic-name', text: docLabel(d) }), note);
+  });
+  sync();
+  return { labels, sync };
+}
+
+export function letterBlock(record, { onOpenLetter, pages = 1 }) {
+  const checks = logic.letterChecks(record);
+  const open = h('button', { type: 'button', class: 'btn tailor-open-letter' }, icon('letter'), h('span', { text: t('tailor.letter.open') }));
+  open.addEventListener('click', () => onOpenLetter(record.letter_document_id));
+  const words = record.letter && Number(record.letter.words);
+  const pagesBox = h('div', { class: 'tailor-letter-pages' });
+  showLetterPages(pagesBox, pages, () => onOpenLetter(record.letter_document_id));
+  return h(
+    'section',
+    { class: `tailor-block tailor-letter${checks.length ? ' has-checks' : ''}` },
+    h('div', { class: 'tailor-letter-head' },
+      h('h3', { class: 'tailor-block-title', text: t('tailor.letter.result_title') }),
+      open),
+    words ? h('p', { class: 'tailor-block-lead', text: t('tailor.letter.words', { count: words }) }) : null,
+    pagesBox,
+    h('h4', { class: 'tailor-letter-checks-title', text: checks.length ? t('tailor.result.checks_title', { count: checks.length }) : t('tailor.result.checks_none_title') }),
+    h('p', { class: 'tailor-block-lead', text: checks.length ? t('tailor.letter.checks_lead') : t('tailor.letter.no_checks') }),
+    checks.length
+      ? list('tailor-check-list', checks.map((c) =>
+        h('li', { class: 'tailor-check' },
+          h('span', { class: 'tailor-check-fact', text: factLine(c) }),
+          c.snippet ? h('span', { class: 'tailor-check-snippet selectable', text: c.snippet }) : null)))
+      : null
+  );
+}
+
+// The second-page word inside a letter block (filled again once the letter is measured).
+export function showLetterPages(box, pages, onOpen) {
+  if (!(pages > 1)) {
+    box.replaceChildren();
+    return;
+  }
+  const open = h('button', { type: 'button', class: 'btn btn-quiet' }, h('span', { text: t('tailor.result.open') }));
+  open.addEventListener('click', onOpen);
+  box.replaceChildren(notice(t('tailor.letter.second_page', { pages }), 'info', h('div', { class: 'tailor-notice-actions' }, open)));
+}
+
+// How many pages a letter prints on, drawn out of sight in `box` (as the PDF: hidden blocks out).
+export function letterPages(content, template, box) {
+  const sheet = render.renderDocument(content, template || 'classic', {});
+  box.replaceChildren(sheet);
+  const { pages } = render.layoutPages(sheet);
+  box.replaceChildren();
+  return pages;
+}
+
+export function resultView(record, { onOpen, onOpenLetter = () => {}, onRetry = null, onWriteLetter = null, letterPagesCount = 1 }) {
   const summary = record.summary || {};
   const checks = Array.isArray(record.checks) ? record.checks : [];
   const gaps = Array.isArray(record.gaps) ? record.gaps : [];
@@ -101,9 +188,17 @@ export function resultView(record, { onOpen }) {
   const changes = Array.isArray(summary.changes) ? summary.changes : [];
   const repairs = Array.isArray(summary.repair_notes) ? summary.repair_notes : [];
   const ad = logic.adTitle(record.job_ad);
+  const parts = logic.partsOf(record);
+  const resumeDone = parts.resume === 'done' || (!record.parts && Boolean(record.result_document_id));
+  const letterDone = parts.letter === 'done';
+  const titleKey = parts.retry ? 'tailor.result.title_partial'
+    : resumeDone && letterDone ? 'tailor.result.title_both'
+      : letterDone ? 'tailor.result.title_letter' : 'tailor.result.title_ready';
+  const leadKey = resumeDone && letterDone ? 'tailor.result.saved_both'
+    : letterDone ? 'tailor.result.saved_letter' : 'tailor.result.saved';
 
-  const open = h('button', { type: 'button', class: 'btn btn-primary tailor-open' }, icon('resume'), h('span', { text: t('tailor.result.open') }));
-  open.addEventListener('click', () => onOpen(record.result_document_id));
+  const open = h('button', { type: 'button', class: 'btn btn-primary tailor-open' }, icon(resumeDone ? 'resume' : 'letter'), h('span', { text: t('tailor.result.open') }));
+  open.addEventListener('click', () => (resumeDone ? onOpen(record.result_document_id) : onOpenLetter(record.letter_document_id)));
 
   const head = h(
     'section',
@@ -115,8 +210,8 @@ export function resultView(record, { onOpen }) {
       h(
         'div',
         { class: 'tailor-done-text' },
-        h('h2', { class: 'tailor-panel-title', tabindex: '-1', text: t('tailor.result.title_ready') }),
-        h('p', { class: 'tailor-panel-lead', text: ad ? t('tailor.result.saved_for', { ad }) : t('tailor.result.saved') })
+        h('h2', { class: 'tailor-panel-title', tabindex: '-1', text: t(titleKey) }),
+        h('p', { class: 'tailor-panel-lead', text: ad ? t(`${leadKey}_for`, { ad }) : t(leadKey) })
       ),
       open
     )
@@ -137,19 +232,36 @@ export function resultView(record, { onOpen }) {
       : null
   );
 
-  const parts = [
-    head,
-    checksBlock,
-    block(t('tailor.result.changed_title'),
-      list('tailor-lines', logic.summaryLines(summary.stats).map((line) => h('li', { text: t(line.key, { count: line.count }) })))),
-  ];
+  const out = [head];
+  // "Both" with one part refused: the part made is here; ask again only for the other one.
+  if (parts.retry) {
+    const errors = String(record.error || '').split('\n').filter(Boolean).slice(0, 6);
+    const again = h('button', { type: 'button', class: 'btn btn-primary tailor-retry' }, icon('spark'), h('span', { text: t(`tailor.result.retry_${parts.retry}`) }));
+    if (onRetry) again.addEventListener('click', () => onRetry(again));
+    out.push(notice(t(`tailor.result.partial_${parts.retry}`), 'error',
+      errors.length ? h('ul', { class: 'tailor-problem-list selectable' }, errors.map((line) => h('li', { text: line }))) : null,
+      h('p', { class: 'tailor-hint', text: t('tailor.problem.bad_answer_hint') }),
+      h('div', { class: 'tailor-notice-actions' }, again)));
+  }
+  if (letterDone) out.push(letterBlock(record, { onOpenLetter, pages: letterPagesCount }));
+  if (resumeDone) {
+    if (letterDone) out.push(h('h3', { class: 'tailor-part-title', text: t('tailor.result.resume_part') }));
+    out.push(checksBlock, block(t('tailor.result.changed_title'),
+      list('tailor-lines', logic.summaryLines(summary.stats).map((line) => h('li', { text: t(line.key, { count: line.count }) })))));
+  }
+  // A résumé made alone: its letter can be written next, from this résumé.
+  if (resumeDone && !letterDone && !parts.letter && onWriteLetter) {
+    const write = h('button', { type: 'button', class: 'btn tailor-write-letter' }, icon('letter'), h('span', { text: t('tailor.result.write_letter') }));
+    write.addEventListener('click', () => onWriteLetter());
+    out.push(h('div', { class: 'tailor-actions tailor-next' }, write));
+  }
   if (gaps.length) {
-    parts.push(block(t('tailor.result.gaps_title'),
+    out.push(block(t('tailor.result.gaps_title'),
       h('p', { class: 'tailor-block-lead', text: t('tailor.result.gaps_lead') }),
       list('tailor-gaps selectable', gaps.map((g) => h('li', { text: String(g) })))));
   }
-  if (kept.length || placeholders.length) {
-    parts.push(block(t('tailor.result.kept_title'),
+  if (resumeDone && (kept.length || placeholders.length)) {
+    out.push(block(t('tailor.result.kept_title'),
       list('tailor-lines', [
         ...kept.map((k) => h('li', { text: [t('tailor.result.kept_line', { proposed: k.proposed, kept: k.kept }), k.where].filter(Boolean).join(' · ') })),
         ...placeholders.map((p) => h('li', { text: t('tailor.result.placeholder_line', { text: p.text }) })),
@@ -161,17 +273,17 @@ export function resultView(record, { onOpen }) {
     ...dropped.filter((d) => d.text).map((d) => h('li', { text: t('tailor.result.dropped_line', { text: d.text }) })),
     ...repairs.map((note) => h('li', { text: t('tailor.result.repair_line', { text: String(note) }) })),
   ];
-  if (leftOut.length) {
-    parts.push(h('details', { class: 'tailor-details' },
+  if (resumeDone && leftOut.length) {
+    out.push(h('details', { class: 'tailor-details' },
       h('summary', { text: t('tailor.result.left_out_title', { count: leftOut.length }) }),
       list('tailor-lines selectable', leftOut)));
   }
   if (changes.length) {
-    parts.push(h('details', { class: 'tailor-details' },
+    out.push(h('details', { class: 'tailor-details' },
       h('summary', { text: t('tailor.result.notes_title') }),
       list('tailor-lines selectable', changes.map((c) => h('li', { text: String(c) })))));
   }
-  return h('div', { class: 'tailor-result' }, ...parts);
+  return h('div', { class: 'tailor-result' }, ...out);
 }
 
 // ---------- the view ----------
@@ -185,9 +297,13 @@ export function renderTailor(ctx) {
     step: 1,
     ad: null,
     record: null,
-    choices: { documents: [], topics: [], open: [] },
+    choices: { documents: [], topics: [], open: [], letters: [] },
     baseId: params.baseDocumentId || null,
     inputs: { emphasis: '', angle: '', notes: '', topics: [] },
+    // Write a cover letter: what to make, and the letter's own choices
+    choice: null,
+    letter: { hook: '', length: 'standard', letter_language: '', base_letter_id: null, voice_ids: [] },
+    letterPages: 1,
     sentKey: null, // the inputs and résumé of the request made for view.record
     cut: Boolean(params.cut),
     problem: null, // {text, details: [], retry: bool}
@@ -366,32 +482,122 @@ export function renderTailor(ctx) {
     const problem = h('div', { class: 'tailor-problem' });
     if (view.problem) problem.append(problemBox(view.problem));
     const back = h('button', { type: 'button', class: 'btn btn-quiet', on: { click: () => show(1) } }, icon('back'), h('span', { text: t('tailor.angle.back') }));
-    const go = h('button', { type: 'submit', class: 'btn btn-primary tailor-go' }, icon('spark'), h('span', { text: t('tailor.angle.go') }));
+    const goLabel = h('span', { text: t(logic.goKey(view.choice)) });
+    const go = h('button', { type: 'submit', class: 'btn btn-primary tailor-go' }, icon('spark'), goLabel);
+    const letterBox = h('div', { class: 'tailor-letter-box' });
+    const hookError = h('p', { class: 'field-error', role: 'alert' });
+    const baseLabel = h('label', { class: 'edit-label', for: 'tailor-base' });
+    function showLetter() {
+      goLabel.textContent = t(logic.goKey(view.choice));
+      baseLabel.textContent = t(view.choice === 'letter' ? 'tailor.angle.base_facts' : 'tailor.angle.base');
+      languageBox.hidden = view.choice === 'letter';
+      letterBox.replaceChildren(view.choice === 'resume' ? '' : letterFields(hookError));
+    }
+    const choiceGroup = choiceStep(() => showLetter());
+    showLetter();
     const noAi = ctx.state.ai.mode === 'none';
     if (noAi) go.disabled = true;
     const form = h(
       'form',
       { class: 'tailor-form', novalidate: true },
-      field({ id: 'tailor-base', label: t('tailor.angle.base'), control: select }),
+      choiceGroup,
+      h('div', { class: 'tailor-field' }, baseLabel, select),
       languageBox,
       h('div', { class: 'tailor-inputs' }, ...typedFields),
       topics,
+      letterBox,
       noAi ? noAiBox() : null,
       problem,
       h('footer', { class: 'tailor-actions' }, back, h('span', { class: 'tailor-gap' }), go)
     );
     form.addEventListener('submit', (event) => {
       event.preventDefault();
-      const problems = logic.checkInputs(view.inputs);
+      const problems = logic.checkInputs(currentInputs());
       for (const key of logic.INPUT_FIELDS) typedErrors[key].textContent = problems[key] ? t(problems[key]) : '';
+      hookError.textContent = problems.hook ? t(problems.hook, { max: logic.LETTER_LIMITS.hook }) : '';
       if (Object.keys(problems).length) {
-        typed[Object.keys(problems)[0]].focus();
+        const first = Object.keys(problems)[0];
+        const target = first === 'hook' ? document.getElementById('tailor-hook') : typed[first];
+        if (target) target.focus();
         return;
       }
       view.baseId = select.value;
       send(go);
     });
     return panel(t('tailor.angle.title'), t('tailor.angle.lead'), form);
+  }
+
+  // "What do you want?": Résumé, Cover letter or Both. onChange() redraws the letter's fields.
+  function choiceStep(onChange) {
+    const group = h('div', { class: 'segmented tailor-choice', role: 'radiogroup', 'aria-label': t('tailor.choice.title') },
+      ...logic.CHOICES.flatMap((code) => [
+        h('input', { type: 'radio', name: 'tailor-choice', id: `tailor-choice-${code}`, value: code, props: { checked: view.choice === code } }),
+        h('label', { for: `tailor-choice-${code}`, text: t(`tailor.choice.${code}`) }),
+      ]));
+    group.addEventListener('change', (event) => {
+      view.choice = event.target.value;
+      onChange();
+    });
+    return h('div', { class: 'tailor-field' }, h('span', { class: 'edit-label', text: t('tailor.choice.title') }), group,
+      h('p', { class: 'tailor-hint', text: t('tailor.choice.hint') }));
+  }
+
+  // The letter's own fields: the letter for the layout and sender, up to two letters as
+  // examples of tone (none ticked at first), the hook, the length, the language.
+  function letterFields(hookError) {
+    const letters = view.choices.letters || [];
+    const L = view.letter;
+    const baseSelect = h('select', { class: 'field', id: 'tailor-base-letter' },
+      h('option', { value: '', text: t('tailor.letter.base_none'), props: { selected: !L.base_letter_id } }),
+      ...letters.map((d) => h('option', { value: d.id, text: docLabel(d), props: { selected: d.id === L.base_letter_id } })));
+    const voiceHint = h('p', { class: 'tailor-hint', text: letters.length ? t('tailor.letter.voice_hint') : t('tailor.letter.no_letters') });
+    const picker = voicePicker(letters, L);
+    const voices = picker.labels;
+    baseSelect.addEventListener('change', () => {
+      L.base_letter_id = baseSelect.value || null;
+      picker.sync();
+    });
+    const hook = h('input', { class: 'field', type: 'text', id: 'tailor-hook', maxlength: String(logic.LETTER_LIMITS.hook + 20), placeholder: t('tailor.letter.hook_placeholder'), value: L.hook || '' });
+    hook.addEventListener('input', () => {
+      L.hook = hook.value;
+    });
+    const lengths = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('tailor.letter.length') },
+      ...Object.keys(logic.LENGTHS).flatMap((code) => [
+        h('input', { type: 'radio', name: 'tailor-length', id: `tailor-length-${code}`, value: code, props: { checked: L.length === code } }),
+        h('label', { for: `tailor-length-${code}`, text: t(`tailor.letter.length_${code}`) }),
+      ]));
+    lengths.addEventListener('change', (event) => {
+      L.length = event.target.value;
+    });
+    const base = view.choices.documents.find((d) => d.id === view.baseId);
+    const lang = L.letter_language || logic.letterLanguage(view.ad && view.ad.language, base && base.language);
+    const langs = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('tailor.letter.language') },
+      ...['en', 'fr'].flatMap((code) => [
+        h('input', { type: 'radio', name: 'tailor-letter-lang', id: `tailor-letter-lang-${code}`, value: code, props: { checked: lang === code } }),
+        h('label', { for: `tailor-letter-lang-${code}`, text: t(`tailor.lang.${code}`) }),
+      ]));
+    langs.addEventListener('change', (event) => {
+      L.letter_language = event.target.value;
+    });
+    return h('fieldset', { class: 'tailor-letter-fields' },
+      h('legend', { class: 'tailor-letter-legend', text: t('tailor.letter.title') }),
+      field({ id: 'tailor-base-letter', label: t('tailor.letter.base'), hint: t('tailor.letter.base_hint'), control: baseSelect }),
+      h('fieldset', { class: 'tailor-topics' },
+        h('legend', { class: 'edit-label', text: t('tailor.letter.voice') }),
+        voiceHint,
+        voices.length ? h('div', { class: 'tailor-topic-grid' }, voices) : null),
+      field({ id: 'tailor-hook', label: t('tailor.letter.hook'), hint: t('tailor.letter.hook_hint'), control: hook, error: hookError }),
+      h('div', { class: 'tailor-grid' },
+        h('div', { class: 'tailor-field' }, h('span', { class: 'edit-label', text: t('tailor.letter.length') }), lengths),
+        h('div', { class: 'tailor-field' }, h('span', { class: 'edit-label', text: t('tailor.letter.language') }), langs)));
+  }
+
+  // What the request is made from: the typed fields, and the letter's when one is asked for.
+  function currentInputs() {
+    const base = view.choices.documents.find((d) => d.id === view.baseId);
+    const letter = { ...view.letter };
+    if (!letter.letter_language) letter.letter_language = logic.letterLanguage(view.ad && view.ad.language, base && base.language);
+    return logic.cleanInputs({ ...view.inputs, ...(view.choice === 'resume' ? {} : letter), choice: view.choice });
   }
 
   function noAiBox() {
@@ -420,18 +626,19 @@ export function renderTailor(ctx) {
   // ---- sending ----
 
   function requestKey() {
-    return JSON.stringify([view.ad && view.ad.id, view.baseId, logic.cleanInputs(view.inputs)]);
+    return JSON.stringify([view.ad && view.ad.id, view.baseId, currentInputs()]);
   }
 
-  async function send(button) {
+  // again: "Ask again" for the part of a "Both" still missing (the same request, that part).
+  async function send(button, again = false) {
     if (button) button.disabled = true;
     view.problem = null;
     const key = requestKey();
     try {
       // The same choices as the request already made: ask again for it (after a refused
       // answer, Copy-paste mode then gets a correction request for the same chat).
-      if (!view.record || view.record.status === 'done' || view.sentKey !== key) {
-        view.record = await call('tailoring_start', view.ad.id, view.baseId, logic.cleanInputs(view.inputs));
+      if (!again && (!view.record || view.record.status === 'done' || view.sentKey !== key)) {
+        view.record = await call('tailoring_start', view.ad.id, view.baseId, currentInputs());
         view.sentKey = key;
       }
     } catch (exc) {
@@ -442,7 +649,7 @@ export function renderTailor(ctx) {
     if (button) button.disabled = false;
     const record = view.record;
     openAiPanel({
-      task: 'tailor_resume',
+      task: record.task || 'tailor_resume', // the résumé, the letter, both, or the part asked again
       prepare: () => call('tailoring_prepare', record.id),
       sizeHint: true,
       onResult: (value, proposalId) => complete(record.id, proposalId),
@@ -456,6 +663,7 @@ export function renderTailor(ctx) {
     try {
       view.record = await call('tailoring_complete', tailoringId, proposalId);
       view.working = false;
+      view.letterPages = 1;
       if (alive()) show(3);
     } catch (exc) {
       view.working = false;
@@ -480,9 +688,55 @@ export function renderTailor(ctx) {
   }
 
   function resultStep() {
-    const result = resultView(view.record, { onOpen: (documentId) => ctx.go('resume_editor', { documentId }) });
-    result.prepend(sentBar(view.record.result_document_id)); // Analytics: Mark as sent
+    const record = view.record;
+    const result = resultView(record, {
+      onOpen: (documentId) => ctx.go('resume_editor', { documentId }),
+      onOpenLetter: (documentId) => ctx.go('letter_editor', { documentId }),
+      onRetry: (button) => send(button, true),
+      // "Write a cover letter for this job": the same ad, from the résumé just made
+      onWriteLetter: () => {
+        refreshDocuments(); // the résumé just made joins the list, chosen
+        view.choice = 'letter';
+        view.baseId = record.result_document_id;
+        view.record = null;
+        view.sentKey = null;
+        view.problem = null;
+        show(2);
+      },
+      letterPagesCount: view.letterPages,
+    });
+    // Analytics: Mark as sent (one application for the job: the résumé's, else the letter's)
+    const sentDoc = record.result_document_id || record.letter_document_id;
+    if (sentDoc) result.prepend(sentBar(sentDoc));
+    if (record.letter_document_id) measureLetter(record, result);
     return result;
+  }
+
+  // The résumés to start from again (the one just made is among them).
+  function refreshDocuments() {
+    call('tailor_choices').then((choices) => {
+      if (!alive()) return;
+      view.choices = choices;
+      if (view.step === 2) show(2, { focus: false });
+    }, () => {});
+  }
+
+  // The letter drawn as it prints, out of sight: a word when it runs onto a second page.
+  async function measureLetter(record, result) {
+    let doc = null;
+    try {
+      doc = await call('document_get', record.letter_document_id);
+    } catch (exc) {
+      return; // the letter cannot be read now: no word about its pages
+    }
+    if (!alive() || !result.isConnected || view.record !== record) return;
+    const box = h('div', { class: 'tailor-measure', 'aria-hidden': 'true' });
+    result.append(box);
+    const pages = letterPages(doc.content, doc.template, box);
+    box.remove();
+    view.letterPages = pages;
+    const target = result.querySelector('.tailor-letter-pages');
+    if (target) showLetterPages(target, pages, () => ctx.go('letter_editor', { documentId: record.letter_document_id }));
   }
 
   // ---- start ----
@@ -505,11 +759,18 @@ export function renderTailor(ctx) {
       return;
     }
     if (!alive()) return;
+    view.choice = logic.startChoice(view.choices, params.choice);
     if (view.record) {
-      view.inputs = { ...logic.cleanInputs(view.record.inputs || {}) };
+      const inputs = view.record.inputs || {};
+      view.inputs = { ...logic.cleanInputs({ ...inputs, choice: 'resume' }) };
+      view.choice = logic.CHOICES.includes(inputs.choice) ? inputs.choice : 'resume';
+      if (view.choice !== 'resume') {
+        const clean = logic.cleanInputs(inputs);
+        view.letter = { hook: clean.hook, length: clean.length, letter_language: clean.letter_language, base_letter_id: clean.base_letter_id, voice_ids: clean.voice_ids };
+      }
       view.baseId = view.record.base_document_id;
       view.sentKey = view.record.status === 'done' ? null : requestKey();
-      if (view.record.status === 'failed' && view.record.error) {
+      if (view.record.status === 'failed' && view.record.error && !logic.partsOf(view.record).retry) {
         view.problem = { text: t('tailor.problem.bad_answer'), hint: t('tailor.problem.bad_answer_hint'), details: String(view.record.error).split('\n').filter(Boolean) };
       }
     }

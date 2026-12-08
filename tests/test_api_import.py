@@ -381,3 +381,27 @@ def test_discarding_while_reading_cancels_the_task(api, tmp_path, monkeypatch):
     ok(api.import_discard(begun["import_id"]))
     view = wait(api, begun["task_id"])
     assert view["status"] == "failed" and view["error"] == "import_cancelled"
+
+
+# ---------------------------------------------------------------------------
+# Next to "Write a cover letter for a job ad": an imported letter is a letter like any other
+
+
+def test_an_imported_letter_can_be_the_layout_or_a_tone_example(api, tmp_path):
+    from sample_content import sample
+    from tailored import job_ads, tailoring
+
+    profile = open_new(api)
+    _, first = started(api, F.letter_en_docx(tmp_path / "a.docx"), kind="letter")
+    base = ok(api.import_confirm(first, "Imported letter"))
+    _, second = started(api, F.letter_en_docx(tmp_path / "b.docx"), kind="letter")
+    voice = ok(api.import_confirm(second, "Imported letter 2"))
+    letters = {d["id"] for d in ok(api.tailor_choices())["letters"]}
+    assert {base["id"], voice["id"]} <= letters
+    resume = documents.create(api._conn, profile["id"], "resume", "CV", "en", sample())
+    ad = job_ads.add(api._conn, profile["id"], "Export Sales Manager\nNordvik Pumps is hiring an Export Sales Manager.")
+    inputs = {"emphasis": "", "angle": "", "notes": "", "topics": [], "choice": "letter",
+              "base_letter_id": base["id"], "voice_ids": [voice["id"]]}
+    record = tailoring.start(api._conn, profile["id"], ad["id"], resume["id"], inputs)
+    request = tailoring.prepare(api._conn, profile["id"], record["id"])
+    assert request["payload"].get("voice_examples")  # the imported letter's paragraphs, as the example

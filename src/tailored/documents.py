@@ -388,12 +388,44 @@ def delete(conn: sqlite3.Connection, profile_id: str, document_id: str) -> None:
                 "profile_id = ? AND (result_document_id = ? OR "
                 "(base_document_id = ? AND status IN ('draft', 'waiting', 'failed')))"
             )
+            params: Tuple[str, ...] = (profile_id, document_id, document_id)
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(tailorings)").fetchall()}
+            if "letter_document_id" in columns:
+                # Write a cover letter: a tailoring that made a résumé and a letter keeps the
+                # one that stays (with its facts to check) and forgets the one deleted; one
+                # that made only this letter goes with it, as a résumé's does.
+                for kept in conn.execute(
+                    "SELECT id, summary_json FROM tailorings WHERE profile_id = ? AND letter_document_id = ? "
+                    "AND result_document_id IS NOT NULL",
+                    (profile_id, document_id),
+                ).fetchall():
+                    # The letter's facts to check go with it; the résumé's stay.
+                    try:
+                        summary = json.loads(kept["summary_json"] or "null")
+                    except ValueError:
+                        summary = None
+                    if isinstance(summary, dict) and "letter" in summary:
+                        summary.pop("letter")
+                        conn.execute(
+                            "UPDATE tailorings SET summary_json = ? WHERE id = ? AND profile_id = ?",
+                            (json.dumps(summary, ensure_ascii=False), kept["id"], profile_id),
+                        )
+                conn.execute(
+                    "UPDATE tailorings SET letter_document_id = NULL WHERE profile_id = ? AND letter_document_id = ? "
+                    "AND result_document_id IS NOT NULL",
+                    (profile_id, document_id),
+                )
+                conn.execute(
+                    "UPDATE tailorings SET result_document_id = NULL WHERE profile_id = ? AND result_document_id = ? "
+                    "AND letter_document_id IS NOT NULL",
+                    (profile_id, document_id),
+                )
+                gone = gone[:-1] + " OR letter_document_id = ?)"
+                params = params + (document_id,)
             # Their AI requests (the résumé, notes and ad text that were sent) do not stay either.
-            for row in conn.execute(
-                "SELECT proposal_id FROM tailorings WHERE " + gone, (profile_id, document_id, document_id)
-            ).fetchall():
+            for row in conn.execute("SELECT proposal_id FROM tailorings WHERE " + gone, params).fetchall():
                 proposals.forget(conn, profile_id, row["proposal_id"])
-            conn.execute("DELETE FROM tailorings WHERE " + gone, (profile_id, document_id, document_id))
+            conn.execute("DELETE FROM tailorings WHERE " + gone, params)
         conn.execute(
             "DELETE FROM document_versions WHERE document_id IN "
             "(SELECT id FROM documents WHERE id = ? AND profile_id = ?)",

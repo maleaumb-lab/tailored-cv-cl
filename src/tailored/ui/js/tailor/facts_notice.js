@@ -1,6 +1,7 @@
 // The Résumé Editor's notice for a tailored résumé: the facts the truth check could not find in
 // the base résumé or the ticked notes, each with "Go to", above the page. Dismissible. A list,
-// not underlines in the page (this version).
+// not underlines in the page (this version). The Cover Letter Editor shows the same notice for
+// a letter written for a job ad, with the letter's facts to check.
 //
 // addTailoringNotice(session, redraw): asks Python whether the open document is a tailoring
 // result and, if it has facts to check, adds the notice to the editor's notices.
@@ -11,7 +12,22 @@ import { t } from '../i18n.js';
 
 function whereText(check) {
   if (check.where) return check.where;
-  return check.path === 'header.title' ? t('tailor.where.headline') : '';
+  if (check.path === 'header.title') return t('tailor.where.headline');
+  // a letter's facts: the part of the letter they sit in
+  if (check.paragraph) return t('tailor.where.paragraph', { n: check.paragraph });
+  if (['subject', 'greeting', 'closing'].includes(check.path)) return t(`tailor.where.${check.path}`);
+  if (check.kind === 'recipient' || check.kind === 'recipient_contact') return t('tailor.where.recipient');
+  return '';
+}
+
+// The facts to check of the document open in an editor: the letter's when it is the letter a
+// tailoring made, else the résumé's.
+export function checksFor(record, documentId) {
+  if (!record) return [];
+  if (documentId && record.letter_document_id === documentId) {
+    return record.letter && Array.isArray(record.letter.checks) ? record.letter.checks : [];
+  }
+  return Array.isArray(record.checks) ? record.checks : [];
 }
 
 // The text of one fact: “SAP” · number · Experience · Sales Representative, Alder & Finch
@@ -24,9 +40,10 @@ export function factLine(check) {
 }
 
 // The notice element, or null when there is nothing to check.
-export function factsNotice(record, { onGo, onDismiss }) {
-  const checks = record && Array.isArray(record.checks) ? record.checks : [];
+export function factsNotice(record, { onGo, onDismiss, documentId = null }) {
+  const checks = checksFor(record, documentId);
   if (!checks.length) return null;
+  const isLetter = Boolean(documentId && record.letter_document_id === documentId);
   const items = checks.map((check) =>
     h(
       'li',
@@ -37,11 +54,13 @@ export function factsNotice(record, { onGo, onDismiss }) {
         h('span', { class: 'tailor-facts-fact', text: factLine(check) }),
         check.snippet ? h('span', { class: 'tailor-facts-snippet selectable', text: check.snippet }) : null
       ),
-      h(
-        'button',
-        { type: 'button', class: 'btn btn-quiet ed-small tailor-facts-go', on: { click: () => onGo(check.path) } },
-        h('span', { text: t('tailor.facts.go') })
-      )
+      check.path // a recipient line left out has no place on the page
+        ? h(
+          'button',
+          { type: 'button', class: 'btn btn-quiet ed-small tailor-facts-go', on: { click: () => onGo(check.path) } },
+          h('span', { text: t('tailor.facts.go') })
+        )
+        : null
     )
   );
   const dismiss = h(
@@ -62,8 +81,8 @@ export function factsNotice(record, { onGo, onDismiss }) {
     h(
       'div',
       { class: 'ed-notice-body' },
-      h('p', { class: 'ed-notice-text tailor-facts-title', text: t('tailor.facts.title', { count: checks.length }) }),
-      h('p', { class: 'tailor-facts-lead', text: t('tailor.facts.lead') }),
+      h('p', { class: 'ed-notice-text tailor-facts-title', text: t(isLetter ? 'tailor.facts.title_letter' : 'tailor.facts.title', { count: checks.length }) }),
+      h('p', { class: 'tailor-facts-lead', text: t(isLetter ? 'tailor.facts.lead_letter' : 'tailor.facts.lead') }),
       h('ul', { class: 'tailor-facts-list' }, items)
     ),
     dismiss
@@ -90,6 +109,7 @@ export function addTailoringNotice(s, redraw) {
       if (!record || s.notices.some((n) => n.kind === 'tailoring')) return;
       let entry = null;
       const element = factsNotice(record, {
+        documentId,
         onGo: (path) => goToField(path),
         onDismiss: () => {
           s.notices = s.notices.filter((n) => n !== entry);

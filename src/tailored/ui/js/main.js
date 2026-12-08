@@ -15,6 +15,7 @@ import { renderYourData } from './data/your_data.js';
 import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a résumé to a job ad
 import { renderAnalytics } from './analytics/analytics.js'; // Analytics
 import { confirmLeaveImport, leaveImport, renderImport } from './import/import_view.js'; // Import a file
+import { leaveSpotter, renderSpotter } from './spotter/spotter.js'; // Job Spotter
 
 const t = i18n.t;
 
@@ -73,6 +74,7 @@ function renderView(view, params) {
   const go = (target, targetParams) => router.go(target, targetParams);
   if (view !== 'tailor') leaveTailor();
   if (view !== 'import') leaveImport();
+  if (view !== 'spotter') leaveSpotter(); // Job Spotter
   if (view === 'resume_editor') {
     leaveHome();
     leaveLetterEditor();
@@ -100,6 +102,8 @@ function renderView(view, params) {
   if (view === 'import') return renderImport({ state, params: params || {}, setParams: (next) => router.setParams(next), go });
   // Analytics: the day calendar, rankings and applications
   if (view === 'analytics') return renderAnalytics({ state, go });
+  // Job Spotter: offers pasted or dropped, scored and followed
+  if (view === 'spotter') return renderSpotter({ state, go, setAi });
   return renderPlaceholder(view);
 }
 

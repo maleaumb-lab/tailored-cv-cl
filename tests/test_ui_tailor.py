@@ -55,7 +55,6 @@ def test_keys_built_at_run_time_exist(strings):
     families = {
         "tailor.result.%s_one": ("rewritten", "reordered", "removed", "hidden", "shown", "tags"),
         "tailor.result.%s_many": ("rewritten", "reordered", "removed", "hidden", "shown", "tags"),
-        "tailor.check.kind.%s": ("number", "year", "name", "fact", "language", "placeholder", "moved_placeholder"),
         "tailor.lang.%s": ("en", "fr"),
         "tailor.step.%s": ("1", "2", "3"),
         "tailor.topic.%s": (
@@ -65,6 +64,19 @@ def test_keys_built_at_run_time_exist(strings):
         "tailor.input.%s": ("emphasis", "angle", "notes"),
         "tailor.input.%s_hint": ("emphasis", "angle", "notes"),
         "tailor.status.%s": ("draft", "waiting", "failed"),
+        # Write a cover letter for a job ad
+        "tailor.choice.%s": ("resume", "letter", "both"),
+        "tailor.letter.length_%s": ("short", "standard", "long"),
+        "tailor.result.retry_%s": ("resume", "letter"),
+        "tailor.result.partial_%s": ("resume", "letter"),
+        "tailor.result.%s_for": ("saved", "saved_both", "saved_letter"),
+        "tailor.where.%s": ("paragraph", "subject", "greeting", "closing", "recipient"),
+        "tailor.check.kind.%s": (
+            "number", "year", "name", "fact", "language", "placeholder", "moved_placeholder",
+            "from_ad", "other_letter", "copied", "recipient", "recipient_contact",
+        ),
+        "ai.task.%s": ("tailor_resume", "tailor_letter", "tailor_both"),
+        "data.%s.letter_tailored": ("log", "kind_filter"),
     }
     missing = [
         pattern % value

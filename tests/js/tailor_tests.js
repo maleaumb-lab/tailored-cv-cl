@@ -276,4 +276,220 @@ test('a line whose rewrite was refused for a moved contact says so and shows the
   assert(view.querySelector('.tailor-check-fact').textContent.includes(t('tailor.check.kind.moved_placeholder')), 'in the result too');
 });
 
+// ---------- Write a cover letter for a job ad ----------
+
+const LETTER_CHECKS = [
+  { path: 'paragraphs.p2.text', text: 'SAP', kind: 'from_ad', snippet: 'I have used SAP for years.', where: '', paragraph: 2 },
+  { path: 'paragraphs.p1.text', text: 'Calder Valves', kind: 'other_letter', snippet: 'I admire Calder Valves.', where: '', paragraph: 1 },
+  { path: '', text: 'Mr Invented Manager', kind: 'recipient', snippet: '', where: '' },
+];
+const BOTH = {
+  ...RECORD,
+  choice: 'both',
+  letter_document_id: 'let7',
+  parts: { resume: 'done', letter: 'done' },
+  letter: { checks: LETTER_CHECKS, words: 274, recipient_dropped: [{ text: 'Mr Invented Manager', reason: 'not_in_ad' }] },
+};
+
+test('the choice keeps Résumé exactly as before and adds the letter fields otherwise', () => {
+  const typed = { emphasis: ' x ', angle: '', notes: '', topics: ['skills'], hook: 'h', voice_ids: ['a'] };
+  assertEqual(logic.cleanInputs({ ...typed, choice: 'resume' }), { emphasis: 'x', angle: '', notes: '', topics: ['skills'] });
+  assertEqual(logic.cleanInputs(typed), { emphasis: 'x', angle: '', notes: '', topics: ['skills'] });
+  assertEqual(logic.cleanInputs({ ...typed, choice: 'both', hook: '  two\n lines ', voice_ids: ['a', 'b', 'c'], length: 'epic' }), {
+    emphasis: 'x', angle: '', notes: '', topics: ['skills'],
+    choice: 'both', hook: 'two lines', length: 'standard', letter_language: '', base_letter_id: null, voice_ids: ['a', 'b'],
+  });
+  assertEqual(logic.checkInputs({ choice: 'letter', hook: 'x'.repeat(301) }), { hook: 'tailor.letter.error_hook' });
+  assertEqual(logic.checkInputs({ choice: 'resume', hook: 'x'.repeat(301) }), {});
+});
+
+test('the choice step: its default, its button, two voice examples at most, the letter language', () => {
+  assertEqual(logic.startChoice({ default_choice: 'resume' }), 'resume');
+  assertEqual(logic.startChoice({}), 'both');
+  assertEqual(logic.startChoice({ default_choice: 'resume' }, 'letter'), 'letter');
+  assertEqual(['resume', 'letter', 'both'].map(logic.goKey), ['tailor.angle.go', 'tailor.angle.go_letter', 'tailor.angle.go_both']);
+  let ids = logic.toggleVoice([], 'a', true);
+  ids = logic.toggleVoice(ids, 'b', true);
+  ids = logic.toggleVoice(ids, 'c', true);
+  assertEqual(ids, ['b', 'c']);
+  assertEqual(logic.toggleVoice(ids, 'b', false), ['c']);
+  assertEqual(logic.letterLanguage('fr', 'en'), 'fr');
+  assertEqual(logic.letterLanguage('', 'fr'), 'fr');
+  assertEqual(logic.letterLanguage(null, null), 'en');
+  for (const key of ['tailor.choice.title', 'tailor.choice.resume', 'tailor.choice.letter', 'tailor.choice.both', 'tailor.angle.go_both', 'tailor.letter.voice_hint']) {
+    assert(t(key) !== key, key);
+  }
+});
+
+test('a "Both" result shows the letter, its facts to check and the résumé', () => {
+  let letter = null;
+  const view = resultView(BOTH, { onOpen() {}, onOpenLetter: (id) => { letter = id; } });
+  document.body.append(view);
+  assertEqual(view.querySelector('.tailor-panel-title').textContent, t('tailor.result.title_both'));
+  const block = view.querySelector('.tailor-letter');
+  assert(block && block.classList.contains('has-checks'), 'the letter block');
+  const facts = Array.from(block.querySelectorAll('.tailor-check-fact')).map((el) => el.textContent);
+  assertEqual(facts.length, 3);
+  assert(facts[0].includes(t('tailor.check.kind.from_ad')) && facts[0].includes(t('tailor.where.paragraph', { n: 2 })), facts[0]);
+  assert(facts[1].includes(t('tailor.check.kind.other_letter')), facts[1]);
+  assert(facts[2].includes('Mr Invented Manager') && facts[2].includes(t('tailor.check.kind.recipient')), facts[2]);
+  assert(block.textContent.includes(t('tailor.letter.words', { count: 274 })), 'word count');
+  block.querySelector('.tailor-open-letter').click();
+  assertEqual(letter, 'let7');
+  assert(view.querySelector('.tailor-checks'), 'the résumé part is there too');
+  assert(!view.querySelector('.tailor-write-letter'), 'no "Write a cover letter" when there is one');
+  assertEqual(view.querySelector('.tailor-letter-pages').children.length, 0);
+  view.remove();
+});
+
+test('a letter running onto a second page says so, with Open in the editor', () => {
+  let opened = null;
+  const view = resultView(BOTH, { onOpen() {}, onOpenLetter: (id) => { opened = id; }, letterPagesCount: 2 });
+  const box = view.querySelector('.tailor-letter-pages');
+  assert(box.textContent.includes(t('tailor.letter.second_page', { pages: 2 })), box.textContent);
+  box.querySelector('button').click();
+  assertEqual(opened, 'let7');
+});
+
+test('a letter-only result opens the letter from its head', () => {
+  let opened = null;
+  const record = { ...BOTH, choice: 'letter', result_document_id: null, parts: { resume: null, letter: 'done' }, checks: [], summary: { changes: [] } };
+  const view = resultView(record, { onOpen() { opened = 'resume'; }, onOpenLetter: (id) => { opened = id; } });
+  assertEqual(view.querySelector('.tailor-panel-title').textContent, t('tailor.result.title_letter'));
+  assert(!view.querySelector('.tailor-checks'), 'no résumé part');
+  view.querySelector('.tailor-open').click();
+  assertEqual(opened, 'let7');
+});
+
+test('"Both" with the letter refused keeps the résumé and asks again only for the letter', () => {
+  const record = {
+    ...RECORD, choice: 'both', status: 'failed', letter_document_id: null, letter: null,
+    parts: { resume: 'done', letter: 'pending' }, error: 'letter.paragraphs: needs 2 to 6 paragraphs (1 given)',
+  };
+  assertEqual(logic.partsOf(record).retry, 'letter');
+  assertEqual(logic.stepOf(record), 3);
+  let asked = 0;
+  const view = resultView(record, { onOpen() {}, onRetry: () => { asked += 1; } });
+  assertEqual(view.querySelector('.tailor-panel-title').textContent, t('tailor.result.title_partial'));
+  assert(view.textContent.includes(t('tailor.result.partial_letter')), 'says what happened');
+  assert(view.textContent.includes('needs 2 to 6 paragraphs'), 'the problem');
+  const again = view.querySelector('.tailor-retry');
+  assertEqual(again.textContent, t('tailor.result.retry_letter'));
+  again.click();
+  assertEqual(asked, 1);
+  assert(!view.querySelector('.tailor-letter'), 'no letter yet');
+});
+
+test('a finished résumé offers "Write a cover letter for this job"', () => {
+  let asked = false;
+  const view = resultView({ ...RECORD, choice: 'resume', parts: { resume: 'done', letter: null } }, { onOpen() {}, onWriteLetter: () => { asked = true; } });
+  const button = view.querySelector('.tailor-write-letter');
+  assertEqual(button.textContent, t('tailor.result.write_letter'));
+  button.click();
+  assert(asked, 'asked');
+});
+
+test('the editor notice of a letter lists the letter facts; a left-out recipient has no Go to', () => {
+  const went = [];
+  const notice = factsNotice(BOTH, { documentId: 'let7', onGo: (path) => went.push(path), onDismiss() {} });
+  assert(notice.textContent.includes(t('tailor.facts.title_letter', { count: 3 })), notice.textContent);
+  assertEqual(notice.querySelectorAll('.tailor-facts-item').length, 3);
+  const buttons = notice.querySelectorAll('.tailor-facts-go');
+  assertEqual(buttons.length, 2);
+  buttons[0].click();
+  assertEqual(went, ['paragraphs.p2.text']);
+  const resumeNotice = factsNotice(BOTH, { documentId: 'doc9', onGo() {}, onDismiss() {} });
+  assertEqual(resumeNotice.querySelectorAll('.tailor-facts-item').length, 2); // the résumé's own
+});
+
+test('the removal question lists the letters as an item and in the keep line', async () => {
+  const text = removalText('Calvane Pumps', { finished: 1, checks: 3, unfinished: 0, letters: 1, letter_checks: 2 });
+  assertEqual(text.keep, t('tailor.ads.confirm_keep_letters'));
+  assertEqual(text.items, [
+    t('tailor.ads.confirm_finished_one', { count: 1 }), t('tailor.ads.confirm_checks_many', { count: 3 }),
+    t('tailor.ads.confirm_letters_one', { count: 1 }),
+  ]);
+  const two = removalText('Calvane Pumps', { finished: 2, checks: 0, unfinished: 0, letters: 2 });
+  assert(two.items.includes(t('tailor.ads.confirm_letters_many', { count: 2 })), two.items.join(' | '));
+  assert(two.items[1].includes('2'), two.items[1]);
+  await i18n.load('fr');
+  const fr = removalText('Calvane Pumps', { finished: 2, checks: 0, unfinished: 0, letters: 2 });
+  assert(fr.items[1].includes('2 lettres de motivation') && !fr.items[1].includes('—'), fr.items[1]);
+  await i18n.load('en');
+});
+
+test('the base letter cannot also be ticked as an example of tone', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const letters = [
+    { id: 'l1', title: 'Calder letter', updated_at: '2026-12-01T10:00:00' },
+    { id: 'l2', title: 'Orbis letter', updated_at: '2026-12-02T10:00:00' },
+  ];
+  const state = { base_letter_id: null, voice_ids: ['l1'] };
+  const picker = voicePicker(letters, state);
+  const grid = document.createElement('div');
+  grid.append(...picker.labels);
+  document.body.append(grid);
+  const boxes = grid.querySelectorAll('input[type=checkbox]');
+  const notes = grid.querySelectorAll('.tailor-voice-base');
+  assert(!boxes[0].disabled && boxes[0].checked && notes[0].hidden, 'no base: l1 ticked and free');
+  state.base_letter_id = 'l1';
+  picker.sync();
+  assert(boxes[0].disabled && !boxes[0].checked && !notes[0].hidden, 'l1 is the base: off, unticked, with a note');
+  assertEqual(state.voice_ids, []);
+  assertEqual(notes[0].textContent, t('tailor.letter.voice_is_base'));
+  boxes[1].checked = true;
+  boxes[1].dispatchEvent(new Event('change'));
+  assertEqual(state.voice_ids, ['l2']);
+  state.base_letter_id = 'l2';
+  picker.sync();
+  assert(!boxes[0].disabled && boxes[1].disabled && !boxes[1].checked, 'the note follows the base');
+  assertEqual(state.voice_ids, []);
+  assertEqual(logic.toggleVoice(['l1'], 'l2', true, 'l2'), ['l1']);
+  assertEqual(logic.withBase(['l1', 'l2'], 'l1'), ['l2']);
+  grid.remove();
+});
+
+test('the new letter check kinds have their words', () => {
+  for (const kind of ['language_name', 'link']) {
+    assert(logic.LETTER_CHECK_KINDS.includes(kind), kind);
+    assert(t(`tailor.check.kind.${kind}`) !== `tailor.check.kind.${kind}`, kind);
+  }
+});
+
+test('the "what is sent" sheet names every item of a "Both" request', async () => {
+  const sent = [
+    'ai.sent.resume_language', 'ai.sent.user_language', 'ai.sent.job_ad', 'ai.sent.resume', 'ai.sent.letter_language',
+    'ai.sent.letter_length', 'ai.sent.company', 'ai.sent.role', 'ai.sent.hook', 'ai.sent.voice_examples',
+  ].map((label_key) => ({ label_key, chars: 12 }));
+  sent.push({ label_key: 'ai.sent.contacts_withheld', chars: null }, { label_key: 'ai.sent.letters_not_sent', chars: null });
+  const { openAiPanel } = await import('/js/ai_panel.js');
+  openAiPanel({
+    task: 'tailor_both',
+    prepare: async () => ({ proposal_id: 'p1', prompt: 'x'.repeat(40), sent, mode: 'copy_paste', task: 'tailor_both' }),
+    onResult() {},
+  });
+  for (let i = 0; i < 20 && !document.querySelector('.sent-list'); i += 1) await new Promise((r) => setTimeout(r, 10));
+  const title = document.querySelector('#ai-panel-title').textContent;
+  assertEqual(title, t('ai.task.tailor_both'));
+  const labels = Array.from(document.querySelectorAll('.sent-label')).map((el) => el.textContent);
+  for (const item of sent) assert(labels.includes(t(item.label_key)) && t(item.label_key) !== item.label_key, item.label_key);
+  document.querySelector('.dialog-backdrop').remove();
+});
+
+test('the Standard fixture letter prints on one page', async () => {
+  const { letterPages } = await import('/js/tailor/tailor.js');
+  const fixture = await (await fetch('/fixtures/letter_answer_standard.json')).json();
+  const box = document.createElement('div');
+  box.className = 'tailor-measure';
+  document.body.append(box);
+  const pages = letterPages(fixture.letter, 'classic', box);
+  box.remove();
+  assertEqual(pages, 1);
+  const longer = JSON.parse(JSON.stringify(fixture.letter));
+  longer.paragraphs = [...longer.paragraphs, ...longer.paragraphs, ...longer.paragraphs].map((p, i) => ({ ...p, id: `q${i}` }));
+  document.body.append(box);
+  assert(letterPages(longer, 'classic', box) > 1, 'three times longer runs onto a second page');
+  box.remove();
+});
+
 run();

@@ -24,8 +24,12 @@ WEEKS = 12
 MIN_FOR_RATE = 5
 CALENDAR_DAYS = 365
 MEASURES = ("documents", "applications")
-DOCUMENT_KINDS = ("document_created", "resume_tailored", "document_exported")
-ACTIONS = {"document_created": "created", "resume_tailored": "tailored", "document_exported": "exported"}
+# letter_tailored: a cover letter written for a job ad is a document produced, "tailored" too
+DOCUMENT_KINDS = ("document_created", "resume_tailored", "document_exported", "letter_tailored")
+ACTIONS = {
+    "document_created": "created", "resume_tailored": "tailored", "document_exported": "exported",
+    "letter_tailored": "tailored",
+}
 ANSWERED = ("reply", "interview", "offer", "rejected")
 
 
