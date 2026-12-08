@@ -24,6 +24,7 @@ import { renderHistory } from './history_view.js';
 import { createPage } from './page.js';
 import { createPanel } from './sections_panel.js';
 import { createEditorState } from './state.js';
+import { addTailoringNotice } from '../tailor/facts_notice.js'; // Tailor a résumé to a job ad
 
 const TOAST_MS = 3800;
 const SAVED_FLASH_MS = 2600;
@@ -214,6 +215,11 @@ async function openDocument(ctx, root, id, list) {
   syncUnsaved();
   if (content.header && content.header.photo) loadPhoto(session);
   if (root.isConnected) mount(ctx, root);
+  // Tailor a résumé to a job ad: a tailored résumé opens with its facts to check
+  const opened = session;
+  addTailoringNotice(opened, () => {
+    if (mounted && session === opened) mounted.refreshChrome(false, true);
+  });
 }
 
 async function loadPhoto(s) {
@@ -378,6 +384,17 @@ function mount(ctx, root) {
     h('div', { class: 'ed-doc' }, title, lang, docsButton),
     h('div', { class: 'ed-actions' }, status, historyButton, saveButton, pdfButton));
 
+  // Tailor a résumé to a job ad: this résumé (saved first) is the one to start from. In the tool
+  // row, which has room for it (the top bar would squeeze the title).
+  const tailorButton = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-tailor', title: t('tailor.editor_hint') }, icon('spark'), h('span', { class: 'ed-tool-label', text: t('tailor.editor_button') }));
+  tailorButton.addEventListener('click', async () => {
+    const wasDirty = hasUnsavedChanges();
+    if (!(await guard('tailor.editor_unsaved'))) return;
+    const documentId = s.doc.id;
+    if (wasDirty) dropSession(); // saved or discarded: the editor reads it again next time
+    if (ctx.go) ctx.go('tailor', { baseDocumentId: documentId });
+  });
+
   // ---- tool row ----
   const undoButton = toolButton('undo', t('editor.undo'), () => state.undo(), { 'aria-keyshortcuts': 'Meta+Z' });
   const redoButton = toolButton('redo', t('editor.redo'), () => state.redo(), { 'aria-keyshortcuts': 'Shift+Meta+Z' });
@@ -393,7 +410,7 @@ function mount(ctx, root) {
     h('div', { class: 'ed-group' }, undoButton, redoButton),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.template') }), templatePicker),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.zoom') }), zoomPicker),
-    h('div', { class: 'ed-group ed-group-end' }, panelToggle));
+    h('div', { class: 'ed-group ed-group-end' }, tailorButton, panelToggle));
 
   // ---- body ----
   const notices = h('div', { class: 'ed-notices', 'aria-live': 'polite' });
@@ -510,6 +527,7 @@ function mount(ctx, root) {
         renderNotices();
       } } }, icon('close'));
       if (n.kind === 'progress') return n.element;
+      if (n.kind === 'tailoring') return n.element; // its own list and dismiss (tailor/facts_notice.js)
       return h('div', { class: `notice ed-notice is-${n.tone}`, role: n.tone === 'error' ? 'alert' : null },
         h('span', { class: 'notice-icon', 'aria-hidden': 'true' }, icon(n.tone === 'error' ? 'alert' : n.tone === 'success' ? 'check' : 'spark')),
         h('div', { class: 'ed-notice-body' },
