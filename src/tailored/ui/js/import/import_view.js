@@ -617,7 +617,7 @@ export function renderImport(ctx) {
     }
     const dropped = (view.dropped_words || []).length
       ? h('p', { class: 'import-hint', text: t('import.dropped_words', { words: view.dropped_words.join(' ') }) }) : null;
-    body.replaceChildren(
+    body.replaceChildren(...[
       ...messages,
       warning(),
       readingBlock(),
@@ -627,7 +627,7 @@ export function renderImport(ctx) {
       moveNotice(),
       h('div', { class: 'import-panes' }, linesPane(), previewPane()),
       footer()
-    );
+    ].filter(Boolean));
     requestAnimationFrame(() => {
       fit();
       if (selected) highlight(selected.line ? { line: view.lines.find((l) => l.n === selected.line.n) || selected.line } : selected);

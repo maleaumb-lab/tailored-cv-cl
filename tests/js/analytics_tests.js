@@ -426,4 +426,11 @@ test('a failed "Show more" says so and leaves the rows', async () => {
   delete handlers.applications_list;
 });
 
+test('a draft sent bar omits the absent error entirely', async () => {
+  handlers.application_for_document = () => okEnv({ id: 'a1', status: 'draft' });
+  const bar = sentBar('d1');
+  await settle();
+  assertEqual(bar.childNodes.length, 2, 'only the instructions and button');
+});
+
 run();

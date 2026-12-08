@@ -102,10 +102,11 @@ export function sentBar(documentId) {
           paint();
         }
       });
-      bar.replaceChildren(
+      bar.replaceChildren(...[
         h('p', { class: 'sent-bar-text', tabindex: '-1', text: t('analytics.tailor.lead') }),
         failure ? h('p', { class: 'field-error sent-bar-error', role: 'alert', text: failure }) : null,
-        button);
+        button,
+      ].filter(Boolean));
     }
     bar.hidden = false;
   }

@@ -123,6 +123,7 @@ test('a Word file: progress, then the lines beside the document', async () => {
   open({ fileId: row.id, kind: 'resume' });
   await until(() => view.querySelector('.import-lines-pane'), 'the review');
   assert(!view.querySelector('.import-warning'), 'no PDF warning for Word');
+  assert(!/null|undefined/.test(view.textContent), 'absent review notices do not render as text');
   const lines = view.querySelectorAll('.import-line');
   assert(lines.length >= 10, 'the lines are listed');
   assert(view.querySelector('.import-preview .doc-sheet'), 'the document is drawn');
