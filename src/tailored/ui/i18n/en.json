@@ -219,6 +219,7 @@
   "startup.crash_dialog": "Tailored CV + CL could not start. A file named crash.log was saved in {folder}. Please send it to the person who gave you the app.",
   "doc.template.classic": "Classic",
   "doc.template.modern": "Modern",
+  "doc.template.editorial": "Editorial",
   "doc.page": "Page {n}",
   "doc.field.name": "Your name",
   "doc.field.headline": "Headline",

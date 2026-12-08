@@ -631,6 +631,93 @@
   }
 }
 
+/* ---------- Editorial ---------- */
+
+.doc-tpl-editorial {
+  --doc-accent: #8F5420;
+}
+
+.doc-tpl-editorial .doc-body {
+  padding: 0 19mm;
+}
+
+.doc-tpl-editorial .doc-header {
+  display: flex;
+  align-items: center;
+  gap: 4mm;
+  padding: 3mm 0 4mm;
+  text-align: center;
+}
+
+.doc-tpl-editorial .doc-name {
+  font: var(--doc-weight-name, 400) var(--doc-size-name, 25pt)/1.12 var(--doc-font-name, var(--doc-sans));
+  letter-spacing: -0.025em;
+}
+
+.doc-tpl-editorial .doc-headline {
+  padding-top: 1.5mm;
+  color: var(--doc-accent);
+  font: var(--doc-weight-headline, 700) var(--doc-size-headline, 11pt)/1.3 var(--doc-font-headline, var(--doc-sans));
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-editorial .doc-contacts:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.9mm 3.8mm;
+  padding-top: 2mm;
+  font: var(--doc-weight-contacts, 400) var(--doc-size-contacts, 8.6pt)/1.35 var(--doc-font-contacts, var(--doc-sans));
+}
+
+.doc-tpl-editorial .doc-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-tpl-editorial .doc-photo-frame {
+  width: 23mm;
+  height: 23mm;
+}
+
+.doc-tpl-editorial .doc-section {
+  padding-top: 4.2mm;
+}
+
+.doc-tpl-editorial .doc-section-title {
+  color: var(--doc-accent);
+  font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 12pt)/1.2 var(--doc-font-section-title, var(--doc-sans));
+  border-bottom: 0.6pt solid var(--doc-accent);
+  padding-bottom: 0.9mm;
+}
+
+.doc-tpl-editorial .doc-entry-right {
+  color: var(--doc-accent);
+}
+
+.doc-tpl-editorial .doc-dates {
+  white-space: normal;
+}
+
+.doc-letter.doc-tpl-editorial .lt-body {
+  padding: 0 22mm;
+}
+
+.doc-letter.doc-tpl-editorial .lt-sender {
+  display: block;
+  border-bottom: 0.6pt solid var(--doc-accent);
+}
+
+.doc-letter.doc-tpl-editorial .lt-sender-title {
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.doc-letter.doc-tpl-editorial .lt-subject {
+  color: var(--doc-accent);
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {

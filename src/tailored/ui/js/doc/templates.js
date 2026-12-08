@@ -18,6 +18,11 @@ const TEMPLATES = [
     // type goes in the main column, under the name.
     sideTypes: ['skills', 'languages', 'interests'],
   },
+  {
+    key: 'editorial',
+    nameKey: 'doc.template.editorial',
+    layout: 'single',
+  },
 ];
 
 export function list() {

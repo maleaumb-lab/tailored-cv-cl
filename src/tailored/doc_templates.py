@@ -3,5 +3,6 @@
 TEMPLATE_DESCRIPTIONS = {
     "classic": "one column with a serif name and fine green rules",
     "modern": "a tinted résumé sidebar or an oak-tinted letterhead",
+    "editorial": "a centered sans-serif masthead, copper section rules and right-aligned résumé dates",
 }
 TEMPLATES = tuple(TEMPLATE_DESCRIPTIONS)

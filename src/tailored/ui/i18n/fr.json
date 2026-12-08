@@ -219,6 +219,7 @@
   "startup.crash_dialog": "Tailored CV + CL n'a pas pu démarrer. Un fichier nommé crash.log a été enregistré dans {folder}. Merci de l'envoyer à la personne qui vous a donné l'application.",
   "doc.template.classic": "Classique",
   "doc.template.modern": "Moderne",
+  "doc.template.editorial": "Éditorial",
   "doc.page": "Page {n}",
   "doc.field.name": "Votre nom",
   "doc.field.headline": "Titre du CV",
