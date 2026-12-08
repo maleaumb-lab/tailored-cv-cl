@@ -181,3 +181,69 @@ def test_the_withheld_summary_lists_each_placeholder():
     summary = A.withheld_summary({"[PHONE]": "06 12 34 56 78", "[EMAIL]": "a@example.com"})
     assert summary == [{"placeholder": "[EMAIL]", "original": "a@example.com"},
                        {"placeholder": "[PHONE]", "original": "06 12 34 56 78"}]
+
+
+# ---------------------------------------------------------------------------
+# Fix round 2: a number is withheld only as a postcode; web addresses in any case
+
+EXPECTED_ROWS = {
+    6: "Managed 15000 customers across Europe",
+    7: "Team of 1200 people in Lyon",
+    8: "Grew sales by 3500 units",
+    9: "ISO 9001 audits",
+    12: "Built with Node.js, Vue.js and ASP.NET",
+    15: "Visited 12 road shows",
+}
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_numbers_are_sent_and_only_postcodes_and_addresses_are_withheld(tmp_path, kind):
+    extracted = X.extract(F.numbers_and_links_docx(tmp_path / "n.docx"))
+    local = P.parse(extracted["lines"], kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    rows = {int(r.split("|", 1)[0]): r.split("] ", 1)[1] for r in payload["lines"].split("\n")}
+    for n, text in EXPECTED_ROWS.items():
+        assert rows[n] == text, (n, rows[n])  # sent as written
+    placeholders = {v: k for k, v in mapping.items()}
+    assert rows[4] == "Paris " + placeholders["75011"]  # the contact zone: "City 75011"
+    assert rows[13] == "Office: %s Paris" % placeholders["75011"]  # "75011 City" alone
+    assert rows[10] == "Portfolio: " + placeholders["GitHub.com/cdurand42"]
+    assert rows[11] == "See " + placeholders["LinkedIn.com/in/camille-d"]
+    assert rows[14] == "Contact address: %s %s Lyon" % (placeholders["4 Chemin du Moulin"], placeholders["69002"])
+    for secret in ("75011", "69002", "GitHub.com", "LinkedIn.com", "Chemin du Moulin", "camille@example.com"):
+        assert secret not in payload["lines"], secret
+    assert set(mapping.values()) == {"camille@example.com", "75011", "GitHub.com/cdurand42",
+                                     "LinkedIn.com/in/camille-d", "4 Chemin du Moulin", "69002"}
+
+
+@pytest.mark.parametrize("text, zone, streets, postcodes", [
+    ("Managed 15000 customers across Europe", False, [], []),
+    ("Team of 1200 people in Lyon", False, [], []),
+    ("ISO 9001 audits", False, [], []),
+    ("ISO 9001", False, [], []),
+    ("Paris 75011", False, [], ["75011"]),
+    ("75011 Paris", False, [], ["75011"]),
+    ("1003 Lausanne", False, [], ["1003"]),
+    ("Founded in 2019", True, [], []),
+    ("Lyon 2019", False, [], []),
+    ("12 rue des Lilas, 75011 Paris", False, ["12 rue des Lilas"], ["75011"]),
+    ("Grew sales by 3500 units", True, [], ["3500"]),  # the contact zone takes any such number
+    ("+33 6 12 34 56 78", True, [], []),
+    ("London SW1A 1AA", False, [], ["SW1A 1AA"]),
+])
+def test_address_pieces(text, zone, streets, postcodes):
+    found_streets, spans = A.address_pieces(text, zone)
+    assert found_streets == streets
+    assert [text[a:b] for a, b in spans] == postcodes
+
+
+@pytest.mark.parametrize("text, found", [
+    ("Portfolio: GitHub.com/cdurand42", ["GitHub.com/cdurand42"]),
+    ("See LinkedIn.com/in/camille-d", ["LinkedIn.com/in/camille-d"]),
+    ("Profile on LinkedIn.com", ["LinkedIn.com"]),
+    ("WWW.Example.org", ["WWW.Example.org"]),
+    ("Site cdurand.dev", ["cdurand.dev"]),
+    ("Built with Node.js, Vue.js and ASP.NET or asp.net", []),
+])
+def test_web_addresses_in_any_case(text, found):
+    assert sorted(set(A._domains(text))) == sorted(found)

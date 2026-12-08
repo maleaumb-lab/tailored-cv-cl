@@ -206,6 +206,7 @@ R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 A = "http://schemas.openxmlformats.org/drawingml/2006/main"
 V = "urn:schemas-microsoft-com:vml"
+M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
 
 def _w(tag: str) -> str:
@@ -219,11 +220,14 @@ _HYPERLINK, _TXBX = _w("hyperlink"), _w("txbxContent")
 _FALLBACK = "{%s}Fallback" % MC
 _DRAWING, _PICT, _OBJECT, _ALT_CHUNK = _w("drawing"), _w("pict"), _w("object"), _w("altChunk")
 _DEL, _MOVE_FROM = _w("del"), _w("moveFrom")
+_ALT_CONTENT, _CHOICE = "{%s}AlternateContent" % MC, "{%s}Choice" % MC
+_RUBY, _RUBY_BASE, _RUBY_TEXT = _w("ruby"), _w("rubyBase"), _w("rt")
+_MATH_T, _MATH, _MATH_PARA = "{%s}t" % M, "{%s}oMath" % M, "{%s}oMathPara" % M
 # Text that is not in the document as it reads now: deleted, moved away (it is read at its new
 # place), field codes, the fallback copy of a drawing, and properties.
 _SKIP_TEXT = {
     _DEL, _MOVE_FROM, _w("instrText"), _w("delText"), _w("rPr"), _w("pPr"), _w("sdtPr"), _w("sdtEndPr"),
-    _w("tblPr"), _w("tblGrid"), _w("trPr"), _w("tcPr"), _FALLBACK,
+    _w("tblPr"), _w("tblGrid"), _w("trPr"), _w("tcPr"), _FALLBACK, _RUBY_TEXT,
 }
 # Elements that only wrap other content (content controls, custom XML, smart tags, insertions
 # and moved-to text of tracked changes): their content is read as if they were not there.
@@ -261,6 +265,22 @@ def _special_text(tag: str, node: Any) -> Optional[str]:
     if tag == _SYM:
         return _sym_text(node) or ""
     return None
+
+
+def _choice(alternate: Any) -> Any:
+    """The first mc:Choice of an mc:AlternateContent (the content read; never a Fallback too)."""
+    return next((c for c in alternate if c.tag == _CHOICE), None)
+
+
+def _hidden(run: Any) -> bool:
+    """A run marked hidden (w:vanish in its own properties): not shown, so not imported."""
+    props = run.find(_w("rPr"))
+    node = props.find(_w("vanish")) if props is not None else None
+    return bool(_on(node))
+
+
+def _math_text(node: Any) -> str:
+    return "".join(t.text or "" for t in node.iter(_MATH_T))
 
 
 def _deleted_row(row: Any) -> bool:
@@ -473,6 +493,34 @@ class _Docx:
         segments: List[List[Run]] = [[]]
         boxes: List[Any] = []
 
+        def items(run: Any, nodes: Any, link: Optional[str]) -> None:
+            bold, italic, size = self.run_style(run, sid)
+            for item in nodes:
+                itag = item.tag
+                if not isinstance(itag, str) or itag in _SKIP_TEXT:
+                    continue
+                if itag == _T:
+                    segments[-1].append((item.text or "", bold, italic, size, link))
+                elif itag in (_BR, _CR):
+                    segments.append([])
+                elif itag == _ALT_CONTENT:
+                    choice = _choice(item)
+                    if choice is not None:
+                        items(run, choice, link)
+                elif itag == _RUBY:
+                    base = item.find(_RUBY_BASE)  # the text; its annotation (w:rt) is left out
+                    if base is not None:
+                        walk(base, link)
+                elif itag in (_DRAWING, _PICT, _OBJECT):
+                    boxes.extend(_text_boxes(item))
+                    self.embedded(item)
+                else:
+                    special = _special_text(itag, item)
+                    if special is not None:
+                        if itag == _SYM and not special:
+                            self.warn("symbols")
+                        segments[-1].append((special, bold, italic, size, link))
+
         def walk(node: Any, link: Optional[str]) -> None:
             for child in node:
                 tag = child.tag
@@ -481,32 +529,30 @@ class _Docx:
                 if tag == _TXBX:
                     boxes.append(child)
                     continue
-                if tag in (_DRAWING, _PICT, _OBJECT) or tag.endswith("}AlternateContent"):
+                if tag == _ALT_CONTENT:
+                    choice = _choice(child)
+                    if choice is not None:
+                        walk(choice, link)
+                    continue
+                if tag in (_DRAWING, _PICT, _OBJECT):
                     boxes.extend(_text_boxes(child))
                     self.embedded(child)
+                    continue
+                if tag in (_MATH, _MATH_PARA):
+                    text = _math_text(child)  # an equation: its characters, as plain text
+                    if text:
+                        segments[-1].append((text, False, False, None, link))
+                        self.warn("equations")
                     continue
                 if tag == _HYPERLINK:
                     walk(child, self.link_target(part, child.get("{%s}id" % R)))
                     continue
                 if tag == _R:
-                    bold, italic, size = self.run_style(child, sid)
-                    for item in child:
-                        itag = item.tag
-                        if not isinstance(itag, str) or itag in _SKIP_TEXT:
-                            continue
-                        if itag == _T:
-                            segments[-1].append((item.text or "", bold, italic, size, link))
-                        elif itag in (_BR, _CR):
-                            segments.append([])
-                        elif itag in (_DRAWING, _PICT, _OBJECT) or itag.endswith("}AlternateContent"):
-                            boxes.extend(_text_boxes(item))
-                            self.embedded(item)
-                        else:
-                            special = _special_text(itag, item)
-                            if special is not None:
-                                if itag == _SYM and not special:
-                                    self.warn("symbols")
-                                segments[-1].append((special, bold, italic, size, link))
+                    if _hidden(child):
+                        if "".join(t.text or "" for t in child.iter(_T)).strip():
+                            self.warn("hidden")
+                        continue
+                    items(child, child, link)
                     continue
                 walk(child, link)
 
@@ -558,6 +604,10 @@ class _Docx:
                     self.blocks(content, part, source)
             elif tag == _ALT_CHUNK:
                 self.warn("alt_chunk")  # a whole other document pasted in: not read
+            elif tag == _ALT_CONTENT:
+                choice = _choice(child)
+                if choice is not None:
+                    self.blocks(choice, part, source)
             elif tag in _WRAPPERS:
                 self.blocks(child, part, source)
 
@@ -660,30 +710,27 @@ def _docx(path: Path) -> Dict[str, Any]:
     part = document.part
     headers, footers = _header_footer_parts(part)
     notes = _note_parts(part)
-    seen_texts: set = set()
+    # A header or footer repeated in each section is read once: the same key (the words of the
+    # part, as the cross-check reads them) decides for the reader and for the check.
+    all_headers = headers  # the photo may be in a header without words
+    headers, footers = _unique_parts(headers), _unique_parts(footers)
     for hpart in headers:
-        before = len(reader.lines.items)
         reader.blocks(hpart.element, hpart, "header")
-        _drop_repeats(reader.lines, before, seen_texts)
     reader.blocks(document.element.body, part, "body")
     for fpart in footers:
-        before = len(reader.lines.items)
         reader.blocks(fpart.element, fpart, "footer")
-        _drop_repeats(reader.lines, before, seen_texts)
     for source, npart, note in notes:
         reader.blocks(note, npart, source)
     if notes:
         reader.warn("notes", len(notes))
     lines = reader.lines.items
     check = source_check(
-        [document.element.body]
-        + _unique_roots([h.element for h in headers])
-        + _unique_roots([f.element for f in footers])
+        [document.element.body] + [h.element for h in headers] + [f.element for f in footers]
         + [note for _, _, note in notes],
         lines, reader.link_words,
     )
     return {
-        "file_type": "docx", "pages": 1, "lines": lines, "photo": _docx_photo(document, headers),
+        "file_type": "docx", "pages": 1, "lines": lines, "photo": _docx_photo(document, all_headers),
         "warnings": [{"code": code, "count": count} for code, count in sorted(reader.warnings.items())],
         "source_check": check,
     }
@@ -713,14 +760,15 @@ def _note_parts(part: Any) -> List[Tuple[str, Any, Any]]:
     return found
 
 
-def _unique_roots(roots: List[Any]) -> List[Any]:
-    """The header (or footer) parts with different words: a repeated one is read once."""
+def _unique_parts(parts: List[Any]) -> List[Any]:
+    """The header (or footer) parts with different words: a repeated one is read once (an empty
+    one is skipped)."""
     out, seen = [], set()
-    for root in roots:
-        key = tuple(_WORDS.findall(_raw_text(root)))
+    for part in parts:
+        key = tuple(_WORDS.findall(_raw_text(part.element)))
         if key and key not in seen:
             seen.add(key)
-            out.append(root)
+            out.append(part)
     return out
 
 
@@ -737,7 +785,14 @@ def _raw_text(root: Any) -> str:
                 continue
             if tag == _TR and _deleted_row(child):
                 continue
-            if tag == _T:
+            if tag == _R and _hidden(child):
+                continue
+            if tag == _ALT_CONTENT:
+                choice = _choice(child)
+                if choice is not None:
+                    walk(choice)
+                continue
+            if tag in (_T, _MATH_T):
                 out.append(child.text or "")
                 continue
             if tag in (_BR, _CR):
@@ -772,19 +827,6 @@ def source_check(roots: List[Any], lines: List[Dict[str, Any]], link_words: List
     extra = sorted((+read - source).elements())
     return {"kind": "docx", "ok": not missing and not extra, "missing": missing[:60], "extra": extra[:60],
             "missing_count": len(missing), "extra_count": len(extra)}
-
-
-def _drop_repeats(lines: _Lines, start: int, seen: set) -> None:
-    """A header or footer repeated in each section (the same text) is kept once."""
-    added = lines.items[start:]
-    key = tuple(line["text"] for line in added)
-    del lines.items[start:]
-    if not key or key in seen:
-        return
-    seen.add(key)
-    for line in added:
-        line["n"] = len(lines.items) + 1
-        lines.items.append(line)
 
 
 def _header_footer_parts(part: Any) -> Tuple[List[Any], List[Any]]:
@@ -838,6 +880,12 @@ _GAP = re.compile(r" {4,}")  # in layout text, a run of spaces this long separat
 
 
 PDF_SECONDS = 60.0  # reading a PDF stops after this long (checked between pages and text pieces)
+# Text-drawing operators (Tj, TJ) on one page, counted in its content before pypdf reads it (its
+# own passes cannot be interrupted, so their input is bounded). A dense résumé page drawn letter
+# by letter has about 4,000; at this cap one page takes about 1.5 s here.
+MAX_TEXT_OPS = 15000
+_TEXT_OP = re.compile(rb"(?<![A-Za-z])T[Jj](?![A-Za-z])")
+_CHECK_ROWS = 200  # the clock is asked again after this many rows of one page
 
 
 class _Clock:
@@ -874,6 +922,9 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
     two_columns = 0
     for page in reader.pages:
         clock.check()
+        if _text_ops(page) > MAX_TEXT_OPS:
+            raise ImportError("import_too_long", "A page of this PDF draws its text in too many pieces to be read.")
+        clock.check()
         pieces = _pdf_pieces(page, clock)
         clock.check()
         try:
@@ -885,9 +936,12 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
         rows, split = _reading_order(text or "")
         two_columns += 1 if split else 0
         out = []
-        for row, column in rows:
+        index = _PieceIndex(pieces)
+        for i, (row, column) in enumerate(rows):
+            if i % _CHECK_ROWS == 0:
+                clock.check()
             letters += sum(1 for c in row if c.isalnum())
-            size, bold = _style_of(row, pieces)
+            size, bold = index.style_of(row)
             out.append((row, column, size, bold))
         pages.append(out)
     if letters < MIN_TEXT:
@@ -938,9 +992,15 @@ def _pdf_pieces(page: Any, clock: Optional[_Clock] = None) -> List[List[Any]]:
     """[text, size in points, bold, used] for each piece of text the page draws."""
     found: List[List[Any]] = []
 
+    calls = [0]
+
     def visit(text: str, cm: Any, tm: Any, font: Any, size: Any) -> None:
-        if clock is not None and len(found) % 200 == 0:
-            clock.check()
+        calls[0] += 1
+        if calls[0] % 200 == 0:
+            if clock is not None:
+                clock.check()
+            if calls[0] > 4 * MAX_TEXT_OPS:  # text drawn from elsewhere (a form) counts too
+                raise ImportError("import_too_long", "A page of this PDF draws its text in too many pieces to be read.")
         try:
             scale = abs(float(tm[3])) * abs(float(cm[3])) or 1.0
             points = round(float(size) * scale, 1)
@@ -960,21 +1020,64 @@ def _pdf_pieces(page: Any, clock: Optional[_Clock] = None) -> List[List[Any]]:
     return found
 
 
+def _text_ops(page: Any) -> int:
+    """How many text-drawing operators the page's content holds (without parsing it)."""
+    try:
+        contents = page.get("/Contents")
+        if contents is None:
+            return 0
+        contents = contents.get_object()
+        parts = list(contents) if isinstance(contents, list) else [contents]
+        return sum(len(_TEXT_OP.findall(part.get_object().get_data())) for part in parts)
+    except ImportError:
+        raise
+    except Exception:
+        return 0
+
+
+class _PieceIndex:
+    """The page's text pieces by their text and by their first word, so that finding the pieces
+    of a row is a lookup, not a scan of the page (each piece is used once, in page order)."""
+
+    def __init__(self, pieces: List[List[Any]]) -> None:
+        self.exact: Dict[str, List[List[Any]]] = {}
+        self.first: Dict[str, List[List[Any]]] = {}
+        for piece in pieces:
+            self.exact.setdefault(piece[0], []).append(piece)
+            if len(piece[0]) >= 3:
+                self.first.setdefault(piece[0].split(" ")[0], []).append(piece)
+
+    @staticmethod
+    def _take(found: Optional[List[List[Any]]], fits: Any) -> Optional[List[Any]]:
+        while found and found[0][3]:
+            found.pop(0)  # already used
+        for piece in found or []:
+            if not piece[3] and fits(piece):
+                return piece
+        return None
+
+    def style_of(self, row: str) -> Tuple[Optional[float], bool]:
+        """The largest size of the pieces that make the row, and whether they are all bold: a
+        piece equal to a cell is taken first, else a piece inside the cell."""
+        matched = []
+        for cell in (c.strip() for c in row.split("\t")):
+            flat = " ".join(cell.split())
+            hit = self._take(self.exact.get(flat), lambda p: True)
+            if hit is None:
+                for word in dict.fromkeys(flat.split(" ")):
+                    hit = self._take(self.first.get(word), lambda p: p[0] in flat)
+                    if hit is not None:
+                        break
+            if hit is not None:
+                hit[3] = True
+                matched.append(hit)
+        if not matched:
+            return None, False
+        return max(p[1] for p in matched), all(p[2] for p in matched)
+
+
 def _style_of(row: str, pieces: List[List[Any]]) -> Tuple[Optional[float], bool]:
-    """The largest size of the pieces that make the row, and whether they are all bold: a piece
-    equal to a cell is taken first (each piece once), else a piece inside the row."""
-    matched = []
-    for cell in (c.strip() for c in row.split("\t")):
-        flat = " ".join(cell.split())
-        hit = next((p for p in pieces if not p[3] and p[0] == flat), None)
-        if hit is None:
-            hit = next((p for p in pieces if not p[3] and len(p[0]) >= 3 and p[0] in flat), None)
-        if hit is not None:
-            hit[3] = True
-            matched.append(hit)
-    if not matched:
-        return None, False
-    return max(p[1] for p in matched), all(p[2] for p in matched)
+    return _PieceIndex(pieces).style_of(row)
 
 
 _DATE_CELL = re.compile(r"(?:19|20)\d\d|\b(?:present|today|now|aujourd|actuel|en cours)", re.IGNORECASE)

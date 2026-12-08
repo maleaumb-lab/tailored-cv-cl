@@ -8,6 +8,9 @@
   <link rel="stylesheet" href="/css/app.css">
   <link rel="stylesheet" href="/css/doc.css">
   <link rel="stylesheet" href="/css/import.css">
+  <!-- The mock reads a file in 150 ms (not 900): the tests import a dozen files within the
+       runner's 20 s of virtual time. Classic scripts run before modules. -->
+  <script>history.replaceState(null, '', '?import_ms=150');</script>
   <script type="module" src="import_tests.js"></script>
 </head>
 <body>

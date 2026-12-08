@@ -268,7 +268,7 @@ test('"Move to…" offers every part of a résumé and of a letter', () => {
 test('reading notices, differences and line sources', () => {
   const notes = logic.readingNotices({ warnings: [{ code: 'notes', count: 2 }, { code: '<b>', count: 1 }], hyphen_joins: 3, dropped_imports: ['old.docx'] });
   assertEqual(notes.map((n) => n.key), ['import.warn.notes', 'import.hyphen_joins', 'import.dropped_imports']);
-  for (const code of ['alt_chunk', 'embedded_object', 'chart', 'diagram', 'symbols', 'links_as_text', 'notes', 'columns', 'repeated_lines']) {
+  for (const code of ['alt_chunk', 'embedded_object', 'chart', 'diagram', 'symbols', 'links_as_text', 'notes', 'columns', 'repeated_lines', 'hidden', 'equations']) {
     assert(t(`import.warn.${code}`, { count: 1 }) !== `import.warn.${code}`, code);
   }
   assertEqual(logic.differenceParts({ document: { missing: ['Verlaine'], extra: [] }, file: { missing: ['Footnote', 'words'], extra: [] } }),

@@ -303,15 +303,29 @@ test('typing stays cheap with 300 labels (no scan of the other fields)', () => {
       }
     }
   }
-  const state = stateWith(list.slice(0, 300), content);
+  // Counted, not timed (a time limit failed now and then on a busy machine): a label of another
+  // field is never read beyond its path, and stays the same object.
+  let reads = 0;
+  const watched = new Set();
+  content.labels = list.slice(0, 300).map((l) => {
+    if (l.path === B2) return l;
+    const proxy = new Proxy(l, { get(target, key) { if (key !== 'path') reads += 1; return target[key]; } });
+    watched.add(proxy);
+    return proxy;
+  });
+  assert(watched.size > 100, `${watched.size} labels on other fields`);
+  let time = 0;
+  const state = createEditorState(content, 'classic', { now: () => (time += 5000) });
+  reads = 0;
   let value = rules.valueAt(content, B2);
-  const t0 = performance.now();
   for (let i = 0; i < 200; i += 1) {
     value += 'x';
-    state.apply({ type: 'setText', path: B2, value, source: 'page' });
+    assert(state.apply({ type: 'setText', path: B2, value, source: 'page' }).ok);
   }
-  const ms = performance.now() - t0;
-  assert(ms < 400, `200 keystrokes took ${ms.toFixed(0)} ms`);
+  assertEqual(reads, 0, 'reads of labels on other fields');
+  const after = state.get().labels;
+  assertEqual(after.filter((l) => watched.has(l)).length, watched.size);
+  assertEqual(rules.clean(state.get()).dropped, 0);
 });
 
 // ---------------------------------------------------------------------------

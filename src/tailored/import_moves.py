@@ -33,6 +33,11 @@ class MoveError(Exception):
         self.code = "bad_request"
 
 
+def _index(value: Any) -> bool:
+    """A list index: a whole number, never a boolean (True is not section 1)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _strip(value: Any, n: int) -> Any:
     """``value`` without line ``n`` anywhere in it (empty bullets and paragraphs dropped)."""
     if isinstance(value, list):
@@ -81,10 +86,10 @@ def _section_of_type(roles: Dict[str, Any], kind: str, at_start: bool) -> Dict[s
 def _entry(roles: Dict[str, Any], target: Dict[str, Any]) -> Dict[str, Any]:
     sections = roles["sections"]
     i, j = target.get("section"), target.get("entry")
-    if not isinstance(i, int) or not 0 <= i < len(sections):
+    if not _index(i) or not 0 <= i < len(sections):
         raise MoveError("No such section")
     entries = sections[i].setdefault("entries", [])
-    if not isinstance(j, int) or not 0 <= j < len(entries):
+    if not _index(j) or not 0 <= j < len(entries):
         raise MoveError("No such entry")
     entry = entries[j]
     for key, empty in (("head", []), ("text", []), ("bullets", []), ("tags", []), ("fields", {})):
@@ -138,7 +143,7 @@ def move(roles: Dict[str, Any], kind: str, n: int, target: Any, order: List[int]
         elif to == "paragraph":
             k = target.get("paragraph")
             paragraphs = new.setdefault("paragraphs", [])
-            if not isinstance(k, int) or not 0 <= k < len(paragraphs):
+            if not _index(k) or not 0 <= k < len(paragraphs):
                 raise MoveError("No such paragraph")
             paragraphs[k].append(n)
             paragraphs[k].sort(key=order.index)
@@ -163,7 +168,7 @@ def move(roles: Dict[str, Any], kind: str, n: int, target: Any, order: List[int]
         section["entries"].append(dict(_new_entry(), tags=[n]))
     elif to == "section_title":
         i = target.get("section")
-        if not isinstance(i, int) or not 0 <= i < len(new["sections"]):
+        if not _index(i) or not 0 <= i < len(new["sections"]):
             raise MoveError("No such section")
         new["sections"][i]["title"] = n
     elif to == "new_section":
@@ -172,7 +177,7 @@ def move(roles: Dict[str, Any], kind: str, n: int, target: Any, order: List[int]
         new["sections"].insert(at, {"type": kind_, "title": n, "entries": []})
     elif to == "new_entry":
         i = target.get("section")
-        if not isinstance(i, int) or not 0 <= i < len(new["sections"]):
+        if not _index(i) or not 0 <= i < len(new["sections"]):
             raise MoveError("No such section")
         new["sections"][i].setdefault("entries", []).append(dict(_new_entry(), head=[n]))
     elif to == "entry_field":

@@ -204,57 +204,164 @@ def _local_contacts(result: Dict[str, Any]) -> List[Dict[str, Any]]:
     return list(content["header"]["contacts"])
 
 
+# ---------------------------------------------------------------------------
+# What is withheld from the AI request. The rules are kept together here (they may later join
+# tailoring's): the local contacts and email addresses and phone numbers (tailoring's
+# _Withholder), web addresses, streets and postcodes.
+
 _URL = re.compile(r"(?<![\w@])(?:https?://|www\.)[^\s<>()\[\]]+", re.IGNORECASE)
-# A bare domain ("linkedin.com/in/x", "camille.dev"): lower-case labels and a usual ending;
-# "Node.js" or "ASP.NET" are no address.
 _TLDS = ("com", "fr", "org", "net", "io", "co", "uk", "de", "ch", "be", "lu", "eu", "me", "dev", "app", "ai",
          "info", "biz", "us", "ca", "es", "it", "nl", "pt", "pl", "se", "no", "dk", "fi", "at", "ie", "cn",
          "jp", "in", "au", "nz", "sg", "hk", "br", "mx", "xyz", "tech", "site", "online", "page", "pro")
-_DOMAIN = re.compile(r"(?<![\w@./-])(?:[a-z0-9][a-z0-9-]*\.)+(?:%s)(?:/[^\s<>()\[\]]*)?(?![\w@-])" % "|".join(_TLDS))
-_POSTCODE_LINE = 100  # an address is a short line
+_LABELS = r"(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+"
+_TLD = r"(?:%s)" % "|".join(_TLDS)
+_END = r"(?![\w@-])"
+# A bare domain is withheld when it is written in lower case ("camille.dev"), when a path
+# follows ("GitHub.com/cdurand42"), or when it is a known profile host ("LinkedIn.com").
+# "Node.js", "Vue.js" or "ASP.NET" are not web addresses and are sent.
+_DOMAIN_LOWER = re.compile(r"(?<![\w@./-])(?:[a-z0-9][a-z0-9-]*\.)+%s(?:/[^\s<>()\[\]]*)?%s" % (_TLD, _END))
+_DOMAIN_PATH = re.compile(r"(?<![\w@./-])%s%s/[^\s<>()\[\]]*" % (_LABELS, _TLD), re.IGNORECASE)
+_HOSTS = ("linkedin", "github", "gitlab", "bitbucket", "behance", "dribbble", "medium", "twitter", "x", "instagram",
+          "facebook", "youtube", "vimeo", "tiktok", "stackoverflow", "kaggle", "substack", "malt", "xing", "viadeo")
+_DOMAIN_HOST = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9-]+\.)?(?:%s)\.%s(?![\w@/-])" % ("|".join(_HOSTS), _TLD), re.IGNORECASE)  # with a path: _DOMAIN_PATH
+_NOT_DOMAINS = {"asp.net", "vb.net", "ado.net"}
+# A postcode: 4 or 5 digits (a year 1900 to 2099 is not one), or a UK postcode.
+_POSTCODE = re.compile(r"(?<![\w.,/-])\d{4,5}(?![\w.,%/-])")
+_PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
 
 
-def _address_like(text: str) -> bool:
-    """A line that reads as an address (the résumé tailoring's rules): a street with a number
-    ("12 rue des Lilas", "4 Chemin du Moulin"), or a postcode beside a place ("75011 Paris",
-    "London SW1A 1AA"); years and plain figures are not postcodes."""
-    if len(text) > _POSTCODE_LINE:
+def _year(token: str) -> bool:
+    return len(token) == 4 and token[:2] in ("19", "20")
+
+
+def _postcode_shape(segment: str, match: "re.Match[str]") -> bool:
+    """A postcode beside a place name only, at the start or the end of the segment: "75011 Paris",
+    "Paris 75011", "1003 Lausanne". "Team of 1200 people in Lyon" or "ISO 9001" are not."""
+    before, after = segment[: match.start()].strip(), segment[match.end():].strip()
+    if before and after:
         return False
-    if tailoring._street_like(text) and any(c.isdigit() for c in text):
-        return True
-    if tailoring._UK_POSTCODE.search(text):
-        return True
-    for match in re.finditer(r"(?<![\d,.])\d{4,5}(?![\d,.%])\s+[^\W\d_][\w\-' ]{1,40}", text):
-        run = match.group(0).split()[0]
-        if not (len(run) == 4 and run[:2] in ("19", "20")):
-            return True
-    return False
+    place = (before or after).split()
+    return 1 <= len(place) <= 4 and any(c.islower() for c in place[0]) and all(_PLACE_WORD.match(w) for w in place)
 
 
-def _addresses_in(text: str) -> List[str]:
-    """The address pieces of a line: after a colon ("Address: 4 Chemin du Moulin 69002 Lyon")
-    or the whole line."""
+def _street(segment: str) -> str:
+    """The street of a segment that names one with a number ("4 Chemin du Moulin 69002 Lyon" gives
+    "4 Chemin du Moulin"), or ""."""
+    if not (tailoring._street_like(segment) and any(c.isdigit() for c in segment)):
+        return ""
+    street = re.split(r"\s+(?=\d{4,5}(?:\s|$))", segment.strip())[0]
+    # It starts with its house number ("12 rue des Lilas", "221B Baker Street").
+    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and tailoring._street_like(street) else ""
+
+
+def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tuple[int, int]]]:
+    """(streets, postcode spans) to withhold in one line. A street is a segment that names a street
+    with a house number. A 4- or 5-digit number is a postcode only in the contact zone (the top of
+    a résumé, a letter's sender and recipient), in a segment that names a street, or beside a
+    place name alone ("75011 Paris", "Paris 75011"); a UK postcode is always one. Nothing else
+    of the line is withheld."""
+    streets: List[str] = []
+    spans: List[Tuple[int, int]] = []
+    # Digits of a phone number, an email address or a web address are never a postcode.
+    taken = [m.span() for m in tailoring._PHONE_RE.finditer(text)]
+    taken += [m.span() for m in tailoring._EMAIL_RE.finditer(text)]
+    taken += [m.span() for pattern in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER) for m in pattern.finditer(text)]
+    offset = 0
+    for piece in re.split(r"(\s*[|•·;]\s*|:\s+)", text):
+        start = text.find(piece, offset) if piece else offset
+        offset = start + len(piece)
+        if not piece.strip() or re.fullmatch(r"\s*[|•·;]\s*|:\s+", piece):
+            continue
+        found = import_parse.contact_type(piece.strip())
+        if found and found[0] not in ("city", "other"):
+            continue  # a phone number, an email or a link
+        segments = piece.split(",")
+        named = [_street(segment) for segment in segments]
+        streets.extend(street for street in named if street)
+        seg_at = start
+        for segment in segments:
+            for match in _POSTCODE.finditer(segment):
+                if _year(match.group(0)):
+                    continue
+                if in_contact_zone or any(named) or _postcode_shape(segment, match):
+                    spans.append((seg_at + match.start(), seg_at + match.end()))
+            for match in tailoring._UK_POSTCODE.finditer(segment):
+                spans.append((seg_at + match.start(), seg_at + match.end()))
+            seg_at += len(segment) + 1
+    spans = [(a, b) for a, b in set(spans) if not any(x <= a and b <= y for x, y in taken)]
+    return streets, sorted(spans)
+
+
+def _domains(text: str) -> List[str]:
     out = []
-    for piece in re.split(r"\s*[|•·;]\s*|:\s+", text):
-        if piece.strip() and _address_like(piece):
-            out.append(piece.strip())
+    for pattern in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER):
+        for match in pattern.finditer(text):
+            found = match.group(0).rstrip(".,;:!?")
+            if found.lower() not in _NOT_DOMAINS:
+                out.append(found)
     return out
 
 
-def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> "tailoring._Withholder":
-    """The contact details of the file, found two ways: the contacts the local parser read, and
-    patterns on every line (email addresses, phone numbers, web addresses and bare domains,
-    addresses and postcodes). Each gets a placeholder; the document is always built from the
-    file's own lines, so nothing has to be restored in it."""
-    texts = [line["text"] for line in extracted["lines"]]
+def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
+    """The lines of the contact zone: a résumé's top (before its first section title, and the
+    header's lines), a letter's sender and recipient (and the lines above the greeting)."""
+    order = [line["n"] for line in extracted["lines"]]
+    placement = local.get("placement", {})
+    paths = {n: placement.get(str(n), []) for n in order}
+    if local.get("kind") == "letter":
+        zone = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
+        greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
+        return zone | (set(order[:greeting]) if greeting is not None else set())
+    zone = {n for n in order if any(p.startswith("header.") for p in paths[n])}
+    first = next((i for i, n in enumerate(order) if any(re.match(r"^sections\.[^.]+\.title$", p) for p in paths[n])),
+                 len(order))
+    return zone | set(order[:first])
+
+
+class _Held:
+    """The withholder and the postcodes withheld where they stand (a 4-digit postcode would
+    otherwise be replaced in every line that holds the same number)."""
+
+    def __init__(self, w: "tailoring._Withholder") -> None:
+        self.w = w
+        self.mapping = w.mapping
+        self._spans: Dict[int, List[Tuple[int, int]]] = {}
+        self._names: Dict[str, str] = {}
+
+    def postcode(self, n: int, spans: List[Tuple[int, int]]) -> None:
+        self._spans[n] = spans
+
+    def _name(self, original: str) -> str:
+        if original not in self._names:
+            key = "\0postcode %d %s" % (len(self._names), original)  # named by the withholder, then unhooked
+            self.w.register(key, "ADDRESS")
+            placeholder = self.w._by_original.pop(key)
+            self.w.mapping[placeholder] = original
+            self._names[original] = placeholder
+        return self._names[original]
+
+    def apply(self, n: int, text: str) -> str:
+        for a, b in reversed(self._spans.get(n, [])):
+            text = text[:a] + self._name(text[a:b]) + text[b:]
+        return self.w.apply(text)
+
+
+def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> _Held:
+    """The contact details of the file, found two ways: the contacts the local parser read
+    (tailoring's rules), and patterns on every line: email addresses, phone numbers, web
+    addresses, streets with a house number and postcodes (see ``address_pieces``). Each gets a
+    placeholder; the document is always built from the file's own lines, so nothing has to be
+    restored in it."""
+    lines = extracted["lines"]
+    texts = [line["text"] for line in lines]
     holder = {"header": {"contacts": _local_contacts(local)}, "lines": texts}
     w = tailoring._Withholder.for_content(holder, tailoring.placeholder_literals(texts))
-    places: List[str] = []
-    for text in texts:
-        for match in _URL.finditer(text):
-            w.register(match.group(0).rstrip(".,;:!?"), "LINK")
-        for match in _DOMAIN.finditer(text):
-            w.register(match.group(0).rstrip(".,;:!?"), "LINK")
+    held = _Held(w)
+    zone = contact_zone(extracted, local)
+    for line in lines:
+        text = line["text"]
+        for found in _domains(text):
+            w.register(found, "LINK")
         pieces = import_parse.contact_pieces(text) or []
         single = import_parse.contact_type(text)
         for kind, label, url in pieces + ([single] if single else []):
@@ -266,11 +373,13 @@ def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> "tailoring._
                 for value in (label, url):
                     if value and any(mark in value for mark in "./@"):
                         w.register(value, "LINK")
-        places.extend(_addresses_in(text))
-    w._add_addresses(places)
+        streets, spans = address_pieces(text, line["n"] in zone)
+        for street in streets:
+            w.register(street, "ADDRESS")
+        held.postcode(line["n"], spans)
     for text in texts:
         w.scan(text)
-    return w
+    return held
 
 
 def build_payload(
@@ -279,11 +388,11 @@ def build_payload(
     """The request's data (contact details replaced by placeholders) and the placeholder
     mapping (placeholder -> original). See ``withholder``."""
     lines = extracted["lines"]
-    w = withholder(extracted, local)
+    held = withholder(extracted, local)
     rows = []
     for line in lines:
         hints = _hints(line)
-        text = w.apply(line["text"])
+        text = held.apply(line["n"], line["text"])
         rows.append("%d| %s%s" % (line["n"], hints + " " if hints else "", text.replace("\n", " ")))
     payload = {
         "kind": kind,
@@ -293,7 +402,7 @@ def build_payload(
         "lines": "\n".join(rows),
     }
     sent = payload["lines"]
-    return payload, {p: o for p, o in w.mapping.items() if p in sent}  # only what was replaced
+    return payload, {p: o for p, o in held.mapping.items() if p in sent}  # only what was replaced
 
 
 def withheld_summary(mapping: Dict[str, str]) -> List[Dict[str, str]]:

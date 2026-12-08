@@ -94,6 +94,8 @@ export function installImportMock(api, env) {
   db.imports = {};
   db.importTasks = {};
   const option = params.get('import') || '';
+  // How long the mock takes to read a file (?import_ms=, 900 by default; the JS tests use less).
+  const readMs = Math.max(50, Number(params.get('import_ms')) || 900);
 
   function differs(item) {
     return option === 'check' || String(item.file_name).includes('differs');
@@ -144,14 +146,14 @@ export function installImportMock(api, env) {
 
   function taskView(task) {
     const elapsed = Date.now() - task.started;
-    const done = elapsed > 900;
+    const done = elapsed > readMs;
     const failed = done && (option === 'fail' || option === 'pages' || task.fail);
     const status = failed ? 'failed' : done ? 'done' : 'running';
     if (done && !failed) db.imports[task.import_id].ready = true;
-    const fill = done ? 1 : Math.min(0.9, elapsed / 1000);
+    const fill = done ? 1 : Math.min(0.9, elapsed / readMs);
     return {
       id: task.id, kind: 'import', profile_id: task.profile_id, status,
-      stage: elapsed > 450 ? 'import.stage.structuring' : 'import.stage.reading', progress: fill, fill,
+      stage: elapsed > readMs / 2 ? 'import.stage.structuring' : 'import.stage.reading', progress: fill, fill,
       state: failed ? 'failed' : done ? 'complete' : 'running',
       result: status === 'done' ? { import_id: task.import_id } : null,
       error: failed ? (option === 'pages' ? 'import_pages_export' : 'import_no_text') : null,

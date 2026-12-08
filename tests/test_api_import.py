@@ -316,6 +316,10 @@ def test_move_a_line_then_undo(api, tmp_path):
     assert err(api.import_move(import_id, 9999, {"to": "name"}))["code"] == "bad_request"
     assert err(api.import_move(import_id, 1, {"to": "nowhere"}))["code"] == "bad_request"
     assert err(api.import_move(import_id, 1, {"to": "bullet", "section": 99, "entry": 0}))["code"] == "bad_request"
+    # a boolean is no index (True is not 1)
+    for target in ({"to": "bullet", "section": True, "entry": 0}, {"to": "bullet", "section": 0, "entry": True},
+                   {"to": "section_title", "section": True}, {"to": "new_entry", "section": True}):
+        assert err(api.import_move(import_id, 1, target))["code"] == "bad_request", target
 
 
 def test_move_in_a_letter(api, tmp_path):
@@ -327,6 +331,7 @@ def test_move_in_a_letter(api, tmp_path):
     moved = ok(api.import_move(import_id, greeting["n"], {"to": "new_paragraph"}))
     assert moved["content"]["greeting"] == "" and moved["check"]["ok"]
     assert any(p["text"] == greeting["text"] for p in moved["content"]["paragraphs"])
+    assert err(api.import_move(import_id, greeting["n"], {"to": "paragraph", "paragraph": True}))["code"] == "bad_request"
 
 
 def test_the_import_shown_is_never_dropped_and_a_dropped_one_is_told(api, tmp_path):

@@ -294,3 +294,66 @@ def test_pdf_reading_stops_when_cancelled_or_too_long(tmp_path):
     with pytest.raises(X.ImportError) as exc:
         X._pdf(path.read_bytes(), seconds=0.0)
     assert exc.value.code == "import_timeout"
+
+
+# ---------------------------------------------------------------------------
+# Fix round 2: PDF limits inside a page; reader and cross-check agree
+
+
+def test_a_page_of_too_many_text_pieces_is_refused_at_once(tmp_path):
+    import time
+
+    path = F.many_pieces_pdf(tmp_path / "h.pdf", 60000)
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path)
+    assert exc.value.code == "import_too_long"
+    assert time.monotonic() - start < 2.0
+
+
+def test_a_page_just_under_the_cap_is_read_quickly(tmp_path):
+    import time
+
+    path = F.many_pieces_pdf(tmp_path / "u.pdf", X.MAX_TEXT_OPS - 100)
+    start = time.monotonic()
+    result = X.extract(path)
+    assert result["lines"]
+    assert time.monotonic() - start < 4.0  # about 1.2 s on the development Mac
+
+
+def test_cancel_and_the_deadline_act_inside_a_page(tmp_path):
+    import time
+
+    data = F.many_pieces_pdf(tmp_path / "u.pdf", X.MAX_TEXT_OPS - 100).read_bytes()
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(data, stop=lambda: time.monotonic() - start > 0.2)
+    assert exc.value.code == "import_cancelled"
+    assert time.monotonic() - start < 1.2
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(data, seconds=0.2)
+    assert exc.value.code == "import_timeout"
+    assert time.monotonic() - start < 1.2
+
+
+def test_styles_are_found_by_lookup_not_by_scanning():
+    pieces = [["Jordan Blake", 24.0, True, False], ["Export Sales Manager", 13.0, False, False],
+              ["Leeds", 10.0, False, False]]
+    index = X._PieceIndex(pieces)
+    assert index.style_of("Jordan Blake") == (24.0, True)
+    assert index.style_of("Export Sales Manager\tLeeds") == (13.0, False)
+    assert index.style_of("Nothing here") == (None, False)
+
+
+def test_a_repeated_header_with_a_line_break_is_read_once_and_checks_clean(tmp_path):
+    result = X.extract(F.same_header_twice_docx(tmp_path / "h.docx"))
+    assert [line["text"] for line in result["lines"] if line["source"] == "header"] == ["Camille Durand Paris"]
+    assert result["source_check"]["ok"] is True, result["source_check"]
+
+
+def test_choice_ruby_equations_and_hidden_text(tmp_path):
+    result = X.extract(F.special_content_docx(tmp_path / "s.docx"))
+    assert texts(result) == ["Camille Durand", "Chosen words", "Run inside", "Tokyo", "Score x+y=2", "Visible"]
+    assert {w["code"]: w["count"] for w in result["warnings"]} == {"equations": 1, "hidden": 1}
+    assert result["source_check"]["ok"] is True, result["source_check"]

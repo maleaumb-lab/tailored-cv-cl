@@ -590,3 +590,70 @@ def hyphenated_pdf(path: Path) -> Path:
         ("Known data platform for the sales teams.", 10, False),
     ]
     return write_text_pdf(path, [_column(56, 780, rows)])
+
+
+# ---------------------------------------------------------------------------
+# Fix round 2
+
+MC_NS = 'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"'
+M_NS = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+
+
+def same_header_twice_docx(path: Path) -> Path:
+    """A first-page header and a default header with the same words, one with a line break."""
+    d = docx.Document()
+    section = d.sections[0]
+    section.different_first_page_header_footer = True
+    section.header.paragraphs[0].text = "Camille Durand Paris"
+    first = section.first_page_header.paragraphs[0]
+    first.add_run("Camille Durand")
+    first.runs[0].add_break()
+    first.add_run("Paris")
+    _para(d, "EXPERIENCE")
+    _para(d, "Analyst, Acme")
+    return _save(d, path)
+
+
+def special_content_docx(path: Path) -> Path:
+    """Text in mc:Choice (paragraph and run level, with a Fallback copy), ruby text, an
+    equation and a hidden run."""
+    d = docx.Document()
+    _para(d, "Camille Durand")
+    p = d.add_paragraph()
+    p._p.append(_xml(
+        '<mc:AlternateContent %s %s><mc:Choice Requires="w14"><w:r><w:t>Chosen words</w:t></w:r></mc:Choice>'
+        '<mc:Fallback><w:r><w:t>Fallback words</w:t></w:r></mc:Fallback></mc:AlternateContent>' % (MC_NS, W_NS)))
+    p = d.add_paragraph()
+    p._p.append(_xml(
+        '<w:r %s %s><w:t xml:space="preserve">Run </w:t><mc:AlternateContent><mc:Choice Requires="w14">'
+        '<w:t>inside</w:t></mc:Choice><mc:Fallback><w:t>copy</w:t></mc:Fallback></mc:AlternateContent></w:r>'
+        % (W_NS, MC_NS)))
+    p = d.add_paragraph()
+    p._p.append(_xml(
+        '<w:r %s><w:ruby><w:rubyPr/><w:rt><w:r><w:t>annotation</w:t></w:r></w:rt>'
+        '<w:rubyBase><w:r><w:t>Tokyo</w:t></w:r></w:rubyBase></w:ruby></w:r>' % W_NS))
+    p = d.add_paragraph()
+    p.add_run("Score ")
+    p._p.append(_xml('<m:oMath %s><m:r><m:t>x+y=2</m:t></m:r></m:oMath>' % M_NS))
+    p = d.add_paragraph()
+    p.add_run("Visible ")
+    p._p.append(_xml('<w:r %s><w:rPr><w:vanish/></w:rPr><w:t>secret note</w:t></w:r>' % W_NS))
+    return _save(d, path)
+
+
+def numbers_and_links_docx(path: Path) -> Path:
+    """Numbers that are not postcodes, addresses that are, and web addresses in any case."""
+    d = docx.Document()
+    for text in ["Camille Durand", "Data Analyst", "camille@example.com", "Paris 75011", "EXPERIENCE",
+                 "Managed 15000 customers across Europe", "Team of 1200 people in Lyon", "Grew sales by 3500 units",
+                 "ISO 9001 audits", "Portfolio: GitHub.com/cdurand42", "See LinkedIn.com/in/camille-d",
+                 "Built with Node.js, Vue.js and ASP.NET", "Office: 75011 Paris",
+                 "Contact address: 4 Chemin du Moulin 69002 Lyon", "Visited 12 road shows"]:
+        _para(d, text)
+    return _save(d, path)
+
+
+def many_pieces_pdf(path: Path, count: int) -> Path:
+    """One page drawn with ``count`` one-letter text objects."""
+    items = [(20 + (i % 100) * 5.5, 820 - (i // 100) * 1.3, 2, "abcdefghij"[i % 10], False) for i in range(count)]
+    return write_text_pdf(path, [items])

@@ -1014,7 +1014,7 @@
   "import.sent.file_type": "Le type de fichier (Word, PDF ou Pages)",
   "import.sent.line_count": "Le nombre de lignes",
   "import.sent.lines": "Le texte de votre fichier, ligne par ligne, avec l'aspect de chaque ligne",
-  "import.sent.contacts_withheld": "Non envoyés : toutes les adresses e-mail, numéros de téléphone, adresses web (avec ou sans https ou www), adresses postales et codes postaux trouvés dans votre fichier, et les coordonnées lues par l'application. Chacun est remplacé par un repère ; le document est fait de vos propres lignes, rien n'est donc à remettre. L'IA ne répond qu'avec des numéros de ligne : elle ne peut ni changer ni ajouter un mot.",
+  "import.sent.contacts_withheld": "Non envoyés : les adresses e-mail ; les numéros de téléphone ; les adresses web (écrites avec https ou www, un domaine en minuscules comme nom.dev, un domaine suivi d'un chemin comme GitHub.com/nom, ou un site de profil comme LinkedIn.com) ; les rues qui commencent par un numéro ; les codes postaux (dans les coordonnées en haut, à côté d'une rue, ou seuls à côté d'une ville comme 75011 Paris ou Paris 75011 ; un code postal britannique partout) ; et les coordonnées lues par l'application en haut du document. Chacun est remplacé par un repère ; tous les autres mots et nombres sont envoyés tels quels. Le document est fait de vos propres lignes, rien n'est donc à remettre. L'IA ne répond qu'avec des numéros de ligne : elle ne peut ni changer ni ajouter un mot.",
   "import.stage.reading": "Lecture du fichier",
   "import.stage.structuring": "Rangement des lignes dans un document",
   "import.home_hint": "Rendre modifiable transforme un fichier en document que vous pouvez changer. Le fichier lui-même reste tel quel.",
@@ -1259,5 +1259,7 @@
   "labels.bands": "Bandes d'expérience",
   "labels.bands_hint": "Une fine bande de couleur à côté de chaque expérience, pour les distinguer (à l'écran seulement).",
   "labels.dropped_on_open": "Les étiquettes de groupes supprimés ont été retirées de ce document ({n}). Enregistrez pour le garder ainsi.",
-  "labels.load_failed": "Les groupes d'étiquettes n'ont pas pu être chargés : {reason}"
+  "labels.load_failed": "Les groupes d'étiquettes n'ont pas pu être chargés : {reason}",
+  "import.warn.hidden": "{count} passage(s) de texte masqué (marqué masqué dans Word) ont été laissés de côté, comme Word ne les affiche pas.",
+  "import.warn.equations": "{count} équation(s) ont été lues comme du texte simple. Vérifiez-les dans le document."
 }

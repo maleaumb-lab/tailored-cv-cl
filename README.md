@@ -99,10 +99,11 @@ your documents also has **From a file…**. Your file itself is never changed: t
   asks a second time and lists the differences. For a PDF, the screen says plainly that the text is what the PDF
   reader could extract, to compare with the original; a header or footer repeated on every page is kept once,
   and words cut by a hyphen at the end of a line are joined back (both are said on screen).
-- **Ask the AI to tidy the structure** sends the lines without any email address, phone number, web address
-  (with or without https), street address or postcode found in them (each replaced by a placeholder; **Show
-  exactly what is sent** shows the text) and the AI answers with line numbers only: it can move your lines, not
-  change or add a word. **Back to the app's version** undoes it.
+- **Ask the AI to tidy the structure** sends the lines without their email addresses, phone numbers, web
+  addresses, streets that start with a house number and postcodes (a postcode is a 4- or 5-digit number in the
+  contact details at the top, next to a street, or alone beside a town; other numbers are sent). Each is replaced
+  by a placeholder, and **Show exactly what is sent** shows the text. The AI answers with line numbers only: it
+  can move your lines, not change or add a word. **Back to the app's version** undoes it.
 - A PDF does not keep its layout, so the app says so and offers three choices: **Choose a Word file instead**,
   **Use a simple layout**, or **Ask Claude to recreate the layout** (the closer of the app's two templates, the
   section order and the fonts). In Copy-paste mode you may attach your original file in claude.ai: that file is
@@ -265,11 +266,12 @@ l'application en fait un nouveau document.
   PDF, l'écran dit clairement que le texte est ce que le lecteur de PDF a pu extraire, à comparer avec l'original ;
   un en-tête ou un pied de page répété sur chaque page n'est gardé qu'une fois, et les mots coupés par un trait
   d'union en fin de ligne sont recollés (les deux sont signalés à l'écran).
-- **Demander à l'IA de ranger la structure** envoie les lignes sans aucune adresse e-mail, aucun numéro de
-  téléphone, aucune adresse web (avec ou sans https), adresse postale ni code postal trouvés (chacun remplacé par un
-  repère ; **Voir exactement ce qui est envoyé** montre le texte) et l'IA ne répond qu'avec des numéros de ligne :
-  elle peut déplacer vos lignes, pas changer ni ajouter un mot. **Revenir à la version de l'application** annule ce
-  rangement.
+- **Demander à l'IA de ranger la structure** envoie les lignes sans leurs adresses e-mail, numéros de
+  téléphone, adresses web, rues qui commencent par un numéro et codes postaux (un code postal est un nombre de 4 ou
+  5 chiffres dans les coordonnées en haut, à côté d'une rue, ou seul à côté d'une ville ; les autres nombres sont
+  envoyés). Chacun est remplacé par un repère, et **Voir exactement ce qui est envoyé** montre le texte. L'IA ne
+  répond qu'avec des numéros de ligne : elle peut déplacer vos lignes, pas changer ni ajouter un mot. **Revenir à la
+  version de l'application** annule ce rangement.
 - Un PDF ne conserve pas sa mise en page : l'application le dit et propose trois choix, **Choisir plutôt un fichier
   Word**, **Utiliser une mise en page simple** ou **Demander à Claude de recréer la mise en page** (le plus proche
   des deux modèles de l'application, l'ordre des rubriques et les polices). En mode copier-coller, vous pouvez
