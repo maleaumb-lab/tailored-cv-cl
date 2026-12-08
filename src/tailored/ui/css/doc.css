@@ -478,8 +478,8 @@
 /* ---------- Cover letter (js/doc/render_letter.js) ----------
    The same sheet, page margins and page layout as the résumé, one column. Each template keeps
    its résumé look for the name, the title line, the contacts and the accent, so a résumé and
-   its letter read as one set. Typography parts of a letter: name, sender (title line and
-   contacts), recipient, date, subject, body (greeting and paragraphs), closing, signature. */
+   its letter read as one set. Typography parts of a letter: name, sender title (the line under the name), sender contacts,
+   recipient, date, subject, body (greeting and paragraphs), closing, signature. */
 
 .doc-letter .lt-body {
   padding: 0 22mm;
@@ -488,9 +488,9 @@
 .doc-letter .lt-sender-title {
   padding-top: 1.6mm;
   color: var(--doc-accent);
-  font-family: var(--doc-font-sender, var(--doc-sans));
-  font-size: var(--doc-size-sender, 10.5pt);
-  font-weight: var(--doc-weight-sender, 500);
+  font-family: var(--doc-font-sender-title, var(--doc-sans));
+  font-size: var(--doc-size-sender-title, 10.5pt);
+  font-weight: var(--doc-weight-sender-title, 500);
   letter-spacing: 0.01em;
 }
 
@@ -499,9 +499,9 @@
   flex-wrap: wrap;
   gap: 1mm 4.6mm;
   padding-top: 2.6mm;
-  font-family: var(--doc-font-sender, var(--doc-sans));
-  font-size: var(--doc-size-sender, 8.6pt);
-  font-weight: var(--doc-weight-sender, 400);
+  font-family: var(--doc-font-sender-contacts, var(--doc-sans));
+  font-size: var(--doc-size-sender-contacts, 8.6pt);
+  font-weight: var(--doc-weight-sender-contacts, 400);
 }
 
 .doc-letter .lt-address {
@@ -597,8 +597,8 @@
 
 .doc-letter.doc-tpl-modern .lt-sender-title {
   padding-top: 2.2mm;
-  font-size: var(--doc-size-sender, 8.6pt);
-  font-weight: var(--doc-weight-sender, 650);
+  font-size: var(--doc-size-sender-title, 8.6pt);
+  font-weight: var(--doc-weight-sender-title, 650);
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }

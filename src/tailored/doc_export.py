@@ -37,26 +37,26 @@ class PhotoError(Exception):
         self.code = code
 
 
-def safe_title(title: Any) -> str:
+def safe_title(title: Any, fallback: str = "resume") -> str:
     """The title reduced to letters, digits, spaces, "-" and "_", at most 60 characters."""
     text = title if isinstance(title, str) else ""
     kept = "".join(ch if ch.isalnum() or ch in "-_" else " " if ch.isspace() else "" for ch in text)
     clean = " ".join(kept.split())[:MAX_TITLE_CHARS].strip()
-    return clean or "resume"
+    return clean or fallback  # "resume", or "letter" for a cover letter
 
 
-def export_name(title: Any, when: datetime) -> str:
-    return "%s-%s.pdf" % (safe_title(title), when.strftime("%Y%m%d-%H%M"))
+def export_name(title: Any, when: datetime, fallback: str = "resume") -> str:
+    return "%s-%s.pdf" % (safe_title(title, fallback), when.strftime("%Y%m%d-%H%M"))
 
 
-def reserve_export_path(profile_id: str, title: Any, when: datetime) -> Path:
+def reserve_export_path(profile_id: str, title: Any, when: datetime, fallback: str = "resume") -> Path:
     """Create a new, empty file in the profile's exports folder and return its path.
 
     The name is taken atomically (O_CREAT | O_EXCL), with "-2", "-3"... when it is taken, so
     two exports in the same minute never share a file. Never an existing file, never elsewhere.
     """
     folder = (paths.profile_files_dir(profile_id) / "exports").resolve()
-    stem = export_name(title, when)[: -len(".pdf")]
+    stem = export_name(title, when, fallback)[: -len(".pdf")]
     for n in range(1, 1000):
         name = "%s.pdf" % stem if n == 1 else "%s-%d.pdf" % (stem, n)
         candidate = folder / name
@@ -72,7 +72,7 @@ def reserve_export_path(profile_id: str, title: Any, when: datetime) -> Path:
 
 
 @contextmanager
-def reserved_export(profile_id: str, title: Any, when: datetime) -> Iterator[Tuple[Path, Path]]:
+def reserved_export(profile_id: str, title: Any, when: datetime, fallback: str = "resume") -> Iterator[Tuple[Path, Path]]:
     """Yield (final path, file to print into) for one export.
 
     The final path is reserved at once (an empty placeholder). The PDF is printed into a
@@ -80,7 +80,7 @@ def reserved_export(profile_id: str, title: Any, when: datetime) -> Iterator[Tup
     an error. On an error the placeholder is removed, but only while it is still the file
     this call created, and the private folder always goes.
     """
-    final = reserve_export_path(profile_id, title, when)
+    final = reserve_export_path(profile_id, title, when, fallback)
     created = os.stat(str(final))
     staging = None
     try:

@@ -63,7 +63,8 @@ export const PARTS = [
 // letter_content.FONT_PARTS in Python has the same keys and ranges.
 export const LETTER_PARTS = [
   { key: 'name', min: 16, max: 36, defaults: { classic: 25, modern: 24 }, selector: '.doc-name' },
-  { key: 'sender', min: 8, max: 12, defaults: { classic: 8.6, modern: 8.6 }, selector: '.lt-sender-title, .lt-sender .doc-contacts' },
+  { key: 'sender_title', min: 8, max: 14, defaults: { classic: 10.5, modern: 8.6 }, selector: '.lt-sender-title' },
+  { key: 'sender_contacts', min: 7, max: 11, defaults: { classic: 8.6, modern: 8.6 }, selector: '.lt-sender .doc-contacts' },
   { key: 'recipient', min: 8, max: 12, defaults: { classic: 9.5, modern: 9.5 }, selector: '.lt-recipient' },
   { key: 'date', min: 8, max: 12, defaults: { classic: 9.5, modern: 9.5 }, selector: '.lt-date' },
   { key: 'subject', min: 9, max: 14, defaults: { classic: 10, modern: 10 }, selector: '.lt-subject' },

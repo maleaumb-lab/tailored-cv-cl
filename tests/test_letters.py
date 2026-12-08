@@ -107,6 +107,18 @@ def test_a_damaged_stored_letter_opens_repaired(conn):
     assert got["content"]["paragraphs"][0]["hidden"] is False
 
 
+def test_a_stored_letter_with_the_old_sender_font_part_still_opens(conn):
+    pid = profiles.create(conn, "Camille")["id"]
+    doc = documents.create(conn, pid, "letter", "L", "en", letter())
+    stored = letter()
+    stored["style"] = {"fonts": {"sender": {"size": 10}}}
+    with conn:
+        conn.execute("UPDATE documents SET content_json = ? WHERE id = ?", (json.dumps(stored), doc["id"]))
+    got = documents.get(conn, pid, doc["id"])
+    assert letter_content.validate(got["content"]) == []
+    assert got["content"]["style"]["fonts"] == {"sender_title": {"size": 10}, "sender_contacts": {"size": 10}}
+
+
 def test_a_letter_of_one_profile_is_not_found_through_another(conn):
     a = profiles.create(conn, "A")["id"]
     b = profiles.create(conn, "B")["id"]
@@ -201,6 +213,22 @@ def test_api_letter_has_no_photo_and_its_pdf_export_prints_it(api, conn, monkeyp
     result = ok(api.document_export_pdf(created["id"]))
     assert result["pages"] == 1 and Path(result["path"]).name.startswith("Cover letter Nordvik")
     assert seen and "doc=%s" % created["id"] in seen[0]
+
+
+def test_a_letter_titled_without_usable_characters_exports_as_letter_and_a_resume_as_resume(api, conn, monkeypatch):
+    open_profile(api)
+
+    def export_page(html_path, out_path, query="", **kw):
+        from test_doc_export import write_pdf
+
+        write_pdf(out_path, pages=1)
+        return Path(out_path)
+
+    monkeypatch.setattr(pdf_export, "export_page", export_page)
+    a_letter = ok(api.document_create("letter", "!!!", "en"))
+    a_resume = ok(api.document_create("resume", "???", "en"))
+    assert Path(ok(api.document_export_pdf(a_letter["id"]))["path"]).name.startswith("letter-")
+    assert Path(ok(api.document_export_pdf(a_resume["id"]))["path"]).name.startswith("resume-")
 
 
 def test_api_applications_take_a_letter_as_the_letter(api, conn):

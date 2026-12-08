@@ -274,6 +274,27 @@ def test_the_editor_uses_the_same_letter_limits_as_the_model():
     assert tuple(re.findall(r"'(\w+)'", hideable)) == letter_content.HIDEABLE
 
 
+def test_a_letter_saved_with_the_old_single_sender_part_opens_with_it_split():
+    letter = sample()
+    letter["style"] = {"fonts": {"sender": {"family": "georgia", "size": 12, "weight": 700}, "body": {"size": 11}}}
+    assert any(e.startswith("style.fonts.sender") for e in letter_content.validate(letter)), "the old part is no longer valid"
+    fixed, notes = letter_content.repair(clone(letter))
+    assert letter_content.validate(fixed) == []
+    fonts = fixed["style"]["fonts"]
+    assert fonts["sender_title"] == {"family": "georgia", "size": 12, "weight": 700}
+    assert fonts["sender_contacts"] == {"family": "georgia", "weight": 700}, "12 pt is over the contacts' range: dropped"
+    assert fonts["body"] == {"size": 11}
+    assert "sender" not in fonts
+    # a new part already set wins over the old one
+    letter["style"]["fonts"]["sender_title"] = {"size": 9}
+    fixed, _ = letter_content.repair(clone(letter))
+    assert fixed["style"]["fonts"]["sender_title"] == {"size": 9}
+    # and the stored document opens (repaired) through documents.get
+    letter["style"] = {"fonts": {"sender": "nonsense"}}
+    fixed, _ = letter_content.repair(clone(letter))
+    assert fixed["style"]["fonts"] == {}
+
+
 def test_the_resume_model_still_refuses_a_letter_kind_and_a_letter_style_part():
     from sample_content import sample as resume_sample
 

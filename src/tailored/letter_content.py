@@ -55,7 +55,8 @@ HIDEABLE = ("recipient", "subject")
 # same parts and ranges are in ui/js/doc/typography.js (LETTER_PARTS); tests compare them.
 FONT_PARTS = {
     "name": (16, 36),
-    "sender": (8, 12),
+    "sender_title": (8, 14),  # the line under the name
+    "sender_contacts": (7, 11),
     "recipient": (8, 12),
     "date": (8, 12),
     "subject": (9, 14),
@@ -64,7 +65,27 @@ FONT_PARTS = {
     "signature": (9, 18),
 }
 
-STARTER_PATH = Path(__file__).resolve().parent / "ui" / "fixtures" / "letter_starter.json"
+OLD_SENDER_PART = "sender"  # one part for both lines, before they were split
+
+
+def _split_old_sender_part(style: Any) -> Any:
+    """A style saved when one "sender" part set the title line and the contacts together: its
+    setting goes to both new parts (unless they are set), and repair drops what does not fit."""
+    if not isinstance(style, dict) or not isinstance(style.get("fonts"), dict):
+        return style
+    fonts = dict(style["fonts"])
+    if OLD_SENDER_PART not in fonts:
+        return style
+    old = fonts.pop(OLD_SENDER_PART)
+    if isinstance(old, dict):
+        for part in ("sender_title", "sender_contacts"):
+            fonts.setdefault(part, dict(old))
+    out = dict(style)
+    out["fonts"] = fonts
+    return out
+
+
+STARTER_PATH =Path(__file__).resolve().parent / "ui" / "fixtures" / "letter_starter.json"
 
 
 # ---------------------------------------------------------------------------
@@ -273,7 +294,7 @@ def repair(value: Any) -> Tuple[Dict[str, Any], List[str]]:
                 fx.notes.add("unusable")
         out["hidden_blocks"] = hidden_blocks
     if "style" in value:
-        style = base._fix_style(fx, value["style"], FONT_PARTS)
+        style = base._fix_style(fx, _split_old_sender_part(value["style"]), FONT_PARTS)
         if style is not None:
             out["style"] = style
     return out, fx.notes.lines()

@@ -11,6 +11,7 @@
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
 import { errorText, language, t } from '../i18n.js';
+import * as render from '../doc/render.js';
 import { wordCount } from '../doc/render_letter.js';
 import * as dialogs from './dialogs.js';
 import { createDocumentEditor } from './editor_shell.js';
@@ -121,16 +122,33 @@ function newLetterForm(ctx, onCreated) {
 // ---------------------------------------------------------------------------
 // The letter's page and panel
 
+// The pages the PDF will have. The editor draws hidden blocks and paragraphs (dimmed), the
+// PDF leaves them out: with something hidden, the letter is drawn again as it prints, out of
+// sight, and measured there.
+function printedPages(content, template, editorPages, box) {
+  const hasHidden = (Array.isArray(content.hidden_blocks) && content.hidden_blocks.length > 0)
+    || content.paragraphs.some((p) => p.hidden);
+  if (!hasHidden) return editorPages;
+  const sheet = render.renderDocument(content, template, {});
+  box.replaceChildren(sheet);
+  const { pages } = render.layoutPages(sheet);
+  box.replaceChildren();
+  return pages;
+}
+
 function build({ state, stage, showToast, setNotice }) {
+  const measureBox = h('div', { class: 'lt-measure', 'aria-hidden': 'true' });
+  stage.append(measureBox);
   const page = createPage({
     state,
     scroller: stage,
     onNotice: showToast,
     openLink: ({ rect, href, apply: applyLink }) => dialogs.linkPopover({ anchor: rect, href, apply: applyLink }),
-    // A letter fits on one page: a calm word when it runs onto a second one.
-    onLayout: ({ pages }) => setNotice('pages', pages > 1
-      ? { tone: 'info', text: t('letter.second_page', { pages }), persistent: true }
-      : null),
+    // A letter fits on one page: a calm word when the PDF would run onto a second one.
+    onLayout: (laid) => {
+      const pages = printedPages(state.get(), state.template(), laid.pages, measureBox);
+      setNotice('pages', pages > 1 ? { tone: 'info', text: t('letter.second_page', { pages }), persistent: true } : null);
+    },
   });
   const panel = createLetterPanel({
     state,

@@ -735,6 +735,15 @@
 .lt-row-name:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--accent); }
 .lt-tree > .ed-row-entry > .ed-row-line .ed-row-label { color: var(--ink-2); }
 
+/* Where the letter is measured as it prints (hidden blocks left out), out of sight. */
+.lt-measure {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
 /* New letter: a blank letter, or the header of one of my résumés. */
 .lt-new-start { display: flex; flex-direction: column; gap: 6px; }
 .lt-new-choice { display: inline-flex; align-items: center; gap: 8px; }

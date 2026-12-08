@@ -46,7 +46,13 @@ export function readField(el) {
   // A browser keeps a <br> at the end of an edited line so the caret has a place to be.
   if (el.lastChild && el.lastChild.nodeName === 'BR' && text.endsWith('\n')) text = text.slice(0, -1);
   text = text.replace(/ /g, ' ');
-  return fieldKind(el) === 'multiline' ? text : text.replace(/\n/g, ' ');
+  return keepsBreaks(el) ? text : text.replace(/\n/g, ' ');
+}
+
+// Fields whose line breaks are kept: free text, and a letter's paragraph (Shift+Return).
+function keepsBreaks(el) {
+  const kind = fieldKind(el);
+  return kind === 'multiline' || kind === 'paragraph';
 }
 
 export function pastedText(data, multiline) {
@@ -114,7 +120,7 @@ export function prepareFields(root) {
     el.setAttribute('contenteditable', isRich(el) ? 'true' : 'plaintext-only');
     el.setAttribute('role', 'textbox');
     el.setAttribute('aria-label', fieldLabel(el));
-    if (fieldKind(el) === 'multiline') el.setAttribute('aria-multiline', 'true');
+    if (keepsBreaks(el)) el.setAttribute('aria-multiline', 'true');
   }
   const entries = root.matches('.doc-entry') ? [root] : Array.from(root.querySelectorAll('.doc-entry'));
   for (const entryEl of entries) {
@@ -297,10 +303,15 @@ export function attachEditing(element, ctx) {
   function splitLetterItem(field, type, path) {
     const id = field.dataset.path.split('.')[type === 'splitLine' ? 2 : 1];
     const offsets = rich.selectionOffsets(field) || { start: field.textContent.length, end: field.textContent.length };
-    // A trailing <br> is the browser's caret holder, not text. (French no-break spaces stay.)
-    const clean = (text) => text.replace(/\n+$/, '').replace(/\n/g, ' ');
-    const before = isRich(field) ? rich.textBefore(field, offsets.start) : field.textContent.slice(0, offsets.start);
-    const after = isRich(field) ? rich.textAfter(field, offsets.end) : field.textContent.slice(offsets.end);
+    let before = isRich(field) ? rich.textBefore(field, offsets.start) : field.textContent.slice(0, offsets.start);
+    let after = isRich(field) ? rich.textAfter(field, offsets.end) : field.textContent.slice(offsets.end);
+    // A <br> at the very end is the browser's caret holder, not text: only that one goes. The
+    // paragraph's own line breaks (Shift+Return) stay; an address line is one line.
+    // (French no-break spaces stay too.)
+    const holder = field.lastChild && field.lastChild.nodeName === 'BR';
+    if (holder && after.endsWith('\n')) after = after.slice(0, -1);
+    else if (holder && !after && before.endsWith('\n')) before = before.slice(0, -1);
+    const clean = (text) => (type === 'splitLine' ? text.replace(/\n/g, ' ') : text);
     const result = state.apply({ type, id, before: clean(before).replace(/ +$/, ''), after: clean(after).replace(/^ +/, '') });
     if (!result.ok) {
       notice(result.reason, result.vars);
@@ -423,7 +434,7 @@ export function attachEditing(element, ctx) {
     const field = fieldOf(event.target);
     if (!field) return;
     event.preventDefault();
-    const text = pastedText(event.clipboardData, fieldKind(field) === 'multiline');
+    const text = pastedText(event.clipboardData, keepsBreaks(field));
     if (!text) return;
     insertPlain(field, text);
     commit(field, { noMerge: true });
@@ -433,7 +444,7 @@ export function attachEditing(element, ctx) {
     const field = fieldOf(event.target);
     if (!field) return;
     event.preventDefault();
-    const text = pastedText(event.dataTransfer, fieldKind(field) === 'multiline');
+    const text = pastedText(event.dataTransfer, keepsBreaks(field));
     if (!text) return;
     field.focus();
     const at = document.caretRangeFromPoint ? document.caretRangeFromPoint(event.clientX, event.clientY) : null;

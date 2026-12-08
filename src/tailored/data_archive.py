@@ -1,8 +1,10 @@
 """Download a profile's data as one .zip, and import such a file into a profile.
 
 The archive holds ``manifest.json`` (``{"app": "tailored-cv-cl", "format": 1, ...}``),
-``notes/<key>.md`` for every topic with notes, and ``documents/<title>.json`` (résumé content
-JSON) for each résumé. Import never extracts: it reads each allowed member into memory within
+``notes/<key>.md`` for every topic with notes, ``documents/<title>.json`` (résumé content
+JSON) for each résumé and ``letters/<title>.json`` for each cover letter (its manifest entry
+says ``"kind": "letter"``; an archive made before letters has no letters/ and imports as
+before). Import never extracts: it reads each allowed member into memory within
 fixed limits, checks it, then appends notes through ``notes.append`` (built from a fixed topic
 key) and adds documents through ``documents.create``. Nothing from the archive becomes a path.
 """
@@ -75,29 +77,37 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
             note_keys.append(key)
 
     listed = documents.list_all(conn, profile_id, "resume")
-    used = set()
+    letters = documents.list_all(conn, profile_id, "letter")  # Cover Letter Editor
     described = []
-    for summary in listed:
-        full = documents.get(conn, profile_id, summary["id"])
-        base = _file_name(summary["title"]) or "resume"
-        name, n = base, 2
-        while name.casefold() in used:
-            name, n = "%s (%d)" % (base, n), n + 1
-        used.add(name.casefold())
-        member = "documents/%s.json" % name
-        members.append((member, json.dumps(full["content"], ensure_ascii=False, indent=2).encode("utf-8")))
-        described.append(
-            {
-                "file": member,
-                "title": summary["title"],
-                "language": summary["language"],
-                "template": summary["template"],
-                "category": summary["category"],
-                "company": summary["company"],
-                "role": summary["role"],
-                "industry": summary["industry"],
-            }
-        )
+    # Résumés in documents/, cover letters in letters/ (an archive made before letters existed
+    # has only documents/ and no "kind" in its manifest: it imports as before).
+    for kind, folder, fallback, summaries in (
+        ("resume", "documents", "resume", listed),
+        ("letter", "letters", "letter", letters),
+    ):
+        used = set()
+        for summary in summaries:
+            full = documents.get(conn, profile_id, summary["id"])
+            base = _file_name(summary["title"]) or fallback
+            name, n = base, 2
+            while name.casefold() in used:
+                name, n = "%s (%d)" % (base, n), n + 1
+            used.add(name.casefold())
+            member = "%s/%s.json" % (folder, name)
+            members.append((member, json.dumps(full["content"], ensure_ascii=False, indent=2).encode("utf-8")))
+            described.append(
+                {
+                    "file": member,
+                    "kind": kind,
+                    "title": summary["title"],
+                    "language": summary["language"],
+                    "template": summary["template"],
+                    "category": summary["category"],
+                    "company": summary["company"],
+                    "role": summary["role"],
+                    "industry": summary["industry"],
+                }
+            )
 
     manifest = {
         "app": APP_ID,
@@ -120,7 +130,7 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
         except OSError:
             pass
         raise
-    return {"path": str(out_path), "notes": note_count, "documents": len(listed)}
+    return {"path": str(out_path), "notes": note_count, "documents": len(listed), "letters": len(letters)}
 
 
 # ---------- import ----------
@@ -150,6 +160,8 @@ def _classify(rel: str) -> Optional[Tuple[str, str]]:
         return ("note", file[:-3])
     if folder == "documents" and file.endswith(".json") and len(file) > 5 and not file.startswith("."):
         return ("document", file[:-5])
+    if folder == "letters" and file.endswith(".json") and len(file) > 5 and not file.startswith("."):
+        return ("letter", file[:-5])
     return None
 
 
@@ -192,13 +204,13 @@ def _meta_text(value: Any, limit: int) -> Optional[str]:
     return clean if clean and len(clean) <= limit else None
 
 
-def _document_meta(entry: Any, stem: str) -> Dict[str, Any]:
+def _document_meta(entry: Any, stem: str, untitled: str = "Imported résumé") -> Dict[str, Any]:
     entry = entry if isinstance(entry, dict) else {}
     category = _meta_text(entry.get("category"), documents.MAX_META_LENGTH)
     template = entry.get("template")
     return {
         "title": _meta_text(entry.get("title"), documents.MAX_TITLE_LENGTH)
-        or (stem.strip()[: documents.MAX_TITLE_LENGTH].strip() or "Imported résumé"),
+        or (stem.strip()[: documents.MAX_TITLE_LENGTH].strip() or untitled),
         "template": template if isinstance(template, str) and _TEMPLATE_RE.match(template) else "classic",
         "category": category if category in documents.CATEGORIES else None,
         "company": _meta_text(entry.get("company"), documents.MAX_META_LENGTH),
@@ -291,11 +303,14 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
                 note_items.append((stem, name, text))
             else:
                 try:
-                    doc_items.append((name[len(prefix):], stem, json.loads(data.decode("utf-8-sig"))))
+                    doc_items.append((name[len(prefix):], stem, json.loads(data.decode("utf-8-sig")), kind))
                 except (UnicodeDecodeError, ValueError):
                     warnings.append({"code": "bad_document", "name": name})
 
-    result = {"notes_added": 0, "notes_skipped": 0, "documents_added": 0, "documents_skipped": 0}
+    result = {
+        "notes_added": 0, "notes_skipped": 0, "documents_added": 0, "documents_skipped": 0,
+        "letters_added": 0, "letters_skipped": 0,
+    }
     today = date.today().isoformat()
     for key, name, text in note_items:
         # The inbox keeps whole captured fields (up to MAX_INPUT), a topic notes of MAX_PIECE.
@@ -323,40 +338,46 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
         if isinstance(entry, dict) and isinstance(entry.get("file"), str):
             described[entry["file"]] = entry
     existing = {
-        (d["title"], _canonical(documents.get(conn, profile_id, d["id"])["content"]))
-        for d in documents.list_all(conn, profile_id, "resume")
+        (kind, d["title"], _canonical(documents.get(conn, profile_id, d["id"])["content"]))
+        for kind in ("resume", "letter")
+        for d in documents.list_all(conn, profile_id, kind)
     }
     photos = paths.profile_photos_dir(profile_id)
-    for rel, stem, value in doc_items:
+    for rel, stem, value, folder_kind in doc_items:
         name = (prefix + rel) if prefix else rel
+        # documents/ holds résumés, letters/ cover letters (the folder decides, not the manifest)
+        kind = "letter" if folder_kind == "letter" else "resume"
+        bad = "bad_letter" if kind == "letter" else "bad_document"
+        counter = "letters" if kind == "letter" else "documents"
         try:
-            content, _ = content_model.repair(value)
+            content, _ = content_model.repair_kind(value, kind)
         except ContentError:
-            warnings.append({"code": "bad_document", "name": name})
+            warnings.append({"code": bad, "name": name})
             continue
-        if content_model.validate(content):
-            warnings.append({"code": "bad_document", "name": name})
+        if content_model.validate_kind(content, kind):
+            warnings.append({"code": bad, "name": name})
             continue
-        photo = content["header"].get("photo")
-        if photo and not (photos / photo).is_file():
-            content["header"]["photo"] = None
-            warnings.append({"code": "photo_dropped", "name": name})
-        meta = _document_meta(described.get(rel), stem)
-        key = (meta["title"], _canonical(content))
+        if kind == "resume":
+            photo = content["header"].get("photo")
+            if photo and not (photos / photo).is_file():
+                content["header"]["photo"] = None
+                warnings.append({"code": "photo_dropped", "name": name})
+        meta = _document_meta(described.get(rel), stem, "Imported letter" if kind == "letter" else "Imported résumé")
+        key = (kind, meta["title"], _canonical(content))
         if key in existing:
-            result["documents_skipped"] += 1
+            result[counter + "_skipped"] += 1
             continue
         try:
             documents.create(
-                conn, profile_id, "resume", meta["title"], content["language"], content,
+                conn, profile_id, kind, meta["title"], content["language"], content,
                 template=meta["template"], category=meta["category"], company=meta["company"],
                 role=meta["role"], industry=meta["industry"],
             )
         except DocumentError:
-            warnings.append({"code": "bad_document", "name": name})
+            warnings.append({"code": bad, "name": name})
             continue
         existing.add(key)
-        result["documents_added"] += 1
+        result[counter + "_added"] += 1
     out: Dict[str, Any] = dict(result)
     out["warnings"] = warnings
     return out

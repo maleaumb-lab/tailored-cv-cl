@@ -494,10 +494,11 @@ export function installYourDataMock(api, env) {
       const file = `tailored-data-${profile ? profile.name : 'profile'}-${stamp}.zip`;
       const notes = copy(notesOf(db.active));
       const documents = copy(db.documents.filter((d) => d.profile_id === db.active && d.kind === 'resume'));
-      db.lastExport = { file, notes, documents };
+      const letters = copy(db.documents.filter((d) => d.profile_id === db.active && d.kind === 'letter'));
+      db.lastExport = { file, notes, documents, letters };
       const count = Object.values(notes).reduce((n, blocks) => n + blocks.length, 0);
-      log(db.active, 'data_exported', null, { file, notes: count, documents: documents.length });
-      return ok({ path: `~/Downloads/${file}`, file, notes: count, documents: documents.length });
+      log(db.active, 'data_exported', null, { file, notes: count, documents: documents.length, letters: letters.length });
+      return ok({ path: `~/Downloads/${file}`, file, notes: count, documents: documents.length, letters: letters.length });
     },
     data_import() {
       if (needProfile()) return needProfile();
@@ -510,24 +511,26 @@ export function installYourDataMock(api, env) {
         notes: Object.fromEntries(Object.entries(SAMPLE_NOTES).map(([k, list]) => [k, list.map(([source, text]) => ({ source, text }))])),
         documents: [],
       };
-      const result = { notes_added: 0, notes_skipped: 0, documents_added: 0, documents_skipped: 0, warnings: [], file: archive.file };
+      const result = { notes_added: 0, notes_skipped: 0, documents_added: 0, documents_skipped: 0, letters_added: 0, letters_skipped: 0, warnings: [], file: archive.file };
       for (const key of Object.keys(archive.notes)) {
         for (const block of archive.notes[key]) {
           if (append(db.active, key, block.text, 'import')) result.notes_added += 1;
           else result.notes_skipped += 1;
         }
       }
-      for (const doc of archive.documents) {
+      const incoming = archive.documents.map((doc) => ['resume', doc]).concat((archive.letters || []).map((doc) => ['letter', doc]));
+      for (const [kind, doc] of incoming) {
+        const counter = kind === 'letter' ? 'letters' : 'documents';
         const same = db.documents.some(
-          (d) => d.profile_id === db.active && d.title === doc.title && JSON.stringify(d.content) === JSON.stringify(doc.content)
+          (d) => d.profile_id === db.active && d.kind === kind && d.title === doc.title && JSON.stringify(d.content) === JSON.stringify(doc.content)
         );
         if (same) {
-          result.documents_skipped += 1;
+          result[`${counter}_skipped`] += 1;
           continue;
         }
         const meta = { category: doc.category, company: doc.company, role: doc.role, industry: doc.industry };
-        env.addDocument(db.active, 'resume', doc.title, doc.language, copy(doc.content), doc.template, meta);
-        result.documents_added += 1;
+        env.addDocument(db.active, kind, doc.title, doc.language, copy(doc.content), doc.template, meta);
+        result[`${counter}_added`] += 1;
       }
       if (params.get('import') === 'warnings') {
         result.warnings.push(
@@ -536,7 +539,7 @@ export function installYourDataMock(api, env) {
           { code: 'not_text', name: 'notes/skills.md' }
         );
       }
-      log(db.active, 'data_imported', null, { file: archive.file, notes_added: result.notes_added, documents_added: result.documents_added });
+      log(db.active, 'data_imported', null, { file: archive.file, notes_added: result.notes_added, documents_added: result.documents_added, letters_added: result.letters_added });
       return ok(result);
     },
   });

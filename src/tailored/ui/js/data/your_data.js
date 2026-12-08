@@ -508,11 +508,12 @@ function eventText(event) {
       return t('data.log.notes_added', { added: n(d.added), skipped: n(d.skipped) });
     case 'notes_captured':
       return t('data.log.notes_captured', { source: d.source ? t(`data.source.${d.source}`) : '' });
-    case 'data_exported':
-      return t('data.log.data_exported', {
+    case 'data_exported': // events from before cover letters have no "letters"
+      return t(typeof d.letters === 'number' ? 'data.log.data_exported_letters' : 'data.log.data_exported', {
         file: d.file || '',
         notes: count(Number(d.notes) || 0, 'data.count.note'),
         documents: count(Number(d.documents) || 0, 'data.count.resume'),
+        letters: count(Number(d.letters) || 0, 'data.count.letter'),
       });
     case 'source_added':
     case 'source_deleted':
@@ -521,10 +522,11 @@ function eventText(event) {
         kind: t(d.kind === 'letter' ? 'data.log.source_kind.letter' : 'data.log.source_kind.resume'),
       });
     case 'data_imported':
-      return t('data.log.data_imported', {
+      return t(typeof d.letters_added === 'number' ? 'data.log.data_imported_letters' : 'data.log.data_imported', {
         file: d.file || '',
         notes: count(Number(d.notes_added) || 0, 'data.count.note'),
         documents: count(Number(d.documents_added) || 0, 'data.count.resume'),
+        letters: count(Number(d.letters_added) || 0, 'data.count.letter'),
       });
     // Tailor a résumé to a job ad
     case 'job_ad_added':
@@ -650,7 +652,11 @@ async function download(reload) {
     memory.notice = {
       kind: 'ok',
       title: t('data.download.done', { file: done.file }),
-      lines: [t('data.download.contents', { notes: count(done.notes, 'data.count.note'), documents: count(done.documents, 'data.count.resume') })],
+      lines: [t('data.download.contents', {
+        notes: count(done.notes, 'data.count.note'),
+        documents: count(done.documents, 'data.count.resume'),
+        letters: count(Number(done.letters) || 0, 'data.count.letter'),
+      })],
     };
   } catch (exc) {
     if (exc && exc.code === 'cancelled') return;
@@ -665,6 +671,7 @@ async function importData(reload) {
     const lines = [
       t('data.import.notes', { added: count(done.notes_added, 'data.count.note'), skipped: formatNumber(done.notes_skipped) }),
       t('data.import.documents', { added: count(done.documents_added, 'data.count.resume'), skipped: formatNumber(done.documents_skipped) }),
+      t('data.import.letters', { added: count(Number(done.letters_added) || 0, 'data.count.letter'), skipped: formatNumber(Number(done.letters_skipped) || 0) }),
     ];
     const warnings = done.warnings || [];
     warnings.slice(0, WARNINGS_SHOWN).forEach((w) => lines.push(t(`data.import.warning.${w.code}`, { name: w.name })));

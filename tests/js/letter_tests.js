@@ -123,7 +123,7 @@ test('render: the body word count (shown paragraphs, markers and lone signs left
 // ---------- typography ----------
 
 test('typography: the letter has its own eight parts, with ranges and selectors that draw', () => {
-  assertEqual(typo.partsFor('letter').map((p) => p.key), ['name', 'sender', 'recipient', 'date', 'subject', 'body', 'closing', 'signature']);
+  assertEqual(typo.partsFor('letter').map((p) => p.key), ['name', 'sender_title', 'sender_contacts', 'recipient', 'date', 'subject', 'body', 'closing', 'signature']);
   assert(!typo.part('section_title', 'letter'), 'a résumé part is no letter part');
   assert(typo.part('signature', 'letter'), 'signature');
   assertEqual(typo.sizeOk('subject', 14, 'letter'), true);
@@ -136,7 +136,25 @@ test('typography: the letter has its own eight parts, with ranges and selectors 
     }
     const para = sheet.querySelector('.lt-paragraph');
     assert(Math.abs(parseFloat(getComputedStyle(para).fontSize) - 10 * PT) < 0.05, `${tpl}: body default 10 pt`);
+    // Every part's "Default" size is the size the template draws.
+    for (const p of typo.partsFor('letter')) {
+      const el = sheet.querySelector(p.selector);
+      const drawn = parseFloat(getComputedStyle(el).fontSize) / PT;
+      assert(Math.abs(drawn - p.defaults[tpl]) < 0.05, `${tpl}: ${p.key} draws ${drawn} pt, its default says ${p.defaults[tpl]}`);
+    }
   }
+});
+
+test('typography: the title line and the contacts are set apart', () => {
+  const content = copy(SAMPLES.en);
+  content.style = { fonts: { sender_title: { size: 13, family: 'georgia' } } };
+  const sheet = sheetOf(content, 'classic');
+  const title = getComputedStyle(sheet.querySelector('.lt-sender-title'));
+  const contacts = getComputedStyle(sheet.querySelector('.lt-sender .doc-contacts'));
+  assert(Math.abs(parseFloat(title.fontSize) - 13 * PT) < 0.05, `title ${title.fontSize}`);
+  assert(title.fontFamily.includes('Georgia'), title.fontFamily);
+  assert(Math.abs(parseFloat(contacts.fontSize) - 8.6 * PT) < 0.05, `contacts keep 8.6 pt: ${contacts.fontSize}`);
+  assert(!contacts.fontFamily.includes('Georgia'), 'contacts keep their font');
 });
 
 test('typography: setFont on a letter part changes the sheet without a re-render; a résumé part is refused', () => {
@@ -342,6 +360,35 @@ test('page: Enter in a paragraph makes a new paragraph after it (one undo step);
   page.destroy();
 });
 
+test('page: Shift+Return is a line break kept in the paragraph; Enter before or after it keeps it', () => {
+  const content = copy(SAMPLES.en);
+  content.paragraphs[0].text = 'Line one here\nLine two there';
+  const { state, page, field } = setup('classic', content);
+  const p1 = () => field('paragraphs.p1.text');
+  // Enter before the break: the break stays in the second half
+  caretAtOffset(p1(), 5);
+  key(p1(), 'Enter');
+  let list = state.get().paragraphs;
+  assertEqual([list[0].text, list[1].text], ['Line', 'one here\nLine two there']);
+  state.undo();
+  assertEqual(state.get().paragraphs[0].text, 'Line one here\nLine two there', 'undo restores the paragraph');
+  assertEqual(state.get().paragraphs.length, 4);
+  // Enter after the break: the break stays in the first half
+  caretAtOffset(p1(), 18);
+  key(p1(), 'Enter');
+  list = state.get().paragraphs;
+  assertEqual([list[0].text, list[1].text], ['Line one here\nLine', 'two there']);
+  state.undo();
+  assertEqual(state.get().paragraphs[0].text, 'Line one here\nLine two there');
+  // Shift+Return types a break that is stored
+  const p2 = field('paragraphs.p2.text');
+  caretAtOffset(p2, 7);
+  key(p2, 'Enter', { shiftKey: true });
+  assert(state.get().paragraphs[1].text.includes('\n'), `a break stored: ${JSON.stringify(state.get().paragraphs[1].text.slice(0, 20))}`);
+  assertEqual(state.get().paragraphs.length, 4, 'no new paragraph');
+  page.destroy();
+});
+
 test('page: Backspace at the start of an empty paragraph removes it (one undo step); never the last', () => {
   const { state, page, field } = setup();
   const r = state.apply({ type: 'addParagraph', afterId: 'p2' });
@@ -484,6 +531,25 @@ test('view: a calm notice when the letter runs onto a second page, gone when it 
   // here, so a keystroke (measured after a pause) stands in for it.
   typeInto(vfield('paragraphs.p1.text'), vfield('paragraphs.p1.text').textContent);
   await until(() => !notices().some((n) => n.includes(text)), 'the notice gone');
+});
+
+test('view: the second-page notice counts what prints: hidden paragraphs are left out', async () => {
+  await openEditor();
+  const text = i18n.t('letter.second_page');
+  const shown = () => notices().some((n) => n.includes(text));
+  const long = 'This sentence makes the paragraph much longer than any letter should be. '.repeat(14).trim();
+  typeInto(vfield('paragraphs.p1.text'), long);
+  typeInto(vfield('paragraphs.p2.text'), long);
+  await until(shown, 'the notice');
+  button(view.querySelector('[data-key="p:p1"]'), i18n.t('letter.hide.paragraph')).click();
+  assert(view.querySelector('.lt-paragraph[data-id="p1"]').classList.contains('is-hidden'), 'p1 still drawn, dimmed');
+  // a keystroke stands in for the frame headless Chrome does not draw (see above)
+  typeInto(vfield('greeting'), vfield('greeting').textContent);
+  await until(() => !shown(), 'the notice gone: the PDF holds one page');
+  assertEqual(view.querySelectorAll('.lt-measure .doc-sheet').length, 0, 'nothing left in the measuring box');
+  button(view.querySelector('[data-key="p:p1"]'), i18n.t('letter.show.paragraph')).click();
+  typeInto(vfield('greeting'), vfield('greeting').textContent);
+  await until(shown, 'the notice again');
 });
 
 test('view: New letter from the header of a résumé copies only name, title and contacts', async () => {

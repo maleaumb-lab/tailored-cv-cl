@@ -748,7 +748,8 @@ class Api:
         try:
             # The file name is reserved before printing; a failure removes only this export's file.
             report: Dict[str, Any] = {}
-            with doc_export.reserved_export(profile_id, doc["title"], datetime.now()) as (out, printed):
+            fallback = "letter" if doc.get("kind") == "letter" else "resume"  # a title with no usable characters
+            with doc_export.reserved_export(profile_id, doc["title"], datetime.now(), fallback) as (out, printed):
                 pdf_export.export_page(
                     doc_export.PRINT_PAGE, printed, query=query, js_api=self, wait_ready=True, report=report
                 )
@@ -1078,7 +1079,7 @@ class Api:
                 raise ApiError("write_failed", "The file could not be written: %s" % exc)
             activity.log(
                 self._conn, profile_id, "data_exported", None,
-                {"file": target.name, "notes": result["notes"], "documents": result["documents"]},
+                {"file": target.name, "notes": result["notes"], "documents": result["documents"], "letters": result["letters"]},
             )
         result["file"] = target.name
         return result
@@ -1099,6 +1100,7 @@ class Api:
                     "file": chosen.name,
                     "notes_added": result["notes_added"],
                     "documents_added": result["documents_added"],
+                    "letters_added": result["letters_added"],
                 },
             )
         result["file"] = chosen.name

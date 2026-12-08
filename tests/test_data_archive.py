@@ -57,7 +57,7 @@ def test_export_contents(conn, tmp_path_factory):
     documents.create(conn, pid, "resume", "Sales / Paris", "en", sample())
     out = tmp_path / "out.zip"
     result = data_archive.export_zip(conn, pid, out)
-    assert result == {"path": str(out), "notes": 3, "documents": 2}
+    assert result == {"path": str(out), "notes": 3, "documents": 2, "letters": 0}
     with zipfile.ZipFile(str(out)) as zf:
         names = sorted(zf.namelist())
         manifest = json.loads(zf.read("manifest.json"))
@@ -90,7 +90,7 @@ def test_round_trip_into_another_profile(conn, tmp_path):
     result = data_archive.import_zip(conn, b, Path(out))
     assert result == {
         "notes_added": 2, "notes_skipped": 0, "documents_added": 1, "documents_skipped": 0,
-        "warnings": [],
+        "letters_added": 0, "letters_skipped": 0, "warnings": [],
     }
     assert [x["text"] for x in notes.read_topic(b, "stories")["blocks"]] == ["```\ncode\n```\n<script>x</script>"]
     assert notes.read_topic(b, "skills")["blocks"][0]["source"] == "import"
@@ -359,3 +359,98 @@ def test_export_never_leaves_a_partial_file(conn, tmp_path_factory, monkeypatch)
         data_archive.export_zip(conn, pid, out)
     assert out.read_bytes() == b"old"
     assert sorted(os.listdir(str(tmp_path))) == ["x.zip"]
+
+
+# ---------- cover letters ----------
+
+FIXTURES = Path(__file__).resolve().parents[1] / "src" / "tailored" / "ui" / "fixtures"
+
+
+def _letter(language="en"):
+    return json.loads((FIXTURES / ("sample_letter_%s.json" % language)).read_text(encoding="utf-8"))
+
+
+def test_letters_round_trip_into_another_profile_with_the_resumes_unaffected(conn, tmp_path):
+    a = _profile(conn, "A")
+    b = _profile(conn, "B")
+    documents.create(conn, a, "resume", "Retail CV", "en", sample(), industry="Retail")
+    en = _letter("en")
+    fr = _letter("fr")
+    fr["hidden_blocks"] = ["subject"]
+    fr["style"] = {"fonts": {"body": {"family": "georgia", "size": 11}}}
+    documents.create(conn, a, "letter", "Letter / Nordvik", "en", en, template="modern", company="Nordvik Pumps")
+    documents.create(conn, a, "letter", "Lettre Nordvik", "fr", fr)
+    out = tmp_path / "a.zip"
+    exported = data_archive.export_zip(conn, a, out)
+    assert (exported["documents"], exported["letters"]) == (1, 2)
+    with zipfile.ZipFile(str(out)) as zf:
+        names = sorted(zf.namelist())
+        manifest = json.loads(zf.read("manifest.json"))
+    assert "letters/Letter - Nordvik.json" in names and "letters/Lettre Nordvik.json" in names
+    assert "documents/Retail CV.json" in names
+    kinds = {d["file"]: d["kind"] for d in manifest["documents"]}
+    assert kinds == {"documents/Retail CV.json": "resume", "letters/Letter - Nordvik.json": "letter",
+                     "letters/Lettre Nordvik.json": "letter"}
+
+    result = data_archive.import_zip(conn, b, out)
+    assert result == {
+        "notes_added": 0, "notes_skipped": 0, "documents_added": 1, "documents_skipped": 0,
+        "letters_added": 2, "letters_skipped": 0, "warnings": [],
+    }
+    def by_title(pid, kind):
+        return {d["title"]: (d, documents.get(conn, pid, d["id"])["content"]) for d in documents.list_all(conn, pid, kind)}
+
+    a_letters, b_letters = by_title(a, "letter"), by_title(b, "letter")
+    assert set(b_letters) == {"Letter / Nordvik", "Lettre Nordvik"}
+    for title, (summary, content) in a_letters.items():
+        other, other_content = b_letters[title]
+        assert other_content == content, title
+        assert (other["language"], other["template"], other["company"]) == (summary["language"], summary["template"], summary["company"])
+    assert [d["title"] for d in documents.list_all(conn, b, "resume")] == ["Retail CV"]
+    assert by_title(b, "resume")["Retail CV"][1] == by_title(a, "resume")["Retail CV"][1]
+
+    again = data_archive.import_zip(conn, b, out)
+    assert (again["letters_added"], again["letters_skipped"]) == (0, 2)
+    assert (again["documents_added"], again["documents_skipped"]) == (0, 1)
+    assert len(documents.list_all(conn, b, "letter")) == 2
+
+
+def test_an_archive_made_before_letters_imports_exactly_as_before(conn, tmp_path):
+    pid = _profile(conn)
+    old_manifest = dict(MANIFEST, notes=["skills"], documents=[
+        {"file": "documents/Retail CV.json", "title": "Retail CV", "language": "en", "template": "modern",
+         "category": "industry", "company": None, "role": None, "industry": "Retail"},
+    ])
+    archive = _zip(tmp_path / "old.zip", [
+        ("notes/skills.md", (BLOCK % "Python.").encode("utf-8")),
+        ("documents/Retail CV.json", json.dumps(sample()).encode("utf-8")),
+    ], manifest=old_manifest)
+    result = data_archive.import_zip(conn, pid, archive)
+    assert result == {
+        "notes_added": 1, "notes_skipped": 0, "documents_added": 1, "documents_skipped": 0,
+        "letters_added": 0, "letters_skipped": 0, "warnings": [],
+    }
+    docs = documents.list_all(conn, pid, "resume")
+    assert [(d["title"], d["template"], d["category"], d["industry"]) for d in docs] == [("Retail CV", "modern", "industry", "Retail")]
+    assert documents.list_all(conn, pid, "letter") == []
+
+
+def test_a_damaged_letter_is_repaired_and_a_bad_one_skipped_as_a_letter(conn, tmp_path):
+    pid = _profile(conn)
+    damaged = _letter("fr")
+    damaged["subject"] = 42  # repaired to text
+    archive = _zip(tmp_path / "x.zip", [
+        ("letters/Damaged.json", json.dumps(damaged).encode("utf-8")),
+        ("letters/Nothing.json", b'{"kind": "letter"}'),
+        ("letters/Resume.json", json.dumps(sample()).encode("utf-8")),
+        ("documents/Letter.json", json.dumps(_letter("en")).encode("utf-8")),
+    ])
+    result = data_archive.import_zip(conn, pid, archive)
+    assert result["letters_added"] == 1
+    assert {(w["code"], w["name"]) for w in result["warnings"]} == {
+        ("bad_letter", "letters/Nothing.json"), ("bad_letter", "letters/Resume.json"),
+        ("bad_document", "documents/Letter.json"),
+    }
+    [letter] = documents.list_all(conn, pid, "letter")
+    assert (letter["title"], letter["language"]) == ("Damaged", "fr")
+    assert documents.list_all(conn, pid, "resume") == []
