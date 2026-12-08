@@ -70,7 +70,10 @@
       const profile = await call('profile_create', 'Mesure');
       await call('profile_open', profile.id);
       const out = {};
-      for (const [name, renderView] of [['letter', renderLetterEditor], ['resume', renderResumeEditor]]) {
+      // ?only=letter: the letter alone (to look at it in a screenshot)
+      const only = new URLSearchParams(location.search).get('only') === 'letter';
+      const views = [['letter', renderLetterEditor], ['resume', renderResumeEditor]].slice(0, only ? 1 : 2);
+      for (const [name, renderView] of views) {
         const main = document.getElementById('view');
         main.replaceChildren(renderView({ state: { active: profile }, params: {}, setParams: () => {}, go: () => {} }));
         await until(() => main.querySelector('.ed-page .doc-sheet') && main.querySelector('.ed-sent:not([hidden])'));
