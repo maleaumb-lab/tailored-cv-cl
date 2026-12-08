@@ -112,3 +112,12 @@ def test_entry_text_is_not_positioned_out_of_webkit_paint_order():
     for selector, declarations in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if re.search(entry_text, selector):
             assert not re.search(r"\bposition:\s*(?:relative|absolute)\b", declarations), selector.strip()
+
+
+def test_print_preview_defaults_to_a4(tmp_path):
+    out = print_page_to_pdf("print.html?template=classic&splash=0", tmp_path / "default.pdf")
+    reader = PdfReader(out)
+    for page in reader.pages:
+        assert float(page.mediabox.width) == pytest.approx(595.28, abs=1)
+        assert float(page.mediabox.height) == pytest.approx(841.89, abs=1)
+        assert page.extract_text().strip()
