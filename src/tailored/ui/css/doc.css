@@ -1164,6 +1164,22 @@
   grid-column: 1 / -1;
 }
 
+/* WebKit prints a grid whole: a section start cut between two lines (render.layoutPages,
+   .doc-flowing) is laid out the same way without one, the title floated in the label
+   column, so its paragraph can break across the page. */
+.doc-tpl-ledger .doc-section-start.doc-flowing {
+  display: block;
+}
+
+.doc-tpl-ledger .doc-section-start.doc-flowing > .doc-section-title {
+  float: left;
+  width: var(--doc-label-width);
+}
+
+.doc-tpl-ledger .doc-section-start.doc-flowing > :not(.doc-section-title) {
+  margin-left: calc(var(--doc-label-width) + 4mm);
+}
+
 .doc-tpl-ledger .doc-section > .doc-entry > .doc-entry-lead:not(.doc-section-start),
 .doc-tpl-ledger .doc-section > .doc-entry > .doc-bullets,
 .doc-tpl-ledger .doc-section > .doc-compact {

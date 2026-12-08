@@ -463,35 +463,52 @@ function pagesFilled(bottom, stride, usable) {
 const FLOW_MIN_HEIGHT_MM = 30; // shorter units are always moved whole
 const FLOW_MIN_ROOM_MM = 25; // moving the unit would leave at least this much empty
 const MIN_LINES = 2; // the print rule (orphans and widows, doc.css) says the same
+// WebKit's print keeps a last line whose box ends within the page's whole 273 mm of content,
+// a little past `usable` (measured over 260 printed cuts in all templates: line boxes ending
+// at up to 273.04 mm always stayed, from 273.2 mm some went over; between, print's own line
+// wrapping decides, one line either way).
+const LINE_FIT_MM = 0.45;
 
-// The line boxes of a field: [top, bottom] in unscaled px from `origin`, one per line.
+// The lines of a field: [top, bottom] of each line BOX (not of its glyphs) in unscaled px from
+// `origin`. Glyphs sit in the middle of their line box, so two lines meet halfway between the
+// glyphs of one and those of the next; the first and last lines get the same half-leading.
 function lineBoxes(el, origin, scale) {
   const range = document.createRange();
   range.selectNodeContents(el);
-  const lines = [];
+  const glyphs = [];
   for (const r of range.getClientRects()) {
     if (!r.width || !r.height) continue;
     const top = (r.top - origin) / scale;
     const bottom = (r.bottom - origin) / scale;
-    const line = lines.find((l) => Math.abs(l[0] - top) < 2);
+    const line = glyphs.find((l) => Math.abs(l[0] - top) < 2);
     if (line) line[1] = Math.max(line[1], bottom);
-    else lines.push([top, bottom]);
+    else glyphs.push([top, bottom]);
   }
-  return lines.sort((a, b) => a[0] - b[0]);
+  glyphs.sort((a, b) => a[0] - b[0]);
+  const lead = glyphs.length > 1 ? Math.max(0, (glyphs[1][0] - glyphs[0][1]) / 2) : 0;
+  return glyphs.map(([top, bottom], i) => [
+    i ? (glyphs[i - 1][1] + top) / 2 : top - lead,
+    i < glyphs.length - 1 ? (bottom + glyphs[i + 1][0]) / 2 : bottom + lead,
+  ]);
 }
 
 // Where a unit that crosses the end of the page (`limit`) may break: the paragraph and the
-// first line that goes to the next page, or null when it must move whole.
+// first line that goes to the next page, or null when it must move whole. A line stays when
+// its whole box fits. On screen (doc.css .doc-cut) the float's shape starts at the middle of
+// that line: WebKit checks a line against a float with the block's line height, which can
+// reach a little past the line's own box, so starting at its top would catch the line above
+// too. The line is pushed to the end of the shape: the next page's first line.
 function findCut(unit, limit, shift, origin, scale) {
   for (const el of unit.querySelectorAll('.doc-entry-text, .doc-tags')) {
     const lines = lineBoxes(el, origin, scale).map(([a, b]) => [a + shift, b + shift]);
-    const over = lines.findIndex(([, bottom]) => bottom > limit);
+    const over = lines.findIndex(([, bottom]) => bottom > limit + LINE_FIT_MM * PX_PER_MM);
     if (over < 0) continue; // this paragraph ends on the page
     // As print does (widows): the last lines go over together, taking one more if needed.
     const index = Math.min(over, lines.length - MIN_LINES);
     if (index < MIN_LINES) return null;
     const fieldTop = (el.getBoundingClientRect().top - origin) / scale + shift;
-    return { el, at: lines[index][0] - fieldTop, lineTop: lines[index][0] };
+    const middle = (lines[index][0] + lines[index][1]) / 2;
+    return { el, at: middle - fieldTop, shapeTop: middle, lineTop: lines[index][0] };
   }
   return null;
 }
@@ -542,9 +559,9 @@ export function layoutPages(sheet, paper = PAGE) {
             ? findCut(unit, limit, shift, origin, scale)
             : null;
           if (cut) {
-            const gap = (page + 1) * stride - cut.lineTop;
-            cuts.push([unit, cut.el, cut.at, gap]);
-            shift += gap;
+            // The shape ends at the next page; everything below moves as far as the line does.
+            cuts.push([unit, cut.el, cut.at, (page + 1) * stride - cut.shapeTop]);
+            shift += (page + 1) * stride - cut.lineTop;
             continue;
           }
           if (height > usable) {
