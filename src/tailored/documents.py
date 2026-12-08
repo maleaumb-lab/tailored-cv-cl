@@ -306,6 +306,14 @@ def duplicate(
 def delete(conn: sqlite3.Connection, profile_id: str, document_id: str) -> None:
     with _transaction(conn):
         _fetch(conn, profile_id, document_id, "id")
+        # Tailor a résumé to a job ad: a tailoring goes with the résumé it made, and an
+        # unfinished one with the résumé it starts from (a finished one keeps its result).
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tailorings'").fetchone():
+            conn.execute(
+                "DELETE FROM tailorings WHERE profile_id = ? AND (result_document_id = ? OR "
+                "(base_document_id = ? AND status IN ('draft', 'waiting', 'failed')))",
+                (profile_id, document_id, document_id),
+            )
         conn.execute(
             "DELETE FROM document_versions WHERE document_id IN "
             "(SELECT id FROM documents WHERE id = ? AND profile_id = ?)",

@@ -352,3 +352,72 @@ def test_profiles_never_see_each_other(api):
     assert err(api.job_ad_update(ad["id"], {"company": "X"}))["code"] == "not_found"
     assert err(api.tailoring_start(ad["id"], base["id"], INPUTS))["code"] == "not_found"
     assert ok(api.tailor_choices())["documents"] == []
+
+
+# ---------- fix round 1 ----------
+
+
+def test_a_proposal_of_another_tailoring_or_profile_is_refused(api):
+    _, base = open_new(api)
+    ad, record, request = flow(api, base)
+    other_ad = ok(api.job_ad_add_text(AD + "\nA second ad."))
+    other = ok(api.tailoring_start(other_ad["id"], base["id"], INPUTS))
+    other_request = ok(api.tailoring_prepare(other["id"]))
+    ok(api.ai_submit_answer(other_request["proposal_id"], answer_text(payload_of(api, other_request))))
+    assert err(api.tailoring_complete(record["id"], other_request["proposal_id"]))["code"] == "not_found"
+    # another profile's request, with the very same content
+    mine = api._active_id
+    open_new(api, "Dominique")
+    theirs = documents.list_all(api._conn, api._active_id, "resume")[0]
+    _, _, their_request = flow(api, theirs)
+    ok(api.ai_submit_answer(their_request["proposal_id"], answer_text(payload_of(api, their_request))))
+    ok(api.profile_open(mine))
+    assert err(api.tailoring_complete(record["id"], their_request["proposal_id"]))["code"] == "not_found"
+    assert len(ok(api.documents_list("resume"))) == 1
+
+
+def test_preparing_again_rejects_the_older_pending_request(api):
+    _, base = open_new(api)
+    ad, record, first = flow(api, base)
+    second = ok(api.tailoring_prepare(record["id"]))
+    assert proposals.get(api._conn, first["proposal_id"])["status"] == "rejected"
+    assert proposals.get(api._conn, second["proposal_id"])["status"] == "pending"
+    assert err(api.ai_submit_answer(first["proposal_id"], answer_text(payload_of(api, first))))["code"] == "not_pending"
+    ok(api.ai_submit_answer(second["proposal_id"], answer_text(payload_of(api, second))))
+    assert ok(api.tailoring_complete(record["id"], second["proposal_id"]))["status"] == "done"
+
+
+def test_job_ad_delete(api):
+    profile, base = open_new(api)
+    ad, record, request = flow(api, base)
+    ok(api.ai_submit_answer(request["proposal_id"], answer_text(payload_of(api, request))))
+    done = ok(api.tailoring_complete(record["id"], request["proposal_id"]))
+    assert [a["id"] for a in ok(api.tailor_choices())["job_ads"]] == [ad["id"]]
+    ok(api.job_ad_delete(ad["id"]))
+    assert ok(api.job_ads_list()) == []
+    assert err(api.tailoring_get(record["id"]))["code"] == "not_found"
+    assert ok(api.document_get(done["result_document_id"]))["category"] == "specific"
+    assert err(api.job_ad_delete(ad["id"]))["code"] == "not_found"
+    open_new(api, "Dominique", with_resume=False)
+    other = ok(api.job_ad_add_text(AD))
+    ok(api.profile_open(profile["id"]))
+    assert err(api.job_ad_delete(other["id"]))["code"] == "not_found"
+
+
+def test_deleting_a_document_through_the_api_removes_its_tailorings(api):
+    _, base = open_new(api)
+    flow(api, base)
+    ok(api.document_delete(base["id"]))
+    assert ok(api.tailorings_open()) == []
+
+
+def test_the_api_trims_finished_requests_at_start(api, conn):
+    _, base = open_new(api)
+    ad, record, request = flow(api, base)
+    full = conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()[0]
+    ok(api.ai_submit_answer(request["proposal_id"], answer_text(payload_of(api, request))))
+    ok(api.tailoring_complete(record["id"], request["proposal_id"]))
+    conn.execute("UPDATE tailorings SET request_json = ? WHERE id = ?", (full, record["id"]))
+    Api(conn)
+    kept = json.loads(conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()[0])
+    assert set(kept) == {"prompt_version", "payload_sha256"}

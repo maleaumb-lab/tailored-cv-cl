@@ -247,6 +247,10 @@ class Api:
     def __init__(self, conn: Optional[sqlite3.Connection] = None) -> None:
         self._conn = conn if conn is not None else db.open_db()
         tasks.mark_interrupted(self._conn)
+        try:  # Tailor a résumé to a job ad: finished tailorings keep no copy of the résumé
+            tailoring.trim_finished(self._conn)
+        except Exception:
+            log.exception("Trimming finished tailorings failed")
         self._runner = tasks.TaskRunner(self._conn)
         self._active_id: Optional[str] = None
         self._ai_cache: Optional[dict] = None
@@ -1186,7 +1190,17 @@ class Api:
             "documents": documents.list_all(self._conn, profile_id, "resume"),
             "topics": [{"key": key, "blocks": counts.get(key, 0)} for key in tailoring.TAILOR_TOPICS],
             "open": tailoring.list_open(self._conn, profile_id),
+            "job_ads": job_ads.list_all(self._conn, profile_id),
         }
+
+    @_endpoint()
+    @_tailor_errors
+    def job_ad_delete(self, job_ad_id: Any) -> None:
+        """Remove an ad and its tailorings; the résumés made from it stay."""
+        profile_id = self._profile_id()
+        job_ads.get(self._conn, profile_id, job_ad_id)  # not_found for another profile's ad
+        tailoring.reject_pending_of_ad(self._conn, profile_id, job_ad_id)
+        job_ads.delete(self._conn, profile_id, job_ad_id)
 
     @_endpoint()
     @_tailor_errors
@@ -1257,8 +1271,13 @@ class Api:
         profile_id = self._profile_id()
         record = tailoring.get(self._conn, profile_id, tailoring_id)
         proposal = self._owned_proposal(proposal_id)
-        sent = tailoring.request_of(self._conn, profile_id, tailoring_id)
-        if proposal["profile_id"] != profile_id or proposal["task"] != tailoring.TASK or proposal["request"] != sent:
+        # Only the latest request made for this tailoring (an older one is rejected when a new
+        # one is made), of this profile.
+        if (
+            proposal["profile_id"] != profile_id
+            or proposal["task"] != tailoring.TASK
+            or proposal["id"] != record["proposal_id"]
+        ):
             raise ApiError("not_found", "This answer is not for this job ad")
         if record["status"] == "done":
             return record

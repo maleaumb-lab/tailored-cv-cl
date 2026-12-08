@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 
 import pytest
 
@@ -99,13 +100,23 @@ def test_figures_are_not_mistaken_for_phone_numbers():
         assert figure in flat
 
 
-def test_an_altered_placeholder_is_reported_not_guessed():
-    mapping = {"[EMAIL]": "camille.durand@example.com"}
-    value = {"a": ["Mail: [E-MAIL]", "Mail: [EMAIL]", "[LINK 9]"]}
+def test_an_altered_placeholder_is_restored_when_unambiguous_else_reported():
+    mapping = {"[EMAIL]": "camille.durand@example.com", "[LINK 1]": "a.example.com", "[LINK 2]": "b.example.com",
+               "[PHONE]": "+33 6 00 00 00 00"}
+    value = {"a": [
+        "Mail: [E-MAIL]", "Mail: [EMAIL]", "[ EMAIL ]", "[email]", "[LINK1]", "[ link 2 ]", "[tel]",
+        "[LINK 9]", "[LINK]", "[EMAIL 2]", "See [Link](https://example.com)",
+    ]}
     restored, altered = tailoring.restore_contacts(value, mapping)
-    assert restored["a"][1] == "Mail: camille.durand@example.com"
-    assert restored["a"][0] == "Mail: [E-MAIL]"
-    assert sorted(a["text"] for a in altered) == ["[E-MAIL]", "[LINK 9]"]
+    a = restored["a"]
+    assert a[:7] == [
+        "Mail: camille.durand@example.com", "Mail: camille.durand@example.com", "camille.durand@example.com",
+        "camille.durand@example.com", "a.example.com", "b.example.com", "+33 6 00 00 00 00",
+    ]
+    assert a[7:10] == ["[LINK 9]", "[LINK]", "[EMAIL 2]"]  # unknown or ambiguous: left as they are
+    assert a[10] == "See [Link](https://example.com)"  # a link label is not a placeholder
+    assert sorted(x["text"] for x in altered) == ["[EMAIL 2]", "[LINK 9]", "[LINK]"]
+    assert all(x["path"].startswith("a.") for x in altered)
 
 
 def test_the_payload_never_holds_a_contact_string():
@@ -352,10 +363,12 @@ def test_placeholders_are_restored_and_altered_ones_reported():
     payload, mapping = sent(base)
     answer = answer_from(payload)
     assert "[EMAIL]" in answer["resume"]["sections"][0]["entries"][0]["text"]
-    answer["resume"]["sections"][1]["entries"][0]["bullets"][0]["text"] += " Contact: [E-MAIL]."
+    answer["resume"]["sections"][1]["entries"][0]["bullets"][0]["text"] += " Contact: [E-MAIL], [EMAIL 3]."
     result = tailoring.apply_answer(base, answer, mapping)
     assert result["content"]["sections"][0]["entries"][0]["text"] == "Reach me at camille.durand@example.com."
-    assert [p["text"] for p in result["placeholders"]] == ["[E-MAIL]"]
+    b1 = result["content"]["sections"][1]["entries"][0]["bullets"][0]["text"]
+    assert "Contact: camille.durand@example.com, [EMAIL 3]." in b1
+    assert result["placeholders"] == [{"path": "sections.s2.entries.e2.bullets.b1.text", "text": "[EMAIL 3]"}]
 
 
 def test_the_language_and_template_fields_stay_the_base_ones():
@@ -390,6 +403,86 @@ def test_overlong_texts_are_cut_to_the_limits():
     answer["resume"]["header"]["title"] = "y" * 500
     result = tailoring.apply_answer(sample(), answer, mapping)
     assert content_model.validate(result["content"]) == []
+
+
+def test_the_answer_goes_through_repair_and_its_notes_are_reported():
+    payload, mapping = sent()
+    answer = answer_from(payload)
+    bullet(answer["resume"], "b1")["text"] = "x" * 5000  # over the limit
+    entry(answer["resume"], "e3")["visible"] = "yes"  # not true or false
+    section(answer["resume"], "s3")["visible"] = None
+    result = tailoring.apply_answer(sample(), answer, mapping)
+    assert content_model.validate(result["content"]) == []
+    assert len(bullet(result["content"], "b1")["text"]) == content_model.MAX_TEXT
+    assert entry(result["content"], "e3")["visible"] is True
+    notes_text = " ".join(result["notes"])
+    assert "Truncated" in notes_text and "defaults" in notes_text, result["notes"]
+
+
+# ---------- contact variants never leave ----------
+
+VARIANT_HEADER = [
+    {"id": "c1", "type": "email", "label": "Camille.Durand@Example.com", "url": "mailto:Camille.Durand@Example.com"},
+    {"id": "c2", "type": "phone", "label": "555 123 4567", "url": "tel:5551234567"},
+    {"id": "c3", "type": "linkedin", "label": "LinkedIn", "url": "https://www.linkedin.com/in/camille-durand/"},
+    {"id": "c4", "type": "phone", "label": "+33 6 12 34 56 78", "url": ""},
+]
+VARIANTS = [
+    "linkedin.com/in/camille-durand", "www.linkedin.com/in/camille-durand", "https://linkedin.com/in/camille-durand",
+    "HTTPS://WWW.LINKEDIN.COM/IN/CAMILLE-DURAND/", "555-123-4567", "(555) 123-4567", "+1 555 123 4567",
+    "555.123.4567", "tel:+15551234567", "camille.durand@example.com", "mailto:CAMILLE.DURAND@EXAMPLE.COM",
+    "06 12 34 56 78", "06.12.34.56.78", "+33 (0)6 12 34 56 78", "+33612345678",
+]
+LEAK = re.compile(
+    r"camille-durand|camille\.durand@|5\D{0,3}5\D{0,3}5\D{0,4}1\D{0,3}2\D{0,3}3\D{0,4}4\D{0,3}5\D{0,3}6\D{0,3}7"
+    r"|6\D{0,3}1\D{0,3}2\D{0,3}3\D{0,3}4\D{0,3}5\D{0,3}6\D{0,3}7\D{0,3}8",
+    re.IGNORECASE,
+)
+
+
+def test_contact_variants_are_withheld_everywhere_and_restored_exactly():
+    base = sample()
+    base["header"]["contacts"] = copy.deepcopy(VARIANT_HEADER)
+    text = "Contact: " + "; ".join(VARIANTS) + "."
+    base["sections"][0]["entries"][0]["text"] = text
+    without, mapping = tailoring.withhold_contacts(base)
+    flat = json.dumps(without, ensure_ascii=False)
+    assert LEAK.search(flat) is None, LEAK.search(flat)
+    restored, altered = tailoring.restore_contacts(without, mapping)
+    assert restored == base and altered == []
+    inputs = {"emphasis": text, "angle": text, "notes": text}
+    payload, _ = tailoring.build_request(base, AD, inputs, [text, "My profile: www.linkedin.com/in/camille-durand/"])
+    serialised = json.dumps(payload, ensure_ascii=False)
+    assert LEAK.search(serialised) is None, LEAK.search(serialised)
+    prompt = prompting.build_prompt(registry.get("tailor_resume"), payload)
+    assert LEAK.search(prompt) is None
+
+
+def test_a_header_phone_does_not_swallow_other_figures():
+    base = sample()
+    base["header"]["contacts"] = copy.deepcopy(VARIANT_HEADER)
+    base["sections"][0]["entries"][0]["text"] = "Grew revenue to 12 345 678 euros and 6.2 to 9.4 million; 28 % to 9 %."
+    without, _ = tailoring.withhold_contacts(base)
+    assert without["sections"][0]["entries"][0]["text"] == base["sections"][0]["entries"][0]["text"]
+
+
+# ---------- numbers written with digit groups ----------
+
+
+def test_digit_groups_are_one_number_in_english_and_french():
+    base = sample()
+    bullet(base, "b10")["text"] = "Opened 1,200 new accounts and 3 400 more in France, and 2 500 in Spain."
+    payload, mapping = sent(base)
+    answer = answer_from(payload)
+    bullet(answer["resume"], "b10")["text"] = "Opened 1200 new accounts, then 3400 in France and 2 500 in Spain."
+    result = tailoring.apply_answer(base, answer, mapping)
+    assert tailoring.truth_check(result["content"], tailoring.source_texts(base, [])) == []
+    bullet(answer["resume"], "b10")["text"] = "Opened 1.2 new accounts."
+    result = tailoring.apply_answer(base, answer, mapping)
+    flagged = [c["text"] for c in tailoring.truth_check(result["content"], tailoring.source_texts(base, []))]
+    assert flagged == ["1.2"]
+    assert "6,2" not in "".join(flagged)
+    assert "limits" in tailoring.truth_check.__doc__.lower()
 
 
 # ---------- the truth check ----------
@@ -709,3 +802,91 @@ def test_discard_an_open_tailoring(setup):
     record = tailoring.start(conn, pid, ad["id"], base["id"], INPUTS)
     tailoring.discard(conn, pid, record["id"])
     assert tailoring.list_open(conn, pid) == []
+
+
+# ---------- fix round 1: what is kept after completion, and documents that go away ----------
+
+
+def stored_request(conn, tailoring_id):
+    row = conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (tailoring_id,)).fetchone()
+    return json.loads(row[0]) if row[0] else None
+
+
+def test_completion_keeps_no_copy_of_the_resume_or_the_contacts(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    assert "mapping" in stored_request(conn, record["id"])  # needed until the answer is used
+    tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    kept = stored_request(conn, record["id"])
+    assert set(kept) == {"prompt_version", "payload_sha256"}
+    raw = conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()[0]
+    assert "camille" not in raw.lower() and "Harbourline" not in raw
+
+
+def test_old_finished_rows_are_trimmed_at_start(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    full = conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()[0]
+    tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    conn.execute("UPDATE tailorings SET request_json = ? WHERE id = ?", (full, record["id"]))  # as before this fix
+    other_ad = job_ads.add(conn, pid, AD + "\nAnother one.")
+    waiting, _ = prepared(conn, pid, base, other_ad)
+    assert tailoring.trim_finished(conn) == 1
+    assert set(stored_request(conn, record["id"])) == {"prompt_version", "payload_sha256"}
+    assert "mapping" in stored_request(conn, waiting["id"])  # still waiting: untouched
+    assert tailoring.trim_finished(conn) == 0
+
+
+def test_a_placeholder_problem_is_a_fact_to_check(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    answer = answer_from(request["payload"])
+    bullet(answer["resume"], "b1")["text"] += " Write to [EMAIL 3]."
+    done = tailoring.complete(conn, pid, record["id"], answer)
+    found_checks = [c for c in done["checks"] if c["kind"] == "placeholder"]
+    assert len(found_checks) == 1
+    item = found_checks[0]
+    assert item["path"] == "sections.s2.entries.e2.bullets.b1.text" and item["text"] == "[EMAIL 3]"
+    assert "[EMAIL 3]" in item["snippet"] and item["where"].startswith("Experience")
+
+
+def test_deleting_the_base_removes_its_open_tailorings(setup):
+    conn, pid, base, ad = setup
+    record = tailoring.start(conn, pid, ad["id"], base["id"], INPUTS)
+    documents.delete(conn, pid, base["id"])
+    with pytest.raises(TailoringError):
+        tailoring.get(conn, pid, record["id"])
+    assert tailoring.list_open(conn, pid) == []
+
+
+def test_deleting_the_result_removes_its_tailoring_and_the_base_can_go_too(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    done = tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    # the base goes: the finished tailoring stays with its résumé (facts to check still shown)
+    documents.delete(conn, pid, base["id"])
+    assert tailoring.for_document(conn, pid, done["result_document_id"])["id"] == record["id"]
+    documents.delete(conn, pid, done["result_document_id"])
+    assert conn.execute("SELECT COUNT(*) FROM tailorings").fetchone()[0] == 0
+
+
+def test_deleting_a_document_leaves_other_profiles_alone(setup):
+    conn, pid, base, ad = setup
+    other = profiles.create(conn, "Dominique")["id"]
+    other_base = documents.create(conn, other, "resume", "Other", "en", sample())
+    other_ad = job_ads.add(conn, other, AD)
+    kept = tailoring.start(conn, other, other_ad["id"], other_base["id"], INPUTS)
+    mine = tailoring.start(conn, pid, ad["id"], base["id"], INPUTS)
+    documents.delete(conn, pid, base["id"])
+    assert tailoring.get(conn, other, kept["id"])["status"] == "draft"
+    with pytest.raises(TailoringError):
+        tailoring.get(conn, pid, mine["id"])
+
+
+def test_deleting_a_job_ad_removes_its_tailorings_not_the_documents(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    done = tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    job_ads.delete(conn, pid, ad["id"])
+    assert conn.execute("SELECT COUNT(*) FROM tailorings").fetchone()[0] == 0
+    assert documents.get(conn, pid, done["result_document_id"])["category"] == "specific"
