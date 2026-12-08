@@ -12,12 +12,14 @@
 """
 from __future__ import annotations
 
+import copy
 import json
 import re
 from collections import defaultdict
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from . import labels as labels_model
 from . import tailoring
 from .spotter_text import fold
 
@@ -167,12 +169,12 @@ def resume_profile(content: Optional[Dict[str, Any]], group_names: Sequence[str]
         return None
     skills: List[str] = []
     texts: List[str] = []
-    # Keyword labels (being built in parallel) come first: the user chose them. Read
-    # defensively; everything works without them.
+    # Keyword labels (labels.py: {"id", "group_id", "path", "start", "end", "text"}) come first:
+    # the user chose them. Their text is read as shown (inline markers aside).
     labels = content.get("labels")
     for label in labels if isinstance(labels, list) else []:
         if isinstance(label, dict) and isinstance(label.get("text"), str) and label["text"].strip():
-            skills.append(_plain_markers(label["text"]).strip())
+            skills.append(labels_model.visible_text(label["text"]).strip())
     skills.extend(n for n in group_names if isinstance(n, str) and n.strip())
     header = content.get("header") if isinstance(content.get("header"), dict) else {}
     headline = header.get("title") if isinstance(header.get("title"), str) else ""
@@ -211,15 +213,19 @@ def resume_profile(content: Optional[Dict[str, Any]], group_names: Sequence[str]
 
 
 def targets_from_resume(content: Optional[Dict[str, Any]], group_names: Sequence[str] = ()) -> Dict[str, List[str]]:
-    """Targets proposed from a résumé: its headline as a target title, its skills and labels as
-    wanted keywords, its language. The user edits them before saving."""
+    """Targets proposed from a résumé: its headline as a target title, its skills, labels and
+    label group names as wanted keywords, its language. The user edits them before saving.
+    A proposal that carries a contact detail (the same withholding as tailoring: an email, a
+    phone, a link of the header, in a label or a group name) is left out: targets go to the AI."""
     out = empty_targets()
     profile = resume_profile(content, group_names)
     if profile is None:
         return out
-    if profile["headline"]:
+    w = tailoring._Withholder.for_content(content, tailoring.placeholder_literals(list(tailoring._strings(content))))
+    clean = lambda s: w.apply(s) == s  # noqa: E731
+    if profile["headline"] and clean(profile["headline"]):
         out["titles"].append(profile["headline"][:MAX_TARGET_TEXT])
-    out["wanted"] = [s for s in profile["skills"] if len(s) <= MAX_TARGET_TEXT][:15]
+    out["wanted"] = [s for s in profile["skills"] if len(s) <= MAX_TARGET_TEXT and clean(s)][:15]
     language = content.get("language") if isinstance(content, dict) else None
     if language in LANGUAGES:
         out["languages"] = [language]
@@ -572,14 +578,22 @@ def build_ai_payload(
     user_language: str = "en",
 ) -> Dict[str, Any]:
     """The request for ``score_offers``: the résumé with every contact detail withheld (the same
-    functions as tailoring), the targets, and the offers (each text cut to MAX_AI_OFFER_TEXT)."""
+    withholder as tailoring), the targets with the same withholding (they may hold label
+    group names or keywords taken from the résumé: the person's own text), and the offers
+    (each text cut to MAX_AI_OFFER_TEXT)."""
     payload: Dict[str, Any] = {"user_language": user_language if user_language in LANGUAGES else "en"}
-    if isinstance(content, dict):
-        without, _ = tailoring.withhold_contacts(content)
-        payload["resume"] = json.dumps(tailoring.compact(without), ensure_ascii=False, separators=(",", ":"))
     text = _targets_text(targets)
+    resume = content if isinstance(content, dict) else {}
+    header = resume.get("header") if isinstance(resume.get("header"), dict) else {}
+    contacts = [c for c in header.get("contacts") or [] if isinstance(c, dict)] if isinstance(header, dict) else []
+    shim = {"header": {"contacts": contacts}}
+    taken = tailoring.placeholder_literals(list(tailoring._strings(resume)) + [text])
+    # the résumé itself when there is one (exactly what tailoring.withhold_contacts does)
+    w = tailoring._Withholder.for_content(resume if resume and isinstance(resume.get("header"), dict) else shim, taken)
+    if resume:
+        payload["resume"] = json.dumps(tailoring.compact(w.apply_deep(copy.deepcopy(resume))), ensure_ascii=False, separators=(",", ":"))
     if text:
-        payload["targets"] = text
+        payload["targets"] = w.apply(text)
     items = []
     for offer in list(offers)[:MAX_AI_OFFERS]:
         place = ", ".join(p for p in (offer.get("city"), offer.get("country")) if p)

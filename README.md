@@ -101,6 +101,25 @@ paste them or give it a file.
   An offer becomes Applied on its own when its application is marked as sent in Analytics.
 - Deleting an offer keeps the job ads, résumés, letters and applications made from it. **Download my data**
   and **Import** carry your offers and targets.
+### Keyword labels
+
+Labels mark the words and points of a résumé or a letter by group (Skills, Results, Leadership...), so you can see
+what a document stresses. They are a working aid: shown on screen only, never printed and never in the PDF.
+
+- Open the **Labels** tab beside Structure and Typography. **Add starter groups** gives Skills, Results, Leadership,
+  Tools and Languages; **New group…** makes your own. Each group has a name and one of eight colours, and can be
+  renamed, recoloured, moved up or down, or deleted (its labels go with it).
+- Turn on **Labels** in the tool row (remembered for the profile). Select some words on the page and click
+  **Label** beside the selection (or press **Command + Shift + L**), then pick a group (arrow keys and Return, or
+  **Command + 1…8**). Click a label to move it to another group, remove it, or **Label every occurrence** of its words.
+- In the tab, each group shows how many labels the document has; click a group to light up its labels and dim the
+  others, or open it to list its texts and jump to one. **Experience bands** draws a thin colour band beside each
+  experience entry.
+- **Suggest labels** asks the AI (your name and contact details are withheld). Suggestions appear dashed: accept or
+  reject each, or **Confirm all**. Nothing is kept until you accept it, and Undo takes it back.
+- Labels are saved with the document, kept in its history and copied by Duplicate. **Tailor to a job ad** tells the
+  AI which points you labelled, and the tailored copy keeps the labels whose words are still there. **Download my
+  data** and **Import** carry the groups and the labels.
 
 ### Install (3 steps)
 
@@ -237,6 +256,29 @@ va jamais en ligne pour cette partie** : les offres n'arrivent que si vous les c
   Statistiques.
 - Supprimer une offre conserve les annonces, CV, lettres et candidatures créés à partir d'elle. **Télécharger mes
   données** et **Importer** emportent vos offres et vos cibles.
+### Étiquettes de mots-clés
+
+Les étiquettes marquent les mots et les points d'un CV ou d'une lettre par groupe (Compétences, Résultats,
+Leadership...), pour voir ce que le document met en avant. C'est une aide de travail : visibles à l'écran seulement,
+jamais imprimées, jamais dans le PDF.
+
+- Ouvrez l'onglet **Étiquettes**, à côté de Structure et Typographie. **Ajouter des groupes de départ** donne
+  Compétences, Résultats, Leadership, Outils et Langues ; **Nouveau groupe…** crée le vôtre. Chaque groupe a un nom et
+  l'une de huit couleurs ; on peut le renommer, changer sa couleur, le monter, le descendre ou le supprimer (ses
+  étiquettes partent avec lui).
+- Activez **Étiquettes** dans la barre d'outils (réglage retenu pour le profil). Sélectionnez des mots sur la page,
+  cliquez sur **Étiqueter** à côté de la sélection (ou **Commande + Maj + L**), puis choisissez un groupe (flèches et
+  Retour, ou **Commande + 1…8**). Cliquez sur une étiquette pour la changer de groupe, la retirer ou
+  **Étiqueter chaque occurrence** de ses mots.
+- Dans l'onglet, chaque groupe indique son nombre d'étiquettes dans le document ; cliquez sur un groupe pour faire
+  ressortir ses étiquettes et estomper les autres, ou ouvrez-le pour lister ses textes et aller à l'un d'eux.
+  **Bandes d'expérience** trace une fine bande de couleur à côté de chaque expérience.
+- **Proposer des étiquettes** demande à l'IA (votre nom et vos coordonnées ne sont pas envoyés). Les propositions
+  s'affichent en pointillés : acceptez-les ou refusez-les une à une, ou **Tout confirmer**. Rien n'est gardé sans
+  votre accord, et Annuler le reprend.
+- Les étiquettes sont enregistrées avec le document, gardées dans son historique et copiées par Dupliquer.
+  **Adapter à une annonce** indique à l'IA les points étiquetés, et la copie adaptée garde les étiquettes dont les
+  mots sont toujours là. **Télécharger mes données** et **Importer** emportent les groupes et les étiquettes.
 
 ### Installation (3 étapes)
 

@@ -55,6 +55,10 @@
         if (!visible(el) || el.tabIndex < 0 || el.disabled === undefined) problems.push(`out of reach: ${el.className}`);
         else if (!named) problems.push(`no name: ${el.className}`);
       }
+      // keyword labels: the "Show labels" switch is in the row, on screen and named
+      const labelsToggle = tools.querySelector('.lbl-toggle');
+      if (!labelsToggle) problems.push('no "Show labels" switch in the tool row');
+      else if (!visible(labelsToggle) || !labelsToggle.getAttribute('aria-label')) problems.push('the "Show labels" switch is out of reach');
       const doc = root.querySelector('.ed-doc');
       const actions = root.querySelector('.ed-actions');
       if (rect(doc).right > rect(actions).left + 0.5) problems.push('the title runs under the actions');
@@ -95,6 +99,7 @@
         const main = document.getElementById('view');
         main.replaceChildren(renderView({ state: { active: profile }, params: {}, setParams: () => {}, go: () => {} }));
         await until(() => main.querySelector('.ed-page .doc-sheet') && main.querySelector('.ed-sent:not([hidden])'));
+        await until(() => main.querySelector('.lbl-panel .lbl-switch')); // keyword labels loaded
         await sleep(100);
         out[name] = measure(main);
       }

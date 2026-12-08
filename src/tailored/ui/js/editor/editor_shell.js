@@ -35,6 +35,8 @@ import { renderHistory } from './history_view.js';
 import { createEditorState } from './state.js';
 import { applicationTool } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 import { createPanelTabs, createTypographyPanel, typographyButton } from './typography_panel.js'; // Typography
+import * as labelRules from '../doc/labels.js'; // keyword labels
+import { createLabels } from './labels_panel.js'; // keyword labels
 
 const TOAST_MS = 3800;
 const SAVED_FLASH_MS = 2600;
@@ -154,6 +156,19 @@ export function createDocumentEditor(kind) {
     const s = session;
     if (!s) return false;
     if (s.saving) return s.saving;
+    // Keyword labels: only labels that hold are saved (one whose words went, one cutting a
+    // character). What the guard changes is an undoable step on the document itself, and a
+    // notice says how many, so the editor and the file agree.
+    const labelsNotice = (n) => {
+      console.warn(`[labels] ${n} label(s) removed or moved before saving`);
+      s.notices = s.notices.filter((x) => x.kind !== 'labels-cleaned');
+      s.notices.push({ id: ++noticeSeq, kind: 'labels-cleaned', tone: 'info', text: t(n === 1 ? 'labels.cleaned_on_save_one' : 'labels.cleaned_on_save', { n }) });
+    };
+    const cleaned = labelRules.clean(s.state.get());
+    if (cleaned.content !== s.state.get()) {
+      s.state.apply({ type: 'setLabels', labels: cleaned.content.labels || [] });
+      labelsNotice(cleaned.dropped);
+    }
     const snapshot = s.state.snapshot();
     s.saving = (async () => {
       let undoCreate = null; // a document made for this save, taken back if the save fails
@@ -187,7 +202,20 @@ export function createDocumentEditor(kind) {
           if (undoCreate) await undoCreate();
           throw exc;
         }
-        s.state.markSaved(snapshot);
+        // The file never refuses the text for its labels: those it could not keep were left out
+        // (doc.labels: what it stored), and the editor takes the same list when nothing changed
+        // meanwhile.
+        const { labels: storedLabels, labels_changed: labelsChanged, ...summary } = doc;
+        doc = summary;
+        if (labelsChanged && Array.isArray(storedLabels)) {
+          labelsNotice(labelsChanged);
+          if (s.state.snapshot() === snapshot) {
+            s.state.apply({ type: 'setLabels', labels: storedLabels });
+            s.state.markSaved(s.state.snapshot());
+          }
+        } else {
+          s.state.markSaved(snapshot);
+        }
         s.doc = { ...s.doc, ...doc };
         s.list = (s.list || []).map((d) => (d.id === doc.id ? { ...d, ...doc } : d));
         s.savedAt = new Date();
@@ -539,11 +567,15 @@ export function createDocumentEditor(kind) {
 
     // ---- Typography: fonts per part, a tab beside the structure tree, and the "Aa" button ----
     const typoPanel = createTypographyPanel({ state, page });
+    // ---- Keyword labels: a tab, the "Show labels" switch, the marks on the page ----
+    const labelsUi = createLabels({ state, page, scroller: stage, showToast, showText, setNotice });
+    cleanup.push(() => labelsUi.destroy());
     const panelTabs = createPanelTabs({
       box: panelBox,
       panels: [
         { key: 'structure', label: t('editor.panel.title'), element: panel.element },
         { key: 'typography', label: t('typography.tab'), element: typoPanel.element },
+        labelsUi.tab,
       ],
       selected: ui.panelTab,
       onSelect: (key) => { ui.panelTab = key; },
@@ -557,6 +589,7 @@ export function createDocumentEditor(kind) {
       panelTabs.show('typography', { focus: true });
     }));
     cleanup.push(() => typoPanel.destroy());
+    panelToggle.before(labelsUi.toggle);
 
     // ---- chrome that follows the state ----
     // Cheap: it runs on every keystroke (notices are drawn again only when asked).
@@ -865,6 +898,7 @@ export function createDocumentEditor(kind) {
     applyPanel();
     refreshChrome(false, true);
     page.render();
+    labelsUi.load(); // keyword labels: the profile's groups, then the marks if shown
     if (ui.zoom !== 'fit') page.setZoom(ui.zoom);
     if (s.mode === 'history') showHistory(true);
     fitTools();

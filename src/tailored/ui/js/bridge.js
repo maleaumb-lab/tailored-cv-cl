@@ -29,6 +29,8 @@ import { installYourDataMock } from './data/mock_your_data.js';
 import { installTailorMock } from './tailor/mock_tailor.js'; // Tailor a résumé to a job ad
 import { installAnalyticsMock } from './analytics/mock_analytics.js'; // Analytics
 import { installSpotterMock } from './spotter/mock_spotter.js'; // Job Spotter
+import { installLabelsMock } from './editor/mock_labels.js'; // keyword labels
+import * as labelRules from './doc/labels.js'; // keyword labels
 import { styleErrors } from './doc/typography.js'; // Typography: content.style
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -229,12 +231,17 @@ function createMock() {
     }
     return fixtures[name];
   };
+  let seedLabels = null; // keyword labels (set by installLabelsMock below)
   async function seedSample(profileId) {
     if (params.get('docs') === 'empty' || db.seeded[profileId]) return;
     db.seeded[profileId] = true;
+    // Keyword labels: three groups and a few labels on the samples (?labels=none: none).
+    const demo = await loadFixture('sample_labels').catch(() => null);
+    const groupLanguage = params.get('lang') === 'fr' ? 'fr' : 'en';
     try {
       const content = copy(await loadSample());
       if (params.get('photo')) content.header.photo = 'photo-sample.png';
+      if (seedLabels) seedLabels(profileId, [{ content, set: 'resume' }], demo, groupLanguage);
       addDocument(profileId, 'resume', 'Sample résumé (Camille Durand)', 'en', content, 'classic', { category: 'generic' });
     } catch (exc) {
       console.warn('[mock] sample résumé not loaded (serve ui/ over http):', exc);
@@ -245,6 +252,7 @@ function createMock() {
       const order = params.get('lang') === 'fr' ? ['en', 'fr'] : ['fr', 'en'];
       for (const lang of order) {
         const letter = copy(await loadFixture(`sample_letter_${lang}`));
+        if (seedLabels) seedLabels(profileId, [{ content: letter, set: `letter_${lang}` }], demo, groupLanguage);
         const title = lang === 'fr' ? 'Lettre exemple (Camille Durand)' : 'Sample letter (Camille Durand)';
         addDocument(profileId, 'letter', title, lang, letter, 'classic', { category: 'generic' });
       }
@@ -330,6 +338,11 @@ function createMock() {
       if (!Array.isArray(content.sections)) errors.push('sections: must be a list');
     }
     errors.push(...styleErrors(content.style, kind)); // Typography
+    // Keyword labels: only labels that hold (labels.py's check, in short).
+    if (content.labels !== undefined) {
+      if (!Array.isArray(content.labels)) errors.push('labels: must be a list');
+      else if (labelRules.clean(content).dropped) errors.push('labels: a label does not match its text');
+    }
     return errors;
   }
   const needProfile = () => (db.active ? null : fail('no_profile', 'Open a profile first'));
@@ -823,6 +836,8 @@ function createMock() {
   installAnalyticsMock(api, { db, params, ok, fail, now, uid, copy, needProfile, addDocument });
   // Job Spotter: invented offers (its options: spotter/mock_spotter.js)
   installSpotterMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
+  // Keyword labels: groups, view, Suggest labels (editor/mock_labels.js)
+  seedLabels = installLabelsMock(api, { db, params, ok, fail, uid, needProfile, aiState, copy });
 
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};

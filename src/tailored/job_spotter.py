@@ -19,7 +19,7 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
-from . import applications, db, documents, job_ads
+from . import applications, db, documents, job_ads, label_groups
 from . import spotter_score as scoring
 from . import spotter_text as text_rules
 from .applications import ApplicationError
@@ -201,18 +201,12 @@ def _resume(conn: sqlite3.Connection, profile_id: str, resume_id: Any) -> Option
 
 
 def label_group_names(conn: sqlite3.Connection, profile_id: str) -> List[str]:
-    """The profile's keyword label group names, when the labels table exists (built in parallel)."""
+    """The names of the profile's keyword label groups, read through label_groups.py. They are
+    the person's own text: spotter_score withholds contact details in them before any use
+    (targets_from_resume leaves such a name out; build_ai_payload withholds the targets)."""
     with db.LOCK:
-        exists = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'label_groups'"
-        ).fetchone()
-        if exists is None:
-            return []
-        try:
-            rows = conn.execute("SELECT name FROM label_groups WHERE profile_id = ?", (profile_id,)).fetchall()
-        except sqlite3.Error:
-            return []
-    return [r["name"] for r in rows if isinstance(r["name"], str)]
+        groups = label_groups.list_groups(conn, profile_id)
+    return [g["name"] for g in groups if isinstance(g.get("name"), str)]
 
 
 def _scoring_context(conn: sqlite3.Connection, profile_id: str) -> Tuple[Dict[str, List[str]], Optional[Dict[str, Any]]]:

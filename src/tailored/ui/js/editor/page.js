@@ -16,6 +16,8 @@
 //   hover(el)    show the inline controls of an item (what the pointer does)
 //   highlightPart(part)  outline every element of one typography part in copper (null: none)
 //   layoutSoon(), destroy()
+//   setLabels(layer)  keyword labels: layer = {fieldNodes(el, value), decorate(root), refresh()}
+//                     draws the label marks after each redraw (null: none, the page as before)
 // }
 // Performance (a 2015 MacBook): typing re-renders nothing (except the section of an entry
 // whose paragraph it fills or empties); a change of structure re-renders the one section it
@@ -50,6 +52,7 @@ export function createPage(options) {
   let layoutTimer = null;
   let frame = 0;
   let destroyed = false;
+  let labelLayer = null; // keyword labels, when shown
 
   const opts = () => ({ editable: true, showHidden: true, photoUrl: photo });
   const find = (id) => (sheet && id ? sheet.querySelector(`[data-id="${id}"]`) : null);
@@ -62,6 +65,7 @@ export function createPage(options) {
     if (sheet && sheet.parentNode === wrap) sheet.replaceWith(next);
     else wrap.prepend(next);
     sheet = next;
+    if (labelLayer) labelLayer.decorate(sheet);
     marks();
     fit();
   }
@@ -69,6 +73,7 @@ export function createPage(options) {
   function refreshHeader() {
     const header = render.updateBlock(sheet, state.get(), state.template(), opts(), 'header');
     if (header) prepareFields(header);
+    if (header && labelLayer) labelLayer.decorate(header);
     if (templates.get(state.template()).layout === 'sidebar') {
       const contacts = render.updateBlock(sheet, state.get(), state.template(), opts(), 'contacts');
       if (contacts) prepareFields(contacts);
@@ -138,6 +143,11 @@ export function createPage(options) {
       layoutSoon();
       return;
     }
+    if (changedSectionId === 'labels') {
+      // Keyword labels: only their marks are drawn again (nothing moves on the page).
+      if (labelLayer) labelLayer.refresh();
+      return;
+    }
     if (cause === 'apply' && op.source === 'page') {
       changedSectionId = sectionWithStaleLead(op);
       if (!changedSectionId) return; // the page already shows it
@@ -148,6 +158,7 @@ export function createPage(options) {
     else {
       const el = render.updateBlock(sheet, state.get(), state.template(), opts(), changedSectionId);
       if (el) prepareFields(el);
+      if (el && labelLayer) labelLayer.decorate(el);
     }
     marks();
     restoreFocus(focus, op);
@@ -293,6 +304,7 @@ export function createPage(options) {
     undo: () => state.undo(),
     redo: () => state.redo(),
     onSelectionBar: (info) => selbar.update(info),
+    fieldNodes: (field, value) => (labelLayer ? labelLayer.fieldNodes(field, value) : render.fieldNodes(field, value)),
   });
 
   // The hover controls move and delete résumé sections, entries and bullets; a cover letter's
@@ -341,6 +353,13 @@ export function createPage(options) {
       markPart();
     },
     layoutSoon,
+    setLabels(layer) {
+      labelLayer = layer || null;
+    },
+    editingField: () => {
+      const el = document.activeElement;
+      return el && sheet && sheet.contains(el) && el.dataset.path ? el : null;
+    },
     destroy() {
       destroyed = true;
       clearTimeout(layoutTimer);

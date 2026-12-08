@@ -14,6 +14,8 @@ import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import labels as labels_model  # keyword labels: the optional "labels" list
+
 SCHEMA = 1
 KIND = "resume"
 LANGUAGES = ("en", "fr")
@@ -31,7 +33,7 @@ MAX_CONTACTS = 12
 MAX_TEXT = 2000  # text fields: bullets, entry text, links
 MAX_TITLE = 200  # title-like fields: names, titles, dates, tags
 
-TOP_KEYS = ("schema", "kind", "language", "header", "sections", "style")
+TOP_KEYS = ("schema", "kind", "language", "header", "sections", "style", "labels")
 HEADER_KEYS = ("name", "title", "contacts", "photo")
 CONTACT_KEYS = ("id", "type", "label", "url")
 SECTION_KEYS = ("id", "type", "title", "visible", "entries")
@@ -219,6 +221,8 @@ def validate(value: Any) -> List[str]:
         _check_section(check, _join("sections", i), section)
     if "style" in value:
         _check_style(check, value["style"])
+    if "labels" in value:
+        labels_model.check(check.add, value["labels"], value, KIND)
     return check.errors
 
 
@@ -356,6 +360,8 @@ class _Notes:
             "custom": "Changed %d section(s) of unknown type to 'custom'",
             "defaulted": "Filled %d missing or invalid field(s) with defaults",
             "style": "Dropped %d font setting(s) that could not be used",
+            "labels": "Dropped %d label(s) whose text is gone or that could not be used",
+            "relabelled": "Moved %d label(s) to where their text now is",
         }
         return [words[k] % n for k, n in self.counts.items()]
 
@@ -452,7 +458,17 @@ def repair(value: Any) -> Tuple[Dict[str, Any], List[str]]:
         style = _fix_style(fx, value["style"])
         if style is not None:
             out["style"] = style
+    fix_labels(fx, value, out, KIND)
     return out, fx.notes.lines()
+
+
+def fix_labels(fx: "_Fixer", value: Dict[str, Any], out: Dict[str, Any], kind: str) -> None:
+    """The usable labels of ``value`` for the repaired ``out`` (left out when it had none)."""
+    if "labels" not in value:
+        return
+    fixed = labels_model.repair(value["labels"], out, kind, fx.notes, new_id)
+    if fixed is not None:
+        out["labels"] = fixed
 
 
 def _fix_style(fx: _Fixer, raw: Any, parts: Dict[str, Tuple[int, int]] = FONT_PARTS) -> Optional[Dict[str, Any]]:

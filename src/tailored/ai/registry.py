@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
-from .. import notes, tailoring
+from .. import label_suggest, notes, tailoring
 from .. import spotter_score  # Job Spotter
 
 
@@ -105,10 +105,21 @@ _TAILOR_RESUME = AITask(
     sent_labels=dict(tailoring.SENT_LABELS),
 )
 
+# ---------- Keyword labels: suggest labels for the open document (label_suggest.py) ----------
+
+_SUGGEST_LABELS = AITask(
+    name=label_suggest.TASK,
+    instructions=label_suggest.INSTRUCTIONS,
+    schema=label_suggest.ANSWER_SCHEMA,
+    untrusted_fields=label_suggest.UNTRUSTED_FIELDS,
+    sent_labels=dict(label_suggest.SENT_LABELS),
+)
+
 TASKS: Dict[str, AITask] = {
     _PING.name: _PING,
     _LABEL_NOTES.name: _LABEL_NOTES,
     _TAILOR_RESUME.name: _TAILOR_RESUME,
+    _SUGGEST_LABELS.name: _SUGGEST_LABELS,
 }
 
 # ---------- Job Spotter: rate offers against the résumé and the targets (spotter_score.py) ----------

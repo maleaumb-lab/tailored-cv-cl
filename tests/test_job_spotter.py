@@ -10,21 +10,10 @@ import time
 import pytest
 
 from sample_content import sample
-from tailored import applications, db, documents, job_ads, job_spotter, profiles
+from tailored import applications, db, documents, job_ads, job_spotter, label_groups, profiles
+from tailored import spotter_score
 from tailored.job_spotter import SpotterError
 from test_spotter_text import ALERT, EN_FREE, EN_OFFER, FR_OFFER
-
-LABELS_008 = """CREATE TABLE label_groups (
-    id TEXT PRIMARY KEY,
-    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
-    name TEXT NOT NULL,
-    name_key TEXT NOT NULL,
-    color TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    created_at TEXT NOT NULL
-);
-"""
-
 
 def _columns(conn, table):
     return [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)]
@@ -54,13 +43,11 @@ def test_tables_and_indexes(conn):
     assert {"job_offers_by_key", "job_offers_by_profile"} <= indexes
 
 
-def _old_folder(tmp_path_factory, upto, with_labels=False):
+def _old_folder(tmp_path_factory, upto):
     old = tmp_path_factory.mktemp("old")
     for f in sorted(db.MIGRATIONS_DIR.glob("*.sql")):
         if int(f.name[:3]) <= upto:
             shutil.copyfile(str(f), str(old / f.name))
-    if with_labels:
-        (old / "008_label_groups.sql").write_text(LABELS_008, encoding="utf-8")
     return old
 
 
@@ -77,13 +64,12 @@ def test_a_version_7_database_upgrades_to_9(data_dir, tmp_path_factory):
     conn.close()
 
 
-def test_a_version_8_database_upgrades_to_9_and_reads_label_groups(data_dir, tmp_path_factory):
+def test_a_version_7_database_takes_008_then_009(data_dir, tmp_path_factory):
     conn = db.connect()
-    assert db.migrate(conn, migrations_dir=_old_folder(tmp_path_factory, 7, with_labels=True)) == 8
+    assert db.migrate(conn, migrations_dir=_old_folder(tmp_path_factory, 7)) == 7
     pid = profiles.create(conn, "Camille")["id"]
-    conn.execute(
-        "INSERT INTO label_groups VALUES ('g1', ?, 'Leadership', 'leadership', '#2F5D46', 0, 't')", (pid,)
-    )
+    assert db.migrate(conn, migrations_dir=_old_folder(tmp_path_factory, 8)) == 8  # the real 008
+    label_groups.create(conn, pid, "Leadership")
     assert db.migrate(conn) == 9
     assert job_spotter.label_group_names(conn, pid) == ["Leadership"]
     resume_id = _resume(conn, pid)
@@ -91,8 +77,26 @@ def test_a_version_8_database_upgrades_to_9_and_reads_label_groups(data_dir, tmp
     conn.close()
 
 
-def test_without_the_labels_table_there_are_no_group_names(conn, pid):
+def test_no_groups_no_group_names(conn, pid):
     assert job_spotter.label_group_names(conn, pid) == []
+
+
+def test_contact_details_in_group_names_never_become_targets_nor_reach_the_ai(conn, pid):
+    resume_id = _resume(conn, pid)
+    label_groups.create(conn, pid, "Tools")
+    label_groups.create(conn, pid, "Ask camille.durand@example.com")
+    label_groups.create(conn, pid, "Call +33 6 00 00 00 00")
+    label_groups.create(conn, pid, "Write to other.person@example.org")
+    wanted = job_spotter.suggest_targets(conn, pid, resume_id)["wanted"]
+    assert "Tools" in wanted
+    assert not [w for w in wanted if "@" in w or "00 00" in w]
+    # targets typed by hand with a contact detail: withheld in the AI request like the résumé
+    content = documents.get(conn, pid, resume_id)["content"]
+    targets = dict(spotter_score.empty_targets(), wanted=["Tools", "camille.durand@example.com", "+33 6 00 00 00 00"])
+    payload = spotter_score.build_ai_payload(content, targets, [{"id": "o1", "title": "Buyer", "description": "Text"}])
+    sent = json.dumps(payload, ensure_ascii=False)
+    assert "camille.durand@example.com" not in sent and "00 00 00 00" not in sent
+    assert "[EMAIL]" in payload["targets"] and "[PHONE]" in payload["targets"] and "Tools" in payload["targets"]
 
 
 def test_checks_on_stage_source_and_preference(conn, pid):
