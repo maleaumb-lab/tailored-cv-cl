@@ -50,6 +50,7 @@ def tall_resume():
             dict(BLANK, id="kt%d" % n, text="**Technical:** " + words("sk%d" % n, 150)),
             dict(BLANK, id="kg%d" % n, title="Tools", tags=["tg%d%02da tg%d%02db" % (n, i, n, i) for i in range(20)]),
         ]})
+    sections[-1]["entries"].append(dict(BLANK, id="kl", title="Languages: Frenchish, Germanish"))
     content["sections"] = sections
     return content
 
@@ -133,3 +134,11 @@ def test_a_cut_block_prints_with_the_same_break_in_webkit(printed, template):
             assert pages_holding(pages, before) == [cut["page"] - 1], "%s: %r should end page %d" % (name, before, cut["page"])
             assert pages_holding(pages, after) in ([cut["page"]], [cut["page"] - 1]), "%s: %r should start page %d" % (name, after, cut["page"] + 1)
     assert cuts, "set-up: nothing was cut in %s" % template
+
+
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_a_label_split_from_its_values_still_reads_label_colon_values(printed, template):
+    """"Languages: ..." typed in a label prints as a label and its values (render.splitLabel);
+    the PDF's text keeps the colon, as an applicant tracking system reads it."""
+    text = " ".join(printed[("tall", template)]["pages"])
+    assert re.search(r"Languages:\s+Frenchish, Germanish", text), template

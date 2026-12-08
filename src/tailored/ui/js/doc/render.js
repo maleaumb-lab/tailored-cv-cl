@@ -231,15 +231,14 @@ export function compactShape(entry) {
 }
 
 // "Label: values" -> [label, separator, values], split on the first ": " only, when the label
-// is a short word or two; null otherwise.
-export const SPLIT_LABEL_MAX = 30;
+// fits a label column (LONG_LABEL); null otherwise.
 
 export function splitLabel(title) {
   const at = typeof title === 'string' ? title.indexOf(': ') : -1;
   if (at < 0) return null;
   const label = title.slice(0, at).replace(/\s+$/, '');
   const value = title.slice(at + 2).replace(/^\s+/, '');
-  if (!label || !value || Array.from(label).length > SPLIT_LABEL_MAX) return null;
+  if (!label || !value || Array.from(label).length > LONG_LABEL) return null;
   return [label, title.slice(label.length, title.length - value.length), value];
 }
 
@@ -272,12 +271,12 @@ function renderEntry(section, entry, ctx) {
     const shape = compactShape(entry);
     const split = shape === 'is-bare' && !ctx.editable ? splitLabel(entry.title) : null;
     if (split && title) {
-      // "Languages: French, English" typed in the label: printed as a label and its values;
-      // the field keeps its whole text (the ": " is there, not drawn).
+      // "Languages: French, English" typed in the label: printed as a label (with its colon,
+      // so the PDF's text still reads "Languages: French, English") and its values; the
+      // field keeps its whole text.
       title.textContent = '';
       title.append(
-        h('span', { class: 'doc-split-label', text: split[0] }),
-        h('span', { class: 'doc-split-sep', text: split[1] }),
+        h('span', { class: 'doc-split-label' }, split[0], h('span', { class: 'doc-split-sep', text: split[1] })),
         h('span', { class: 'doc-split-value', text: split[2] })
       );
     }

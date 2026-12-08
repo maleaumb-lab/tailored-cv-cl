@@ -296,9 +296,7 @@
   display: block;
 }
 
-.doc-split-sep {
-  display: none;
-}
+/* The colon ends the label; its space is the end of a line, so takes no room. */
 
 .doc-compact .doc-split-value {
   grid-column: 2;
@@ -1430,3 +1428,4 @@
     min-height: calc(var(--doc-print-pages, 1) * (var(--doc-paper-height, 297mm) - 24.5mm));
   }
 }
+

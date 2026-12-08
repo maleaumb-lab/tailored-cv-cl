@@ -553,13 +553,17 @@ for (const { key } of templates.list()) {
     const entry = sheet.querySelector('[data-id="kx1"]');
     const title = entry.querySelector('[data-path="sections.sx.entries.kx1.title"]');
     assertEqual(title.textContent, 'Languages: French, English, German', 'the field keeps its whole text');
-    assertEqual(entry.querySelector('.doc-split-label').textContent, 'Languages');
+    assertEqual(entry.querySelector('.doc-split-label').textContent, 'Languages: ', 'the colon stays in the text (a PDF reader sees "Languages: French")');
     assertEqual(entry.querySelector('.doc-split-value').textContent, 'French, English, German');
     assert(!entry.classList.contains('is-bare'), 'a split label has a value');
     const label = entry.querySelector('.doc-split-label').getBoundingClientRect();
     const value = entry.querySelector('.doc-split-value').getBoundingClientRect();
     if (!templates.get(key).sideTypes) assert(value.left > label.right, `${key}: the values sit beside the label`);
     else assert(value.top >= label.top - 1, `${key}: the values follow the label`);
+    // The same length limit as a label column (render.LONG_LABEL): a label that fits is split.
+    const fits = 'x'.repeat(render.LONG_LABEL);
+    assertEqual(compactSheet(key, { title: `${fits}: v` }).querySelectorAll('.doc-split-label').length, 1, 'a label of LONG_LABEL characters');
+    assertEqual(compactSheet(key, { title: `${fits}x: v` }).querySelectorAll('.doc-split-label').length, 0, 'one character more');
     // Only the first ": " splits; a long or empty label, or editing, does not.
     const twice = compactSheet(key, { title: 'Tools: Excel: pivot tables' }).querySelector('[data-id="kx1"]');
     assertEqual(twice.querySelector('.doc-split-value').textContent, 'Excel: pivot tables');
