@@ -188,18 +188,16 @@
 }
 
 .doc-bullet {
-  position: relative;
   padding: 0.55mm 0 0 4.2mm;
 }
 
 .doc-bullet::before {
   content: "";
-  position: absolute;
-  left: 0.9mm;
-  top: calc(0.55mm + 0.68em);
+  /* Keep the bullet text in flow for WebKit PDF text extraction. */
+  float: left;
   width: 1.25mm;
   height: 1.25mm;
-  margin-top: -0.62mm;
+  margin: calc(0.68em - 0.62mm) 0 0 -3.3mm;
   border-radius: 50%;
   background: var(--doc-accent);
 }
@@ -479,7 +477,7 @@
 .doc-tpl-modern .doc-bullet::before {
   width: 1.5mm;
   height: 0.45mm;
-  margin-top: -0.22mm;
+  margin-top: calc(0.68em - 0.22mm);
   border-radius: 0;
 }
 
@@ -861,19 +859,18 @@
   border-left: 0.65pt solid var(--doc-rule);
 }
 
-.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-head {
-  position: relative;
-}
-
 .doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-head::before {
   content: "";
-  position: absolute;
-  left: -5mm;
-  top: 1.5mm;
+  float: left;
   width: 1.75mm;
   height: 1.75mm;
+  margin: 1.5mm 0 0 -5mm;
   border-radius: 50%;
   background: var(--doc-accent);
+}
+
+.doc-tpl-timeline .doc-section-title + .doc-entry-head::before {
+  margin-top: -0.7mm;
 }
 
 .doc-tpl-timeline .doc-dates {
@@ -1244,7 +1241,7 @@
 /* An empty bullet's ::before is its placeholder text, not the dot: let it flow as text
    (inside the 1.25 mm dot box it would stack one letter per line). */
 .doc-sheet.is-editable .doc-bullet[data-placeholder]:empty::before {
-  position: static;
+  float: none;
   width: auto;
   height: auto;
   margin: 0;
