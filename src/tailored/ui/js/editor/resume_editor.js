@@ -26,6 +26,7 @@ import { createPanel } from './sections_panel.js';
 import { createEditorState } from './state.js';
 import { addTailoringNotice } from '../tailor/facts_notice.js'; // Tailor a résumé to a job ad
 import { applicationTool } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
+import { createPanelTabs, createTypographyPanel, typographyButton } from './typography_panel.js'; // Typography
 
 const TOAST_MS = 3800;
 const SAVED_FLASH_MS = 2600;
@@ -545,8 +546,28 @@ function mount(ctx, root) {
     photoUrl: () => session && session.photoUrl,
     editLink: (opts) => dialogs.linkPopover(opts),
   });
-  panelBox.append(panel.element);
   cleanup.push(() => page.destroy(), () => panel.destroy(), () => clearTimeout(toastTimer));
+
+  // ---- Typography: fonts per part, a tab beside the structure tree, and the "Aa" button ----
+  const typoPanel = createTypographyPanel({ state, page });
+  const panelTabs = createPanelTabs({
+    box: panelBox,
+    panels: [
+      { key: 'structure', label: t('editor.panel.title'), element: panel.element },
+      { key: 'typography', label: t('typography.tab'), element: typoPanel.element },
+    ],
+    selected: ui.panelTab,
+    onSelect: (key) => { ui.panelTab = key; },
+  });
+  panelToggle.before(typographyButton(() => {
+    if (ui.panelHidden) {
+      ui.panelHidden = false;
+      applyPanel();
+      page.fit();
+    }
+    panelTabs.show('typography', { focus: true });
+  }));
+  cleanup.push(() => typoPanel.destroy());
 
   // ---- chrome that follows the state ----
   // Cheap: it runs on every keystroke (notices are drawn again only when asked).

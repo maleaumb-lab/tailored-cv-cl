@@ -15,7 +15,8 @@
 //   subscribe(fn)  -> unsubscribe; fn({op, cause: 'apply'|'undo'|'redo', changedSectionId})
 // }
 // changedSectionId is the id of the one section that changed, "header" for the name, title,
-// contacts and photo, or null when the whole document changed (template, a restored version).
+// contacts and photo, "style" for the typography (no block changes: the sheet's custom
+// properties do), or null when the whole document changed (template, a restored version).
 //
 // Operations (afterId: omitted = at the end, null = at the start, an id = after that one):
 //   setText {path, value, noMerge?}   path as in render.js data-path, plus
@@ -31,10 +32,15 @@
 //   addContact {afterId, contactType?} -> {id}   removeContact {id}   moveContact {id, toIndex}
 //   addTag {sectionId, entryId, index?, text?} -> {index}   removeTag {sectionId, entryId, index}
 //   removePhoto {}
+//   setFont {part, family?, size?, weight?}   typography of one part (doc/typography.js); a
+//                                     field given as null goes back to the template's own
+//   resetFonts {part?}                one part, or every part, back to the template's own
 // Consecutive setText on the same path less than 1 s apart are one undo step (typing), never
-// across a save, an undo or a redo; noMerge makes its own step (bold, a link).
+// across a save, an undo or a redo; noMerge makes its own step (bold, a link). Consecutive
+// setFont on the same part less than 1 s apart are one step too.
 
 import * as templates from '../doc/templates.js';
+import * as typography from '../doc/typography.js';
 
 // content.py's limits (tests/test_editor_hooks.py compares them).
 export const LIMITS = {
@@ -363,7 +369,51 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     removePhoto(c) {
       return { content: withHeader(c, (h) => ({ ...h, photo: null })), changed: 'header' };
     },
+    // ---- Typography: fonts per part (content.style) ----
+    setFont(c, op) {
+      if (!typography.part(op.part)) refuse('editor.bad_value');
+      const given = typography.FONT_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(op, f) && op[f] !== undefined);
+      if (!given.length) refuse('editor.bad_value');
+      const before = typography.settingOf(c, op.part);
+      const setting = { ...before };
+      for (const f of given) {
+        if (op[f] === null) delete setting[f];
+        else if (typography.fieldOk(op.part, f, op[f])) setting[f] = op[f];
+        else refuse('editor.bad_value');
+      }
+      const same = typography.FONT_FIELDS.every((f) => setting[f] === before[f]);
+      return { content: same ? c : withFonts(c, op.part, setting), changed: 'style' };
+    },
+    resetFonts(c, op) {
+      if (op.part !== undefined) {
+        if (!typography.part(op.part)) refuse('editor.bad_value');
+        const fonts = c.style && c.style.fonts;
+        const has = Boolean(fonts) && Object.prototype.hasOwnProperty.call(fonts, op.part);
+        return { content: has ? withFonts(c, op.part, {}) : c, changed: 'style' };
+      }
+      if (!Object.prototype.hasOwnProperty.call(c, 'style')) return { content: c, changed: 'style' };
+      const { style: dropped, ...rest } = c;
+      return { content: rest, changed: 'style' };
+    },
   };
+
+  // The content with one part's setting (an empty one is taken away, and so is a style left
+  // with no font: a document without overrides has no "style").
+  function withFonts(c, part, setting) {
+    const fonts = { ...((c.style && c.style.fonts) || {}) };
+    if (Object.keys(setting).length) fonts[part] = setting;
+    else delete fonts[part];
+    const { style: old, ...rest } = c;
+    const style = { ...(old || {}), fonts };
+    if (!Object.keys(fonts).length) delete style.fonts;
+    return Object.keys(style).length ? { ...rest, style } : rest;
+  }
+
+  // Steps that are one undo step when they follow each other within MERGE_MS.
+  function mergeable(a, b) {
+    if (a.type === 'setText' && b.type === 'setText') return !a.noMerge && !b.noMerge && a.path === b.path;
+    return a.type === 'setFont' && b.type === 'setFont' && a.part === b.part;
+  }
 
   function emit(op, cause, changedSectionId) {
     for (const fn of Array.from(listeners)) fn({ op, cause, changedSectionId });
@@ -383,8 +433,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     if (next.content === current.content && next.template === current.template) return { ok: true, ...made };
     const time = now();
     const last = past[past.length - 1];
-    const merge = op.type === 'setText' && !op.noMerge && mergeOpen && last && last.op.type === 'setText'
-      && !last.op.noMerge && last.op.path === op.path && time - last.time < MERGE_MS;
+    const merge = mergeOpen && last && mergeable(last.op, op) && time - last.time < MERGE_MS;
     if (merge) {
       last.after = next;
       last.op = op;
@@ -393,7 +442,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
       past.push({ before: current, after: next, op, changed: step.changed, time });
       if (past.length > UNDO_MAX) past = past.slice(past.length - UNDO_MAX);
     }
-    mergeOpen = op.type === 'setText' && !op.noMerge;
+    mergeOpen = (op.type === 'setText' && !op.noMerge) || op.type === 'setFont';
     future = [];
     current = next;
     emit(op, 'apply', step.changed);

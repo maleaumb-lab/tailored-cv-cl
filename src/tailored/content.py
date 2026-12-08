@@ -28,7 +28,7 @@ MAX_CONTACTS = 12
 MAX_TEXT = 2000  # text fields: bullets, entry text, links
 MAX_TITLE = 200  # title-like fields: names, titles, dates, tags
 
-TOP_KEYS = ("schema", "kind", "language", "header", "sections")
+TOP_KEYS = ("schema", "kind", "language", "header", "sections", "style")
 HEADER_KEYS = ("name", "title", "contacts", "photo")
 CONTACT_KEYS = ("id", "type", "label", "url")
 SECTION_KEYS = ("id", "type", "title", "visible", "entries")
@@ -44,6 +44,31 @@ ENTRY_TEXT_FIELDS = ("link", "text")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}\Z")
 # A photo is a bare file name inside the profile's photos folder: no folders, not hidden.
 _PHOTO_RE = re.compile(r"^[^/\\\x00-\x1f.][^/\\\x00-\x1f]{0,%d}\Z" % (MAX_TITLE - 1))
+
+# Typography: the optional ``style`` object, ``{"fonts": {part: {"family", "size", "weight"}}}``
+# with every field optional (no ``style`` = the template's own fonts). The same lists, with
+# the CSS of each family, are in ui/js/doc/typography.js (tests/test_typography.py compares).
+# Families: only those macOS 11 (Big Sur) installs, so the PDF matches the screen everywhere.
+FONT_FAMILIES = (
+    "helvetica_neue", "helvetica", "avenir", "avenir_next", "optima", "gill_sans", "futura",
+    "arial", "verdana", "trebuchet_ms", "new_york", "georgia", "times_new_roman", "palatino",
+    "baskerville", "didot", "hoefler_text", "charter", "menlo", "courier_new",
+)
+# Part -> (smallest, largest) size in points, in steps of 0.5.
+FONT_PARTS = {
+    "name": (16, 36),
+    "headline": (9, 16),
+    "contacts": (8, 11),
+    "section_title": (9, 16),
+    "entry_title": (9, 13),
+    "organisation": (8, 12),
+    "meta": (8, 11),
+    "body": (8, 12),
+    "tags": (8, 11),
+}
+FONT_WEIGHTS = (400, 500, 700)
+STYLE_KEYS = ("fonts",)
+FONT_KEYS = ("family", "size", "weight")
 
 DEFAULT_TITLES = {
     "en": {
@@ -189,7 +214,49 @@ def validate(value: Any) -> List[str]:
     sections = check.items("", value, "sections", MAX_SECTIONS)
     for i, section in enumerate(sections or []):
         _check_section(check, _join("sections", i), section)
+    if "style" in value:
+        _check_style(check, value["style"])
     return check.errors
+
+
+def font_size_ok(part: str, size: Any) -> bool:
+    """A size in points inside the part's range, in steps of 0.5."""
+    if isinstance(size, bool) or not isinstance(size, (int, float)) or size != size:
+        return False
+    low, high = FONT_PARTS[part]
+    return low <= size <= high and float(size * 2).is_integer()
+
+
+def _font_problems(part: str, setting: Dict[str, Any]) -> List[Tuple[str, str]]:
+    """(key, message) for each unusable field of one part's setting ("" = the whole key)."""
+    out = []
+    for key in setting:
+        if key not in FONT_KEYS:
+            out.append((key, "unknown key %r" % (key,)))
+    if "family" in setting and not (isinstance(setting["family"], str) and setting["family"] in FONT_FAMILIES):
+        out.append(("family", "must be one of the font keys"))
+    if "size" in setting and not font_size_ok(part, setting["size"]):
+        low, high = FONT_PARTS[part]
+        out.append(("size", "must be a number of points from %g to %g in steps of 0.5" % (low, high)))
+    weight = setting.get("weight")
+    if "weight" in setting and not (type(weight) is int and weight in FONT_WEIGHTS):
+        out.append(("weight", "must be one of: %s" % ", ".join(str(w) for w in FONT_WEIGHTS)))
+    return out
+
+
+def _check_style(check: _Check, style: Any) -> None:
+    if not check.obj("style", style):
+        return
+    check.unknown("style", style, STYLE_KEYS)
+    if "fonts" not in style or not check.obj("style.fonts", style["fonts"]):
+        return
+    for part, setting in style["fonts"].items():
+        path = "style.fonts.%s" % part
+        if part not in FONT_PARTS:
+            check.add(path, "unknown part")
+        elif check.obj(path, setting):
+            for key, message in _font_problems(part, setting):
+                check.add(path if key not in FONT_KEYS else _join(path, key), message)
 
 
 def _check_header(check: _Check, value: Dict[str, Any]) -> None:
@@ -283,6 +350,7 @@ class _Notes:
             "unusable": "Dropped %d item(s) that could not be used",
             "custom": "Changed %d section(s) of unknown type to 'custom'",
             "defaulted": "Filled %d missing or invalid field(s) with defaults",
+            "style": "Dropped %d font setting(s) that could not be used",
         }
         return [words[k] % n for k, n in self.counts.items()]
 
@@ -375,7 +443,35 @@ def repair(value: Any) -> Tuple[Dict[str, Any], List[str]]:
             continue
         sections.append(_fix_section(fx, raw, language))
     out["sections"] = sections
+    if "style" in value:
+        style = _fix_style(fx, value["style"])
+        if style is not None:
+            out["style"] = style
     return out, fx.notes.lines()
+
+
+def _fix_style(fx: _Fixer, raw: Any) -> Optional[Dict[str, Any]]:
+    """The usable font settings; anything else is dropped (never an error: the document opens)."""
+    if not isinstance(raw, dict):
+        fx.notes.add("style")
+        return None
+    fx.notes.add("style", len([k for k in raw if k not in STYLE_KEYS]))
+    style: Dict[str, Any] = {}
+    if "fonts" not in raw:
+        return style
+    if not isinstance(raw["fonts"], dict):
+        fx.notes.add("style")
+        return style
+    fonts: Dict[str, Any] = {}
+    for part, setting in raw["fonts"].items():
+        if part not in FONT_PARTS or not isinstance(setting, dict):
+            fx.notes.add("style")
+            continue
+        bad = {key for key, _ in _font_problems(part, setting)}
+        fx.notes.add("style", len(bad))
+        fonts[part] = {k: v for k, v in setting.items() if k not in bad}
+    style["fonts"] = fonts
+    return style
 
 
 def _fix_header(fx: _Fixer, raw: Any) -> Dict[str, Any]:
