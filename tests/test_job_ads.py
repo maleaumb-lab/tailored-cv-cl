@@ -210,6 +210,18 @@ def test_guess_labelled_fields():
     assert fields["industry"] == "Logistics"
 
 
+def test_guess_a_company_that_introduces_itself_and_a_gender_mark():
+    text = (
+        "Export Sales Manager, Southern Europe (m/f/d)\n\n"
+        "Calvane Pumps is a family-owned maker of industrial pumps.\n"
+        "Fluent English is a plus.\n"
+    )
+    fields = job_ads.guess_fields(text)
+    assert fields["company"] == "Calvane Pumps"
+    assert fields["role"] == "Export Sales Manager, Southern Europe"
+    assert job_ads.guess_fields("Chargé d'affaires (H/F/X)\n\nNous recrutons.")["role"] == "Chargé d'affaires"
+
+
 def test_guesses_may_be_empty():
     fields = job_ads.guess_fields("ok")
     assert fields == {"company": "", "role": "", "industry": "", "language": ""}

@@ -595,6 +595,25 @@ def test_complete_creates_a_new_specific_document_and_leaves_the_base(setup):
     assert tailoring.for_document(conn, pid, base["id"]) is None
 
 
+def test_a_long_gap_is_cut_at_a_word_and_facts_say_where_they_are(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    answer = answer_from(request["payload"])
+    answer["gaps"] = ["word " * 200]
+    bullet(answer["resume"], "b12")["text"] = "Kept Salesforce and SAP clean and complete."
+    entry(answer["resume"], "e2")["bullets"].pop(1)  # b2 left out
+    done = tailoring.complete(conn, pid, record["id"], answer)
+    gap = done["gaps"][0]
+    assert len(gap) <= tailoring.MAX_LINE and gap.endswith("word…")
+    sap = next(c for c in done["checks"] if c["text"] == "SAP")
+    assert sap["where"] == "Experience · Sales Representative, Alder & Finch"
+    removed = done["summary"]["removed"][0]
+    assert removed["where"] == "Experience · International Sales Manager, Harbourline Logistics"
+    assert tailoring.where(sample(), "header.title") == ""  # named by the interface
+    assert tailoring.where(sample(), "sections.s1.entries.e1.text") == "Profile"
+    assert tailoring.where(sample(), "sections.s5.entries.e11.text") == "Languages · Spanish"
+
+
 def test_complete_is_idempotent(setup):
     conn, pid, base, ad = setup
     record, request = prepared(conn, pid, base, ad)

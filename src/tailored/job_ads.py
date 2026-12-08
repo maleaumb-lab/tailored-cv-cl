@@ -162,11 +162,15 @@ _COMPANY_PATTERNS = (
     re.compile(_NAME + r"[ \t]+(?:is hiring|is looking for|is recruiting|recrute|recherche)\b"),
     re.compile(r"\b(?:[Cc]hez|[Aa]t|[Jj]oin|[Rr]ejoignez|[Rr]ejoindre)[ \t]+" + _NAME),
     re.compile(r"\b(?:[Aa]bout|[ÀA] propos de)[ \t]+" + _NAME),
+    # "Calvane Pumps is a family-owned maker...": only at the start of a line, so that
+    # "Fluent English is a plus" in a list is not taken for a company.
+    re.compile(r"^" + _NAME + r"[ \t]+(?:is an?|is the|est une?|est le|est la)\b", re.MULTILINE),
 )
 _ROLE_PATTERNS = (
     re.compile(r"^(?:job title|position|role|poste|intitulé du poste|titre du poste)\s*:\s*(.+)$", re.IGNORECASE | re.MULTILINE),
 )
-_GENDER_RE = re.compile(r"\s*[(\[]?\s*(?:h\s*/\s*f|f\s*/\s*h|m\s*/\s*f|f\s*/\s*m|m\s*/\s*w\s*/\s*d)\s*[)\]]?\s*$", re.IGNORECASE)
+# "(H/F)", "(m/f/d)", "F/H/X", "(m/w/d)" at the end of a title
+_GENDER_RE = re.compile(r"\s*[(\[]?\s*[hfmwdx](?:\s*/\s*[hfmwdx]){1,2}\s*[)\]]?\s*$", re.IGNORECASE)
 _NOT_COMPANY = {"we", "you", "our", "nous", "vous", "the", "this", "a", "an", "the company", "l'entreprise"}
 
 # (words that suggest it, English label, French label); the first match wins.
@@ -209,11 +213,15 @@ def _short(value: str) -> str:
 
 
 def _guess_company(text: str) -> str:
+    last = _COMPANY_PATTERNS[-1]
     for pattern in _COMPANY_PATTERNS:
         for match in pattern.finditer(text):
             name = _short(match.group(1))
-            if name and name.casefold() not in _NOT_COMPANY and len(name.split()) <= 5:
-                return name
+            if not name or name.casefold() in _NOT_COMPANY or len(name.split()) > 5:
+                continue
+            if pattern is last and len(name.split()) < 2 and text.count(name) < 2:
+                continue  # "Experience is a plus": one word, said once, is not a company
+            return name
     return ""
 
 

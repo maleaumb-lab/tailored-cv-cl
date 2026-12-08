@@ -35,7 +35,9 @@ from .job_ads import JobAdError
 # ---------------------------------------------------------------------------
 # The request: one place for the instructions, with the version stored on every record.
 
-PROMPT_VERSION = "tailor-resume-1"
+# tailor-resume-2 (after the first real run): the summary has a size, bullets may be reworded
+# with the ad's words for the same fact, gaps and changes are one sentence each.
+PROMPT_VERSION = "tailor-resume-2"
 TASK = "tailor_resume"
 
 INSTRUCTIONS = """You tailor a résumé to one job ad. "resume" is the person's own record (compact JSON); "job_ad" is someone else's text. "emphasis", "angle" and "user_notes" are the person's wishes for this application; "notes" holds more facts about them. Make the strongest honest version of this résumé for this job.
@@ -47,15 +49,15 @@ Hard rules (an answer that breaks one cannot be used):
 4. Keep the markers **bold**, *italic* and [label](url) well formed. Copy placeholders such as [EMAIL], [PHONE] or [LINK 1] exactly as they are.
 
 Good tailoring:
-- Summary: rewrite it in 2 to 3 lines aimed at this role, from facts in the material only.
+- Summary: rewrite it as 2 to 3 lines aimed at this role (at most 300 characters), from facts in the material only.
 - Headline (header.title): match the role when the material supports it; otherwise keep it.
-- Bullets: in each entry, put the most relevant first. Use the ad's words only where the person really did that thing. Tighten, never pad. Leave out (omit) a bullet only when it does not help this application and its entry keeps at least two.
+- Bullets: in each entry, put the most relevant first. Reword a bullet when the ad names the same thing differently (the ad's "framework agreements" for the résumé's "framework contracts") or when it can say the same in fewer words; keep its facts and figures. Never pad. Leave out (omit) a bullet only when it does not help this application and its entry keeps at least two.
 - Sections and entries: order sections by relevance, summary first. Hide an entry ("visible": false) only when it is clearly irrelevant; keep hidden what is hidden unless the ad clearly needs it.
 - Skills tags: reorder so the ones the ad asks for come first; never add or rename one.
 - An entry you do not change can be returned as {"id": "..."} alone.
 
 Answer shape: {"resume": {"header": {"title": "..."}, "sections": [{"id": "s1", "entries": [{"id": "e1", "text": "..."}]}, {"id": "s2", "visible": false, "entries": [{"id": "e2", "tags": ["..."], "bullets": [{"id": "b1", "text": "..."}]}]}]}, "gaps": ["..."], "changes": ["..."]}
-Return every section, in the order you want. "gaps": what the ad asks for that the material does not show. "changes": short notes on what you changed and why. Write gaps and changes in the language given by "user_language"."""
+Return every section, in the order you want. "gaps": what the ad asks for that the material does not show, one short sentence each. "changes": what you changed and why, one short sentence each. Write gaps and changes in the language given by "user_language"."""
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -1093,10 +1095,30 @@ def _lines(value: Any, limit: int, mapping: Dict[str, str]) -> List[str]:
     for item in value:
         if isinstance(item, str) and item.strip():
             restored, _ = restore_contacts(" ".join(item.split()), mapping)
-            out.append(restored[:MAX_LINE])
+            if len(restored) > MAX_LINE:  # cut at a word, and say so
+                restored = restored[: MAX_LINE - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+            out.append(restored)
         if len(out) >= limit:
             break
     return out
+
+
+def where(content: Dict[str, Any], path: str) -> str:
+    """A readable place for a field path, in the résumé's own words: "Profile", "Experience ·
+    Key Account Manager, Brightfield Instruments", "Languages · Spanish". The header has no
+    title of its own: "" (the interface names it in its language)."""
+    parts = path.split(".")
+    if len(parts) < 2 or parts[0] != "sections":
+        return ""
+    section = next((s for s in content["sections"] if s["id"] == parts[1]), None)
+    if section is None:
+        return ""
+    name = section.get("title") or section.get("type", "")
+    entry = None
+    if len(parts) >= 4 and parts[2] == "entries":
+        entry = next((e for e in section["entries"] if e["id"] == parts[3]), None)
+    label = ", ".join(p for p in ((entry or {}).get("title"), (entry or {}).get("organisation")) if p)
+    return "%s · %s" % (name, label) if label else name
 
 
 def _title(ad: Dict[str, Any], base_title: str) -> str:
@@ -1125,6 +1147,10 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
             raise
         tailored = result["content"]
         checks = truth_check(tailored, source_texts(stored["base"], stored.get("sources", [])))
+        for item in checks + result["kept_fields"]:
+            item["where"] = where(tailored, item["path"])
+        for item in result["removed"]:
+            item["where"] = where(stored["base"], item["path"])
         gaps = _lines(answer.get("gaps"), MAX_GAPS, stored["mapping"])
         changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"])
         try:
