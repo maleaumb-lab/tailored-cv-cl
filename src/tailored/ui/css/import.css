@@ -57,7 +57,10 @@
   padding: 2px 6px;
   font-size: var(--fs-sm);
   white-space: nowrap;
+  color: var(--ink-2);
 }
+.import-line-row:hover > .import-move,
+.import-line-row > .import-move:focus-visible { color: var(--ink); background: var(--hover); }
 
 .import-line {
   display: flex;
