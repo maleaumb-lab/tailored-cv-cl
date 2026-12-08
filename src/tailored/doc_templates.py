@@ -7,5 +7,6 @@ TEMPLATE_DESCRIPTIONS = {
     "banner": "a green top stripe and pale masthead, with right-aligned résumé dates",
     "timeline": "green vertical rules and markers beside résumé experience, with a matching rule on the letterhead",
     "contrast": "a dark résumé sidebar and reversed section bars, or a dark letterhead",
+    "ledger": "a serif name and fine gold rules, with résumé section labels in a narrow left gutter",
 }
 TEMPLATES = tuple(TEMPLATE_DESCRIPTIONS)

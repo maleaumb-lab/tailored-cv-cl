@@ -51,7 +51,7 @@ export const PARTS = [
   { key: 'name', min: 16, max: 36, defaults: { classic: 25, modern: 24 }, selector: '.doc-name' },
   { key: 'headline', min: 9, max: 16, defaults: { classic: 11, modern: 8.6 }, selector: '.doc-headline' },
   { key: 'contacts', min: 8, max: 11, defaults: { classic: 8.6, modern: 8.4 }, selector: '.doc-contacts' },
-  { key: 'section_title', min: 9, max: 16, defaults: { classic: 12, modern: 8.4, contrast: 10 }, selector: '.doc-section-title' },
+  { key: 'section_title', min: 9, max: 16, defaults: { classic: 12, modern: 8.4, contrast: 10, ledger: 9 }, selector: '.doc-section-title' },
   { key: 'entry_title', min: 9, max: 13, defaults: { classic: 10, modern: 10 }, selector: '.doc-entry-title' },
   { key: 'organisation', min: 8, max: 12, defaults: { classic: 9.5, modern: 9.5 }, selector: '.doc-entry-org' },
   { key: 'meta', min: 8, max: 11, defaults: { classic: 8.6, modern: 8.6 }, selector: '.doc-entry-right' },

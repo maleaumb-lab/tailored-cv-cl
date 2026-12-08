@@ -39,6 +39,11 @@ const TEMPLATES = [
     layout: 'sidebar',
     sideTypes: ['skills', 'languages', 'interests'],
   },
+  {
+    key: 'ledger',
+    nameKey: 'doc.template.ledger',
+    layout: 'single',
+  },
 ];
 
 export function list() {

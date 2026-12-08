@@ -1020,6 +1020,120 @@
   color: var(--doc-accent);
 }
 
+/* ---------- Ledger ---------- */
+
+.doc-tpl-ledger {
+  --doc-accent: #5A3E28;
+  --doc-rule: #C9AE8B;
+  --doc-label-width: 29mm;
+}
+
+.doc-tpl-ledger .doc-body {
+  padding: 0 16mm;
+}
+
+.doc-tpl-ledger .doc-header {
+  display: flex;
+  align-items: center;
+  gap: 5mm;
+  padding: 1mm 0 5mm;
+}
+
+.doc-tpl-ledger .doc-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-tpl-ledger .doc-name {
+  font: var(--doc-weight-name, 600) var(--doc-size-name, 25pt)/1.12 var(--doc-font-name, var(--doc-serif));
+  color: var(--doc-accent);
+}
+
+.doc-tpl-ledger .doc-headline {
+  padding-top: 1.5mm;
+  font: var(--doc-weight-headline, 500) var(--doc-size-headline, 11pt)/1.3 var(--doc-font-headline, var(--doc-sans));
+}
+
+.doc-tpl-ledger .doc-contacts:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9mm 4mm;
+  padding-top: 2mm;
+  font: var(--doc-weight-contacts, 400) var(--doc-size-contacts, 8.6pt)/1.4 var(--doc-font-contacts, var(--doc-sans));
+}
+
+.doc-tpl-ledger .doc-photo-frame {
+  order: -1;
+  width: 25mm;
+  height: 28mm;
+  border-radius: 0;
+}
+
+.doc-tpl-ledger .doc-section-title {
+  color: var(--doc-accent);
+  font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 9pt)/1.3 var(--doc-font-section-title, var(--doc-sans));
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-ledger .doc-section-start {
+  display: grid;
+  grid-template-columns: minmax(0, var(--doc-label-width)) minmax(0, 1fr);
+  column-gap: 4mm;
+  align-items: start;
+  border-top: 0.65pt solid var(--doc-rule);
+  padding-top: 2mm;
+}
+
+.doc-tpl-ledger .doc-section-start > .doc-section-title {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.doc-tpl-ledger .doc-section-start > :not(.doc-section-title) {
+  grid-column: 2;
+}
+
+.doc-tpl-ledger .doc-section-start > :only-child {
+  grid-column: 1 / -1;
+}
+
+.doc-tpl-ledger .doc-section > .doc-entry > .doc-entry-lead:not(.doc-section-start),
+.doc-tpl-ledger .doc-section > .doc-entry > .doc-bullets {
+  margin-left: calc(var(--doc-label-width) + 4mm);
+}
+
+.doc-tpl-ledger .doc-section-start > .doc-section-title + * {
+  padding-top: 0;
+}
+
+.doc-tpl-ledger .doc-compact {
+  grid-template-columns: minmax(0, var(--doc-label-width)) minmax(0, 1fr);
+}
+
+.doc-tpl-ledger .doc-dates {
+  white-space: normal;
+}
+
+.doc-letter.doc-tpl-ledger .lt-body {
+  padding: 0 22mm;
+}
+
+.doc-letter.doc-tpl-ledger .lt-sender {
+  display: block;
+  border-bottom: 0.9pt solid var(--doc-rule);
+}
+
+.doc-letter.doc-tpl-ledger .lt-recipient {
+  border-left: 0.9pt solid var(--doc-rule);
+  padding-left: 3mm;
+}
+
+.doc-letter.doc-tpl-ledger .lt-signature {
+  color: var(--doc-accent);
+  font-family: var(--doc-font-signature, var(--doc-serif));
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {
