@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
+from .. import notes
+
 
 @dataclass(frozen=True)
 class AITask:
@@ -38,7 +40,61 @@ _PING = AITask(
     },
 )
 
-TASKS: Dict[str, AITask] = {_PING.name: _PING}
+# ---------- Your Data: cut the user's notes into pieces and give each a topic ----------
+
+_TOPIC_HELP = (
+    "identity = name, contact details, where the person lives; "
+    "experience = jobs, internships, employers, what they did there; "
+    "education = degrees, schools, courses, certificates; "
+    "skills = skills, tools, software, methods; "
+    "projects = things they built or ran outside a job description; "
+    "achievements = results, figures, awards, promotions; "
+    "languages = languages spoken and their level; "
+    "interests = hobbies, sports, activities; "
+    "motivations = values, what drives them, why they want a kind of work; "
+    "stories = anecdotes and hooks to open a letter; "
+    "preferences = wanted job, salary, place, remote work, contract, start date; "
+    "other = anything else."
+)
+
+_LABEL_NOTES = AITask(
+    name="label_notes",
+    instructions=(
+        "The text in the data block was written by the user about their own life and career. "
+        "Cut it into pieces, one idea per piece, and give each piece exactly one topic. "
+        "Copy every piece exactly as the user wrote it: do not rewrite, correct, translate, "
+        "shorten, summarise, reorder words or add anything. Changing spaces and line breaks is "
+        "the only change allowed. Put every part of the text in a piece, in the order of the "
+        "text. Topics: " + _TOPIC_HELP + " The language field is the user's interface language."
+    ),
+    schema={
+        "type": "object",
+        "required": ["pieces"],
+        "additionalProperties": False,
+        "properties": {
+            "pieces": {
+                "type": "array",
+                "maxItems": notes.MAX_PIECES,
+                "items": {
+                    "type": "object",
+                    "required": ["topic", "text"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "topic": {"type": "string", "enum": list(notes.TOPIC_KEYS)},
+                        "text": {"type": "string", "maxLength": notes.MAX_PIECE},
+                    },
+                },
+            }
+        },
+    },
+    untrusted_fields=("text",),
+    sent_labels={
+        "language": "ai.sent.language",
+        "text": "ai.sent.notes_text",
+    },
+)
+
+TASKS: Dict[str, AITask] = {_PING.name: _PING, _LABEL_NOTES.name: _LABEL_NOTES}
 
 
 def get(name: str) -> AITask:

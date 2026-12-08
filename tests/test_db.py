@@ -11,6 +11,13 @@ from tailored import db, paths
 LATEST = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("*.sql"))
 
 
+def test_latest_migration_is_at_least_005():
+    # A fixed floor, so a lost migration file cannot make every version check pass quietly.
+    assert LATEST >= 5
+    names = {f.name[:3] for f in db.MIGRATIONS_DIR.glob("*.sql")}
+    assert {"001", "002", "003", "005"} <= names
+
+
 def _tables(conn):
     rows = conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
     return {r["name"] for r in rows}
@@ -20,7 +27,7 @@ def test_open_db_fresh(data_dir):
     conn = db.open_db()
     assert conn.execute("PRAGMA user_version").fetchone()[0] == LATEST
     assert {"profiles", "settings", "tasks", "proposals"} <= _tables(conn)
-    assert {"documents", "document_versions"} <= _tables(conn)
+    assert {"documents", "document_versions", "events"} <= _tables(conn)
     assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     conn.close()
@@ -31,6 +38,7 @@ def test_migrate_twice_is_noop(conn):
     assert db.migrate(conn) == LATEST
     assert not (paths.data_dir() / "app.db.bak-1").exists()
     assert not (paths.data_dir() / "app.db.bak-2").exists()
+    assert not (paths.data_dir() / "app.db.bak-3").exists()
 
 
 def test_new_migration_backs_up(conn, tmp_path_factory):

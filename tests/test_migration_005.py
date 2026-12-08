@@ -54,9 +54,10 @@ def test_a_database_at_version_2_upgrades_across_the_gap(data_dir, tmp_path_fact
     conn = db.connect()
     assert db.migrate(conn, migrations_dir=old) == 2
     pid = profiles.create(conn, "Camille")["id"]
-    # now the full folder: 003 and 004 do not exist (yet), 005 must still apply
+    # now the full folder: 003 applies, 004 does not exist, 005 must still apply
     assert db.migrate(conn) >= 5
     assert _columns(conn, "source_files")
+    assert _columns(conn, "events")
     assert profiles.get(conn, pid)["name"] == "Camille"
     assert (data_dir / "app.db.bak-2").exists()
     conn.close()

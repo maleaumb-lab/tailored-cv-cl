@@ -14,6 +14,7 @@ UI = Path(__file__).resolve().parents[1] / "src" / "tailored" / "ui"
 PYTHON_KEYS = (
     "ai.sent.language",
     "ai.sent.note",
+    "ai.sent.notes_text",
     "ai.stage.sending",
     "ai.stage.reading_answer",
     "startup.crash_dialog",

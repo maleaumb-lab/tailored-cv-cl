@@ -56,7 +56,9 @@ def test_migration_from_version_1_keeps_data_and_backs_up(tmp_path_factory, data
     conn.close()
 
     conn = db.open_db()
-    assert conn.execute("PRAGMA user_version").fetchone()[0] >= 2  # later migrations may follow
+    latest = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("*.sql"))
+    assert latest >= 5
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
     assert (paths.data_dir() / "app.db.bak-1").exists()
     assert profiles.get(conn, profile["id"])["name"] == "Existing"
     assert conn.execute("SELECT value FROM settings WHERE key = 'theme'").fetchone()[0] == '"dark"'

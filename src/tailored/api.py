@@ -16,7 +16,7 @@ import sqlite3
 import subprocess
 import tempfile
 import webbrowser
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
@@ -31,6 +31,10 @@ from .ai.copy_paste import correction_request, parse_answer
 from .documents import DocumentError
 from .profiles import ProfileError
 from .source_files import SourceFileError
+# Your Data
+from . import activity, data_archive, dialogs, notes
+from .data_archive import ArchiveError
+from .notes import NotesError
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +93,22 @@ ERROR_CODES = (
     "copy_failed",
     "bad_photo",
     "internal",
+    # Your Data: notes.NotesError, data_archive.ArchiveError and its own methods
+    # (a cancelled dialog shares "cancelled" with the source files above)
+    "bad_topic",
+    "bad_source",
+    "empty_text",
+    "notes_too_long",
+    "note_too_long",
+    "too_many_pieces",
+    "topic_full",
+    "file_too_big",
+    "no_window",
+    "write_failed",
+    "bad_archive",
+    "not_our_archive",
+    "archive_too_big",
+    "too_many_files",
 )
 
 
@@ -152,7 +172,7 @@ def _endpoint(locked: bool = True) -> Callable:
                 return _error(exc.code, str(exc), exc.data)
             except DocumentError as exc:
                 return _error(exc.code, str(exc), {"errors": exc.errors} if exc.errors else None)
-            except (ProfileError, ClaudeError, SourceFileError) as exc:
+            except (ProfileError, ClaudeError, SourceFileError, NotesError, ArchiveError) as exc:
                 return _error(exc.code, str(exc))
             except Exception as exc:
                 log.exception("Api.%s failed", fn.__name__)
@@ -188,6 +208,16 @@ def _decode_upload(data: Any) -> bytes:
     if not raw:
         raise ApiError("empty_file", "The file is empty")
     return raw
+
+
+def _check_piece_count(count: int) -> None:
+    """Your Data: the one message for too many notes at once, whoever cut the text."""
+    if count > notes.MAX_PIECES:
+        raise ApiError(
+            "too_many_pieces",
+            "This text makes %d notes; at most %d can be added at a time. Add it in two parts."
+            % (count, notes.MAX_PIECES),
+        )
 
 
 def _proof_mismatch(measured: Dict[str, Any]) -> str:
@@ -318,6 +348,7 @@ class Api:
     def profile_open(self, profile_id: Any) -> Dict[str, Any]:
         profile = profiles.mark_opened(self._conn, _text(profile_id))
         self._active_id = str(profile["id"])
+        activity.log(self._conn, self._active_id, "profile_opened")
         interrupted = tasks.list_interrupted(self._conn, None)
         interrupted += tasks.list_interrupted(self._conn, self._active_id)
         return {"profile": profile, "interrupted": interrupted}
@@ -348,13 +379,18 @@ class Api:
         if kind != "resume" or language not in content_model.LANGUAGES:
             raise ApiError("bad_request", "Only résumés in English or French can be created")
         blank = content_model.new_resume(language)
-        return documents.create(self._conn, profile_id, kind, title, language, blank)
+        created = documents.create(self._conn, profile_id, kind, title, language, blank)
+        activity.log(self._conn, profile_id, "document_created", created["id"], {"title": created["title"]})
+        return created
 
     @_endpoint()
     def document_save(
         self, document_id: Any, content: Any, template: Any, note: Any = None
     ) -> Dict[str, Any]:
-        return documents.save(self._conn, self._profile_id(), document_id, content, template, note)
+        profile_id = self._profile_id()
+        saved = documents.save(self._conn, profile_id, document_id, content, template, note)
+        activity.log(self._conn, profile_id, "document_saved", saved["id"], {"title": saved["title"]})
+        return saved
 
     @_endpoint()
     def document_rename(self, document_id: Any, title: Any) -> Dict[str, Any]:
@@ -362,11 +398,17 @@ class Api:
 
     @_endpoint()
     def document_duplicate(self, document_id: Any, title: Any) -> Dict[str, Any]:
-        return documents.duplicate(self._conn, self._profile_id(), document_id, title)
+        profile_id = self._profile_id()
+        copy = documents.duplicate(self._conn, profile_id, document_id, title)
+        activity.log(self._conn, profile_id, "document_created", copy["id"], {"title": copy["title"]})
+        return copy
 
     @_endpoint()
     def document_delete(self, document_id: Any) -> None:
-        documents.delete(self._conn, self._profile_id(), document_id)
+        profile_id = self._profile_id()
+        title = activity.document_title(self._conn, profile_id, document_id)
+        documents.delete(self._conn, profile_id, document_id)
+        activity.log(self._conn, profile_id, "document_deleted", document_id, {"title": title})
 
     @_endpoint()
     def document_set_meta(self, document_id: Any, meta: Any) -> Dict[str, Any]:
@@ -486,6 +528,10 @@ class Api:
             raise ApiError("bad_task", "Unknown AI task")
         if not isinstance(payload, dict):
             raise ApiError("bad_payload", "The request data must be an object")
+        if task == "label_notes":  # Your Data: the user's text, within the Add info limit
+            if not isinstance(payload.get("text"), str) or not payload["text"].strip():
+                raise ApiError("bad_payload", "The notes to sort must be text")
+            notes.check_piece(payload["text"], notes.MAX_INPUT)
         state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()
         mode = state["mode"]
         if mode == "none":
@@ -496,6 +542,11 @@ class Api:
             proposal_id = proposals.create(
                 self._conn, self._active_id, task, provider, payload
             )
+            if self._active_id is not None:
+                activity.log(
+                    self._conn, self._active_id, "ai_request", proposal_id,
+                    {"task": task, "provider": provider},
+                )
         return {
             "proposal_id": proposal_id,
             "prompt": prompting.build_prompt(definition, payload),
@@ -682,3 +733,311 @@ class Api:
 
     def _close_allowed(self) -> bool:
         return getattr(self, "_quit_confirmed", False) or not getattr(self, "_editor_unsaved", False)
+
+    # ---------- Your Data: notes about the user, activity, download and import ----------
+    # Notes are files (notes.py); every topic key from JS is checked there. Dialogs and Finder
+    # wait for the user, so those methods run unlocked and take db.LOCK around the work only.
+
+    def _language(self) -> str:
+        language = settings.get(self._conn, "language")
+        return language if language in LANGUAGES else system_language()
+
+    @_endpoint()
+    def notes_overview(self) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        inbox = notes.read_topic(profile_id, notes.INBOX)["blocks"]
+        resumes = len(documents.list_all(self._conn, profile_id, "resume"))  # also downloadable
+        return {"topics": notes.overview(profile_id), "inbox": len(inbox), "documents": resumes}
+
+    @_endpoint()
+    def notes_topic(self, key: Any) -> Dict[str, Any]:
+        topic = notes.read_topic(self._profile_id(), key)
+        return {"key": topic["key"], "blocks": topic["blocks"]}
+
+    @_endpoint(locked=False)
+    def notes_prepare(self, text: Any, use_ai: Any = False, inbox_ids: Any = None) -> Dict[str, Any]:
+        """Cut ``text`` into pieces with a suggested topic, here; or, only when ``use_ai`` is
+        True, return the AI request for the AI panel (which shows what is sent first).
+
+        Sorting the inbox: ``inbox_ids`` (from notes_inbox) replaces ``text``. The text is then
+        those inbox notes joined by a blank line, and each local piece carries ``origins``: the
+        id of the inbox note it was cut from, which notes_confirm uses to empty the inbox."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            language = self._language()
+        blocks = None if inbox_ids is None else self._inbox_blocks(profile_id, inbox_ids)
+        if blocks is not None:
+            if not blocks:
+                raise NotesError("empty_text", "There is nothing waiting to be sorted")
+            text = "\n\n".join(b["text"] for b in blocks)
+        clean = notes.check_piece(text, notes.MAX_INPUT)
+        if use_ai is True:
+            state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()
+            if state["mode"] == "none":
+                raise ApiError("no_ai", "No AI is connected")
+            return {"mode": "ai", "task": "label_notes", "payload": {"language": language, "text": clean}}
+        if blocks is None:
+            cut = [(p, None) for p in notes.split_local(clean)]
+        else:
+            cut = [(p, [b["id"]]) for b in blocks for p in notes.split_local(b["text"])]
+        _check_piece_count(len(cut))
+        pieces = []
+        for piece, origins in cut:
+            item: Dict[str, Any] = {"text": piece, "topic": notes.suggest_topic(piece, language)}
+            if origins is not None:
+                item["origins"] = origins
+            pieces.append(item)
+        return {"mode": "local", "pieces": pieces}
+
+    def _inbox_blocks(self, profile_id: str, inbox_ids: Any) -> List[Dict[str, str]]:
+        """The active profile's inbox notes named by ``inbox_ids``, in that order; ids that are
+        not in this inbox are left out."""
+        if not isinstance(inbox_ids, list) or not all(isinstance(i, str) for i in inbox_ids):
+            raise ApiError("bad_request", "inbox_ids must be a list of ids")
+        by_id = {b["id"]: b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"]}
+        out, seen = [], set()
+        for block_id in inbox_ids:
+            if block_id in by_id and block_id not in seen:
+                seen.add(block_id)
+                out.append(by_id[block_id])
+        return out
+
+    @_endpoint()
+    def notes_from_answer(self, proposal_id: Any, inbox_ids: Any = None) -> Dict[str, Any]:
+        """The AI's pieces, each checked to be the user's own words, plus what it left out.
+
+        Sorting the inbox: pass the same ``inbox_ids`` as notes_prepare. Each piece then carries
+        ``origins``, the inbox notes its text overlaps in the text that was sent; [] when the
+        inbox has changed since (then no inbox note is emptied by it)."""
+        profile_id = self._profile_id()
+        blocks = None if inbox_ids is None else self._inbox_blocks(profile_id, inbox_ids)
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id:
+            raise ApiError("not_found", "Proposal not found")
+        if proposal["task"] != "label_notes":
+            raise ApiError("bad_task", "This request did not sort notes")
+        if proposal["status"] != "pending":
+            raise ApiError("not_pending", "This request was already decided")
+        parsed = proposal["parsed"]
+        request = proposal["request"]
+        original = request.get("text") if isinstance(request, dict) else None
+        if not (isinstance(parsed, dict) and isinstance(parsed.get("pieces"), list) and isinstance(original, str)):
+            raise ApiError("bad_answer", "There is no answer to use yet")
+        items = [p for p in parsed["pieces"] if isinstance(p, dict)]
+        texts = [p.get("text") for p in items]
+        bad = notes.check_verbatim(original, texts)
+        if bad:
+            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            numbers = [i + 1 for i in bad]
+            errors = ["Piece %d is not the text as you wrote it." % n for n in numbers]
+            raise ApiError("bad_answer", "\n".join(errors), {"pieces": numbers, "errors": errors})
+        ranges = None if blocks is None else notes.block_ranges(original, blocks)
+
+        def piece(text: str, topic: str, span: Any, left_out: bool) -> Dict[str, Any]:
+            item: Dict[str, Any] = {"text": text.strip(), "topic": topic, "left_out": left_out}
+            if blocks is not None:
+                item["origins"] = notes.origins_of(span, ranges)
+            return item
+
+        spans = notes.spans(original, texts)
+        own = notes.own_words(original, texts)
+        pieces = [piece(text, item["topic"], span, False) for text, item, span in zip(own, items, spans)]
+        language = self._language()
+        missing = notes.left_out_spans(original, texts)
+        pieces += [piece(text, notes.suggest_topic(text, language), span, True) for text, span in missing]
+        try:
+            _check_piece_count(len(pieces))  # notes_confirm would refuse them all
+        except ApiError:
+            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            raise
+        proposals.decide(self._conn, str(proposal["id"]), "accepted")
+        return {"pieces": pieces, "left_out": len(missing)}
+
+    @_endpoint()
+    def notes_confirm(self, pieces: Any, source: Any) -> Dict[str, int]:
+        """Append the reviewed pieces to their topics. Sorting the inbox, a piece carries the
+        ``origins`` it was given (edited text keeps them): each origin that is an inbox note of
+        this profile gives the piece its source, and every inbox note named by a confirmed
+        piece leaves the inbox. A note none of whose pieces was confirmed stays. Any other
+        origin is ignored. Every piece is checked before anything is written."""
+        profile_id = self._profile_id()
+        notes.check_source(source)
+        if not isinstance(pieces, list):
+            raise ApiError("bad_request", "pieces must be a list")
+        _check_piece_count(len(pieces))
+        checked = []
+        for piece in pieces:
+            if not isinstance(piece, dict):
+                raise ApiError("bad_request", "Each piece must be an object")
+            topic = piece.get("topic")
+            if topic not in notes.TOPIC_KEYS:
+                raise NotesError("bad_topic", "Unknown topic")
+            origins = piece.get("origins")
+            origins = [o for o in origins if isinstance(o, str)] if isinstance(origins, list) else []
+            checked.append((topic, notes.check_piece(piece.get("text")), origins))
+        inbox = {b["id"]: b for b in notes.read_topic(profile_id, notes.INBOX)["blocks"]}
+        by_topic: Dict[str, List[Any]] = {}
+        used: List[str] = []  # inbox notes named by at least one confirmed piece
+        for topic, text, origins in checked:
+            known = [o for o in origins if o in inbox]
+            used += [o for o in known if o not in used]
+            by_topic.setdefault(topic, []).append((text, inbox[known[0]]["source"] if known else source))
+        added = skipped = 0
+        topics = set()
+        for topic, items in by_topic.items():  # one write per topic file
+            for block in notes.append_many(profile_id, topic, items):
+                if block is None:
+                    skipped += 1
+                else:
+                    added += 1
+                    topics.add(topic)
+        for block_id in used:
+            try:
+                notes.delete_block(profile_id, notes.INBOX, block_id)
+            except NotesError:
+                pass  # already gone
+        if checked:
+            activity.log(
+                self._conn, profile_id, "notes_added", None,
+                {"added": added, "skipped": skipped, "source": source, "topics": sorted(topics)},
+            )
+        return {"added": added, "skipped": skipped}
+
+    @_endpoint()
+    def notes_capture(self, text: Any, source: Any) -> Dict[str, bool]:
+        """Keep what the user typed in a hook, angle, notes or emphasis field (the inbox)."""
+        profile_id = self._profile_id()
+        block = notes.capture(profile_id, text, source)
+        if block is not None:
+            activity.log(
+                self._conn, profile_id, "notes_captured", None,
+                {"source": source, "characters": len(block["text"])},
+            )
+        return {"captured": block is not None}
+
+    @_endpoint()
+    def notes_inbox(self) -> Dict[str, Any]:
+        """The inbox, and the oldest of its notes that fit in one round of sorting."""
+        blocks = notes.read_topic(self._profile_id(), notes.INBOX)["blocks"]
+        chosen: List[Dict[str, str]] = []
+        size = 0
+        for block in blocks:
+            extra = len(block["text"]) + (2 if chosen else 0)
+            if chosen and size + extra > notes.MAX_INPUT:
+                break
+            chosen.append(block)
+            size += extra
+        return {
+            "blocks": blocks,
+            "count": len(blocks),
+            "ids": [b["id"] for b in chosen],
+            "text": "\n\n".join(b["text"] for b in chosen),
+            "more": len(blocks) - len(chosen),
+        }
+
+    @_endpoint()
+    def notes_block_replace(self, key: Any, block_id: Any, text: Any) -> Dict[str, str]:
+        return notes.replace_block(self._profile_id(), key, block_id, text)
+
+    @_endpoint()
+    def notes_block_delete(self, key: Any, block_id: Any) -> None:
+        notes.delete_block(self._profile_id(), key, block_id)
+
+    @_endpoint()
+    def activity_list(self, kind: Any, page: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        if kind is not None and kind not in activity.KINDS:
+            raise ApiError("bad_request", "Unknown kind of event")
+        if type(page) is not int or page < 1:
+            raise ApiError("bad_request", "page must be a whole number from 1")
+        total = activity.count_events(self._conn, profile_id, kind)
+        size = activity.PAGE_SIZE
+        return {
+            "events": activity.list_events(self._conn, profile_id, kind, size, (page - 1) * size),
+            "page": page,
+            "pages": max(1, -(-total // size)),
+            "total": total,
+        }
+
+    @_endpoint()
+    def activity_production(self) -> List[Dict[str, Any]]:
+        return activity.production(self._conn, self._profile_id())
+
+    @_endpoint(locked=False)
+    def activity_reveal(self, event_id: Any) -> None:
+        """Show an exported file in Finder; the path comes from the app's own event."""
+        with db.LOCK:
+            path = activity.export_path(self._conn, self._profile_id(), event_id)
+        if not path or not os.path.isabs(path) or not os.path.isfile(path):
+            raise ApiError("not_found", "This file is no longer there")
+        dialogs.reveal(path)
+
+    @_endpoint()
+    def documents_by_industry(self) -> List[Dict[str, Any]]:
+        """Résumés grouped by industry (case and spaces aside), then those without one."""
+        groups: Dict[str, Dict[str, Any]] = {}
+        for doc in documents.list_all(self._conn, self._profile_id(), "resume"):
+            name = (doc["industry"] or "").strip()
+            group = groups.setdefault(name.casefold(), {"names": set(), "documents": []})
+            if name:
+                group["names"].add(name)
+            group["documents"].append(doc)
+        keys = sorted(k for k in groups if k) + ([""] if "" in groups else [])
+        return [
+            {"industry": sorted(groups[k]["names"])[0] if k else None, "documents": groups[k]["documents"]}
+            for k in keys
+        ]
+
+    def _dialog(self, ask: Callable[[], Optional[str]]) -> str:
+        try:
+            chosen = ask()
+        except dialogs.NoWindow:
+            raise ApiError("no_window", "There is no window to show the dialog in")
+        if not chosen:
+            raise ApiError("cancelled", "Cancelled")
+        return chosen
+
+    @_endpoint(locked=False)
+    def data_export(self) -> Dict[str, Any]:
+        """Save the profile's notes and résumés as one .zip, where the user chooses."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            name = str(profiles.get(self._conn, profile_id)["name"])
+        filename = data_archive.archive_name(name, date.today().strftime("%Y%m%d"))
+        target = Path(self._dialog(lambda: dialogs.save_path(self._window, filename)))
+        if target.suffix.lower() != ".zip":
+            target = target.with_name(target.name + ".zip")
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed while the dialog was open")
+            try:
+                result = data_archive.export_zip(self._conn, profile_id, target)
+            except OSError as exc:
+                raise ApiError("write_failed", "The file could not be written: %s" % exc)
+            activity.log(
+                self._conn, profile_id, "data_exported", None,
+                {"file": target.name, "notes": result["notes"], "documents": result["documents"]},
+            )
+        result["file"] = target.name
+        return result
+
+    @_endpoint(locked=False)
+    def data_import(self) -> Dict[str, Any]:
+        """Add the notes and résumés of a downloaded .zip to this profile."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+        chosen = Path(self._dialog(lambda: dialogs.open_path(self._window)))
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed while the dialog was open")
+            result = data_archive.import_zip(self._conn, profile_id, chosen)
+            activity.log(
+                self._conn, profile_id, "data_imported", None,
+                {
+                    "file": chosen.name,
+                    "notes_added": result["notes_added"],
+                    "documents_added": result["documents_added"],
+                },
+            )
+        result["file"] = chosen.name
+        return result

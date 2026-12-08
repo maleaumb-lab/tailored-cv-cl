@@ -10,6 +10,7 @@ import { createRouter } from './router.js';
 import { renderSettings } from './settings.js';
 import { showSplash } from './splash.js';
 import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from './editor/resume_editor.js';
+import { renderYourData } from './data/your_data.js';
 
 const t = i18n.t;
 
@@ -62,16 +63,22 @@ window.addEventListener('drop', (event) => {
 
 // ---------- views ----------
 
-function renderView(view) {
+// The router hands each view the parameters another view passed to router.go(view, params),
+// for example {documentId} from Your Data's "Open in editor".
+function renderView(view, params) {
   if (view === 'resume_editor') {
     leaveHome();
-    return renderResumeEditor({ state, params: router.params() });
+    return renderResumeEditor({ state, params: params || {} });
   }
   leaveResumeEditor();
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
   leaveHome();
   if (view === 'settings') {
     return renderSettings({ state, setLanguage, setTheme, setSplash, setAi });
+  }
+  // Your Data keeps the route key "history" (the sidebar item it replaced).
+  if (view === 'history') {
+    return renderYourData({ state, go: (target, targetParams) => router.go(target, targetParams) });
   }
   return renderPlaceholder(view);
 }
