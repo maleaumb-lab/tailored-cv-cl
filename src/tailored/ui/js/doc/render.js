@@ -27,11 +27,13 @@
 //   (see the function: replaces, places, moves or removes one section, or the header).
 //
 // layoutPages(sheet) -> {pages}: the sheet must be in the page. Moves each unbreakable block
-//   (.doc-keep: the header; an entry's lead, that is its heading lines with its paragraph or,
-//   without one, its first bullet, plus the section title for a section's first entry; each
-//   other bullet; a whole compact entry) that would cross a page edge to the next page, as
-//   the printed PDF does, sizes the sheet to whole A4 pages and draws the page-break guides.
-//   A page may break between an entry's bullets. Call it after rendering and after edits
+//   (.doc-keep: the header; an entry's lead, that is its heading lines with its paragraph
+//   and, without one or when it is short, its first bullet, plus the section title for a
+//   section's first entry; each other bullet; a whole compact entry) that would cross a page
+//   edge to the next page, as the printed PDF does, sizes the sheet to whole A4 pages and
+//   draws the page-break guides. A page may break between an entry's bullets. A tall block
+//   that would leave much of a page empty breaks between two lines of its paragraph instead
+//   (.doc-flowing, .doc-cut: see findCut). Call it after rendering and after edits
 //   (debounced); it starts over each time.
 // The sheet carries the document's typography (content.style) as custom properties
 //   (typography.applyStyle); updateBlock leaves them, so call applyStyle after a font change.
@@ -219,7 +221,7 @@ function bulletList(items, className = 'doc-bullets') {
 // the values under it), is-labelled (the two columns).
 export const LONG_LABEL = 28; // characters: a longer label wraps badly in the label column
 
-function compactShape(entry) {
+export function compactShape(entry) {
   const hasValue = Boolean(entry.text) || entry.tags.some(Boolean) || entry.bullets.some((b) => Boolean(b.text));
   if (!entry.title) return 'is-untitled';
   if (!hasValue) return 'is-bare';
@@ -238,6 +240,10 @@ export function splitLabel(title) {
   if (!label || !value || Array.from(label).length > SPLIT_LABEL_MAX) return null;
   return [label, title.slice(label.length, title.length - value.length), value];
 }
+
+// An entry paragraph of at most this many characters is a line or two: its first bullet
+// stays with it (a heading and a subtitle never end a page alone).
+export const SHORT_TEXT = 160;
 
 function renderEntry(section, entry, ctx) {
   if (!entry.visible && !ctx.showHidden) return null;
@@ -271,11 +277,12 @@ function renderEntry(section, entry, ctx) {
     return el;
   }
   const linkField = ctx.editable && show('link') ? field('div', 'doc-entry-link', `${base}.link`, 'link', entry.link, ctx, 'doc.field.link') : null;
-  // The lead never breaks: the heading lines travel with the paragraph or, without one, with
-  // the first bullet. The other bullets follow, each its own unit. (An empty paragraph shown
-  // only for editing does not count, so the page breaks match the printed ones.)
+  // The lead never breaks: the heading lines travel with the paragraph and, without one or
+  // when it is only a line or two (SHORT_TEXT), with the first bullet. The other bullets
+  // follow, each its own unit. (An empty paragraph shown only for editing does not count, so
+  // the page breaks match the printed ones.)
   const bullets = bulletItems(entry, base, ctx);
-  const first = entry.text ? [] : bullets.splice(0, 1);
+  const first = entry.text.length > SHORT_TEXT ? [] : bullets.splice(0, 1);
   const lead = h(
     'div',
     { class: 'doc-entry-lead doc-keep' },
@@ -439,11 +446,60 @@ function pagesFilled(bottom, stride, usable) {
   return bottom - page * stride > usable + 1 ? page + 2 : page + 1;
 }
 
+// A tall unit near a page end is not moved whole when that would leave much of the page
+// empty: it breaks between two lines of its paragraph (.doc-entry-text) instead, keeping at
+// least MIN_LINES lines on each side (the heading and section title stay with the first ones).
+const FLOW_MIN_HEIGHT_MM = 30; // shorter units are always moved whole
+const FLOW_MIN_ROOM_MM = 25; // moving the unit would leave at least this much empty
+const MIN_LINES = 2; // the print rule (orphans and widows, doc.css) says the same
+
+// The line boxes of a field: [top, bottom] in unscaled px from `origin`, one per line.
+function lineBoxes(el, origin, scale) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const lines = [];
+  for (const r of range.getClientRects()) {
+    if (!r.width || !r.height) continue;
+    const top = (r.top - origin) / scale;
+    const bottom = (r.bottom - origin) / scale;
+    const line = lines.find((l) => Math.abs(l[0] - top) < 2);
+    if (line) line[1] = Math.max(line[1], bottom);
+    else lines.push([top, bottom]);
+  }
+  return lines.sort((a, b) => a[0] - b[0]);
+}
+
+// Where a unit that crosses the end of the page (`limit`) may break: the paragraph and the
+// first line that goes to the next page, or null when it must move whole.
+function findCut(unit, limit, shift, origin, scale) {
+  for (const el of unit.querySelectorAll('.doc-entry-text')) {
+    const lines = lineBoxes(el, origin, scale).map(([a, b]) => [a + shift, b + shift]);
+    const over = lines.findIndex(([, bottom]) => bottom > limit);
+    if (over < 0) continue; // this paragraph ends on the page
+    // As print does (widows): the last lines go over together, taking one more if needed.
+    const index = Math.min(over, lines.length - MIN_LINES);
+    if (index < MIN_LINES) return null;
+    const fieldTop = (el.getBoundingClientRect().top - origin) / scale + shift;
+    return { el, at: lines[index][0] - fieldTop, lineTop: lines[index][0] };
+  }
+  return null;
+}
+
+function clearCuts(sheet) {
+  for (const el of sheet.querySelectorAll('.doc-cut')) {
+    el.classList.remove('doc-cut');
+    el.style.removeProperty('--doc-cut-at');
+    el.style.removeProperty('--doc-cut-gap');
+  }
+  for (const el of sheet.querySelectorAll('.doc-flowing')) el.classList.remove('doc-flowing');
+}
+
 export function layoutPages(sheet, paper = PAGE) {
   for (const el of sheet.querySelectorAll('[data-pushed]')) {
     el.style.marginTop = '';
     delete el.dataset.pushed;
   }
+  clearCuts(sheet);
   for (const guide of sheet.querySelectorAll('.doc-page-guide')) guide.remove();
   sheet.style.setProperty('--doc-pages', '1');
 
@@ -458,6 +514,7 @@ export function layoutPages(sheet, paper = PAGE) {
   }
 
   const pushes = [];
+  const cuts = [];
   let pages = 1;
   for (const flow of sheet.querySelectorAll('.doc-flow')) {
     let shift = 0;
@@ -465,12 +522,24 @@ export function layoutPages(sheet, paper = PAGE) {
       for (const unit of units) {
         const { top: measured, height } = box.get(unit);
         const top = measured + shift;
-        if (height > usable) {
-          place(Array.from(unit.querySelectorAll('.doc-keep')).filter((el) => keepAncestor(el, flow) === unit));
-          continue;
-        }
         const page = Math.floor(top / stride);
-        if (top + height > page * stride + usable) {
+        const limit = page * stride + usable;
+        if (top + height > limit) {
+          // A unit taller than a page always breaks somewhere: between its lines, or else
+          // between the units inside it.
+          const cut = height > usable || (height > FLOW_MIN_HEIGHT_MM * PX_PER_MM && limit - top > FLOW_MIN_ROOM_MM * PX_PER_MM)
+            ? findCut(unit, limit, shift, origin, scale)
+            : null;
+          if (cut) {
+            const gap = (page + 1) * stride - cut.lineTop;
+            cuts.push([unit, cut.el, cut.at, gap]);
+            shift += gap;
+            continue;
+          }
+          if (height > usable) {
+            place(Array.from(unit.querySelectorAll('.doc-keep')).filter((el) => keepAncestor(el, flow) === unit));
+            continue;
+          }
           const push = (page + 1) * stride - top;
           pushes.push([unit, push]);
           shift += push;
@@ -484,6 +553,15 @@ export function layoutPages(sheet, paper = PAGE) {
   for (const [unit, push] of pushes) {
     unit.style.marginTop = `${push}px`;
     unit.dataset.pushed = '';
+  }
+  // A cut unit may break in print; on screen its paragraph skips the page edge (doc.css).
+  for (const [unit, el, at, gap] of cuts) {
+    for (let node = el; node && node !== unit.parentElement; node = node.parentElement) {
+      if (node.classList.contains('doc-keep')) node.classList.add('doc-flowing');
+    }
+    el.classList.add('doc-cut');
+    el.style.setProperty('--doc-cut-at', `${at}px`);
+    el.style.setProperty('--doc-cut-gap', `${gap}px`);
   }
 
   sheet.style.setProperty('--doc-pages', String(pages));

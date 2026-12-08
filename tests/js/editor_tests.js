@@ -557,10 +557,11 @@ test('page: typing changes the state and re-renders nothing', () => {
 });
 
 for (const tpl of ['classic', 'modern']) {
-  test(`page ${tpl}: an entry's paragraph going from empty to filled and back re-renders its section, so the page breaks match print`, () => {
+  test(`page ${tpl}: an entry's paragraph growing long and short again re-renders its section, so the page breaks match print`, () => {
     const { state, page, field } = setup(tpl);
     // e2 (Experience) has no paragraph: its first bullet travels with the heading in the lead.
     const leadBullets = () => Array.from(page.element.querySelectorAll('[data-id="e2"] .doc-entry-lead .doc-bullet')).map((b) => b.dataset.id);
+    const long = 'A long paragraph about invented export work. '.repeat(5);
     assertEqual(entry(state.get(), 's2', 'e2').text, '');
     assertEqual(leadBullets(), ['b1'], 'no paragraph: the first bullet is in the lead');
     const other = page.element.querySelector('[data-id="s3"]');
@@ -568,17 +569,22 @@ for (const tpl of ['classic', 'modern']) {
     assert(page.focusPath('sections.s2.entries.e2.text'), 'the empty paragraph can be focused');
     let text = field('sections.s2.entries.e2.text');
     assertEqual(document.activeElement, text, 'the paragraph is focused');
+    // A line or two (a subtitle) keeps the first bullet with it: nothing is drawn again.
+    const s2 = page.element.querySelector('[data-id="s2"]');
     typeInto(text, 'A');
     assertEqual(entry(state.get(), 's2', 'e2').text, 'A');
-    assertEqual(leadBullets(), [], 'with a paragraph: no bullet in the lead, as printed');
+    assertEqual(leadBullets(), ['b1'], 'a short paragraph: the first bullet stays in the lead');
+    assert(page.element.querySelector('[data-id="s2"]') === s2, 'a short paragraph re-renders nothing');
+    typeInto(text, long);
+    assertEqual(leadBullets(), [], 'with a long paragraph: no bullet in the lead, as printed');
     assert(page.element.querySelector('[data-id="s3"]') === other, 'other sections untouched');
     text = field('sections.s2.entries.e2.text');
     assertEqual(document.activeElement, text, 'the paragraph keeps the focus after the re-render');
-    assertEqual(text.textContent, 'A');
+    assertEqual(text.textContent, long);
     // More typing changes nothing in the structure: no further re-render.
-    const s2 = page.element.querySelector('[data-id="s2"]');
-    typeInto(text, 'A short paragraph');
-    assert(page.element.querySelector('[data-id="s2"]') === s2, 'typing more re-renders nothing');
+    const again = page.element.querySelector('[data-id="s2"]');
+    typeInto(text, `${long}More.`);
+    assert(page.element.querySelector('[data-id="s2"]') === again, 'typing more re-renders nothing');
     // Emptied again: the first bullet goes back into the lead.
     typeInto(text, '');
     assertEqual(entry(state.get(), 's2', 'e2').text, '');
@@ -587,6 +593,27 @@ for (const tpl of ['classic', 'modern']) {
     page.destroy();
   });
 }
+
+test('page: typing that changes a compact entry\'s shape draws its section again, the label keeping the focus', () => {
+  const { state, page, field } = setup('classic');
+  const shape = () => ['is-untitled', 'is-bare', 'is-long-label', 'is-labelled'].filter((c) => page.element.querySelector('[data-id="e7"]').classList.contains(c));
+  assertEqual(shape(), ['is-labelled']);
+  assert(page.focusPath('sections.s4.entries.e7.title'), 'the label can be focused');
+  let title = field('sections.s4.entries.e7.title');
+  typeInto(title, 'Sales and export development across markets');
+  assertEqual(shape(), ['is-long-label'], 'a long label goes on its own line');
+  title = field('sections.s4.entries.e7.title');
+  assertEqual(document.activeElement, title, 'the label keeps the focus');
+  const s4 = page.element.querySelector('[data-id="s4"]');
+  typeInto(title, 'Sales and export development across all markets');
+  assert(page.element.querySelector('[data-id="s4"]') === s4, 'the same shape re-renders nothing');
+  typeInto(title, '');
+  assertEqual(shape(), ['is-untitled'], 'no label: the values take the line');
+  typeInto(field('sections.s4.entries.e7.title'), 'Sales');
+  assertEqual(shape(), ['is-labelled']);
+  assertEqual(entry(state.get(), 's4', 'e7').title, 'Sales');
+  page.destroy();
+});
 
 test('page: a structural change re-renders only its section; undo puts the old text back', () => {
   const { state, page, field } = setup();

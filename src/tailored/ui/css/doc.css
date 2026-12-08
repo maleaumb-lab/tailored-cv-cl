@@ -83,6 +83,30 @@
   page-break-inside: avoid;
 }
 
+/* A tall unit that render.layoutPages() lets break between two lines of its paragraph rather
+   than leave much of a page empty: it may break in print, at least two lines on each side. */
+.doc-keep.doc-flowing {
+  break-inside: auto;
+  page-break-inside: auto;
+}
+
+.doc-entry-text {
+  orphans: 2;
+  widows: 2;
+}
+
+/* On screen the paragraph's lines skip the page edge as they do in print: a full-width float
+   whose shape covers only the band from the cut line down to the next page's first line. */
+@media screen {
+  .doc-cut::before {
+    content: "";
+    float: left;
+    width: 100%;
+    height: calc(var(--doc-cut-at) + var(--doc-cut-gap));
+    shape-outside: inset(var(--doc-cut-at) 0 0 0);
+  }
+}
+
 .doc-entry-text {
   white-space: pre-line;
 }
