@@ -9,6 +9,8 @@
 //     (data-placeholder, drawn by doc.css); links are not made live (no <a> outside rich text).
 //   - showHidden: hidden sections and entries are rendered, dimmed (class is-hidden);
 //     otherwise they are left out.
+//   When reading (not editable), an entry with no text at all and a section with no entry
+//   left to show are left out too (no title over nothing).
 //   - photoUrl: a data:image/png or data:image/jpeg URL (from Api.document_photo), shown when
 //     header.photo is set. Anything else is ignored.
 // Every text field carries data-path (ids, never indexes; tags use their index:
@@ -245,8 +247,15 @@ export function splitLabel(title) {
 // stays with it (a heading and a subtitle never end a page alone).
 export const SHORT_TEXT = 160;
 
+// An entry with no text at all: left out when reading (kept, with placeholders, when editing).
+function isBlank(entry) {
+  return !['title', 'organisation', 'place', 'start', 'end', 'link', 'text'].some((key) => entry[key])
+    && !entry.tags.some(Boolean) && !entry.bullets.some((b) => Boolean(b.text));
+}
+
 function renderEntry(section, entry, ctx) {
   if (!entry.visible && !ctx.showHidden) return null;
+  if (!ctx.editable && isBlank(entry)) return null;
   const fields = templates.entryFields(section.type);
   const base = `sections.${section.id}.entries.${entry.id}`;
   const has = (key) => (Array.isArray(entry[key]) ? entry[key].length > 0 : Boolean(entry[key]));
@@ -301,6 +310,7 @@ function renderSection(section, ctx) {
   });
   const title = field('h2', 'doc-section-title', `sections.${section.id}.title`, 'title', section.title, ctx, 'doc.field.section_title');
   const entries = section.entries.map((entry) => renderEntry(section, entry, ctx)).filter(Boolean);
+  if (!entries.length && !ctx.editable) return null; // a title over nothing is not printed
   // The title travels with the first entry, never alone at the bottom of a page: inside the
   // entry's lead, or with the whole entry when it is compact (or when there is none). A hidden
   // first entry (drawn dimmed in the editor) takes the wrapper too, so the title is not dimmed.

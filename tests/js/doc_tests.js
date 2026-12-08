@@ -283,8 +283,12 @@ for (const { key } of templates.list()) {
       const sheet = render.renderDocument(content, key, { editable, showHidden: false });
       assertEqual(inline.fromNode(sheet.querySelector('[data-id="b1"]')), long);
       const empty = sheet.querySelector('[data-id="empty1"]');
-      assert(empty, 'empty section rendered');
-      assertEqual(empty.querySelectorAll('.doc-entry').length, 0);
+      if (editable) {
+        assert(empty, 'empty section rendered for editing');
+        assertEqual(empty.querySelectorAll('.doc-entry').length, 0);
+      } else {
+        assertEqual(empty, null, 'no title over nothing when reading');
+      }
       assertEqual(sheet.querySelector('[data-path="sections.only1.entries.ot1.title"]').textContent, 'Only a title');
     }
   });
@@ -425,6 +429,26 @@ test('render: an empty bullet is left out when reading, kept when editing', () =
   assertEqual(read.querySelectorAll('.doc-bullet').length, 19);
   const edit = render.renderDocument(content, 'classic', { editable: true, showHidden: false });
   assertEqual(edit.querySelector('[data-id="b1"]').dataset.path, 'sections.s2.entries.e2.bullets.b1.text');
+});
+
+test('render: a section with nothing to print is left out when reading, kept when editing', () => {
+  const blank = { id: 'bx', visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', tags: ['', ''], bullets: [{ id: 'bb', text: '' }] };
+  for (const { key } of templates.list()) {
+    const content = copy(sample);
+    content.sections.push(
+      { id: 'n1', type: 'skills', title: 'Professional skills', visible: true, entries: [] },
+      { id: 'n2', type: 'custom', title: 'Volunteering', visible: true, entries: [{ ...copy(sample.sections[1].entries[0]), id: 'hx', visible: false }] },
+      { id: 'n3', type: 'summary', title: 'About', visible: true, entries: [{ ...copy(blank), id: 'bz', bullets: [] }] },
+    );
+    content.sections[1].entries.push(copy(blank)); // a blank entry among real ones
+    const read = render.renderDocument(content, key, { editable: false, showHidden: false });
+    for (const id of ['n1', 'n2', 'n3']) assertEqual(read.querySelectorAll(`[data-id="${id}"]`).length, 0, `${key}: ${id} left out`);
+    assertEqual(read.querySelectorAll('[data-id="bx"]').length, 0, `${key}: the blank entry is left out`);
+    assertEqual(counts(read), { sections: 6, entries: 12, bullets: 20 }, key);
+    const edit = render.renderDocument(content, key, { editable: true, showHidden: false });
+    for (const id of ['n1', 'n2', 'n3', 'bx']) assertEqual(edit.querySelectorAll(`[data-id="${id}"]`).length, 1, `${key}: ${id} kept for editing`);
+    assertEqual(render.renderBlock(content, key, { editable: true, showHidden: false }, 'n1').dataset.id, 'n1');
+  }
 });
 
 test('render: unknown template falls back to classic', () => {
