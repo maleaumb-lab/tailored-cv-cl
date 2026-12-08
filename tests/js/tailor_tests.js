@@ -652,4 +652,77 @@ test('the Standard fixture letter prints on one page', async () => {
   box.remove();
 });
 
+test('a document with no company, role or title reads "Untitled document"', async () => {
+  const { docLine, docOptionText, groupedOptions } = await import('/js/doc_folders.js');
+  const bare = { id: 'u1', title: '  ', company: null, role: '', industry: null, language: 'fr', updated_at: '2026-12-01T10:00:00' };
+  assertEqual(docLine(bare), t('docs.untitled'));
+  assertEqual(docOptionText(bare), `${t('docs.untitled')} · FR`);
+  const select = document.createElement('select');
+  select.append(...groupedOptions([bare], 'u1'));
+  assertEqual(select.options[0].textContent, `${t('docs.untitled')} · FR`);
+  await i18n.load('fr');
+  try {
+    assert(t('docs.untitled') !== 'docs.untitled' && !t('docs.untitled').includes('—'), t('docs.untitled'));
+  } finally {
+    await i18n.load('en');
+  }
+});
+
+test('examples of my tone: a folder toggled while filtering stays so as the filter is typed', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const state = { base_letter_id: null, voice_ids: [] };
+  const picker = voicePicker(FILED, state);
+  document.body.append(picker.element);
+  const filter = picker.element.querySelector('.tailor-tone-filter');
+  const type = (value) => {
+    filter.value = value;
+    filter.dispatchEvent(new Event('input'));
+  };
+  const head = (name) => Array.from(picker.element.querySelectorAll('.tailor-folder-head')).find((b) => b.textContent.includes(name));
+  type('a');
+  assertEqual(head('Banking').getAttribute('aria-expanded'), 'true');
+  head('Banking').click(); // closed by hand while filtering
+  type('an');
+  assertEqual(head('Banking').getAttribute('aria-expanded'), 'false', 'still closed on the next keystroke');
+  assertEqual(head('Energy').getAttribute('aria-expanded'), 'true', 'the others still open');
+  type('');
+  type('an');
+  assertEqual(head('Banking').getAttribute('aria-expanded'), 'true', 'a new filter starts afresh');
+  picker.element.remove();
+});
+
+test('a ticked letter stays ticked once its folder is closed or filtered out', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const state = { base_letter_id: null, voice_ids: [] };
+  const picker = voicePicker(FILED, state);
+  document.body.append(picker.element);
+  const box = picker.element.querySelector('#tailor-voice-a6');
+  const energyHead = box.closest('.tailor-folder').querySelector('.tailor-folder-head');
+  energyHead.click();
+  box.checked = true;
+  box.dispatchEvent(new Event('change'));
+  energyHead.click();
+  assertEqual(energyHead.getAttribute('aria-expanded'), 'false');
+  assertEqual(state.voice_ids, ['a6']);
+  const filter = picker.element.querySelector('.tailor-tone-filter');
+  filter.value = 'kestrel';
+  filter.dispatchEvent(new Event('input'));
+  assert(box.closest('.tailor-folder').hidden, 'filtered out');
+  assertEqual(state.voice_ids, ['a6']);
+  assert(box.checked, 'still ticked');
+  assert(picker.element.querySelector('.tailor-tone-summary').textContent.includes('Orbis Energy'), 'and said');
+  picker.element.remove();
+});
+
+test('the letter length words exist in both languages', async () => {
+  for (const lang of ['en', 'fr']) {
+    await i18n.load(lang);
+    for (const key of ['tailor.letter.length_short', 'tailor.letter.length_standard', 'tailor.letter.length_long', 'tailor.letter.length_words']) {
+      assert(t(key) !== key && !t(key).includes('('), `${lang} ${key}: ${t(key)}`);
+    }
+    assert(t('tailor.letter.length_words', { count: 280 }).includes('280'), lang);
+  }
+  await i18n.load('en');
+});
+
 run();

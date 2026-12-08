@@ -26,7 +26,7 @@ import { factLine } from './facts_notice.js';
 import * as logic from './tailor_logic.js';
 import { sentBar } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 import * as render from '../doc/render.js'; // the letter measured as it prints (one page?)
-import { docFolders, docLine, docTooltip, fold, folderName, groupedOptions, langTag, matchesQuery, searchText } from '../doc_folders.js';
+import { docFolders, docLine, docTooltip, fold, folderName, groupedOptions, langTag, matchesFolded, searchText } from '../doc_folders.js';
 
 let current = null; // {cleanup: []}
 
@@ -114,6 +114,7 @@ export function voicePicker(letters, state) {
   const filter = h('input', { type: 'search', class: 'field tailor-tone-filter', placeholder: t('tailor.tone.filter'), 'aria-label': t('tailor.tone.filter'), autocomplete: 'off', spellcheck: 'false' });
   const empty = h('p', { class: 'tailor-hint tailor-tone-empty', role: 'status', text: t('tailor.tone.no_match'), props: { hidden: true } });
   const byId = new Map();
+  let query = ''; // the filter, folded
 
   const sync = () => {
     state.voice_ids = logic.withBase(state.voice_ids, state.base_letter_id);
@@ -154,7 +155,7 @@ export function voicePicker(letters, state) {
 
   const folders = docFolders(letters).map((folder, n) => {
     const listId = `${panelId}-f${n}`;
-    const f = { rows: [], open: false };
+    const f = { rows: [], open: false, filterOpen: null };
     const items = folder.docs.map((d) => {
       byId.set(d.id, d);
       const id = `tailor-voice-${d.id}`;
@@ -187,26 +188,31 @@ export function voicePicker(letters, state) {
     f.head.addEventListener('click', () => {
       const open = f.list.hidden;
       setOpen(f, open);
-      if (!fold(filter.value)) f.open = open; // the state the folder goes back to after a filter
+      // Without a filter: the state the folder goes back to after one. While filtering: kept
+      // for the next keystrokes of the same filter.
+      if (query) f.filterOpen = open;
+      else f.open = open;
     });
     folderParts.push(f);
     return f.li;
   });
 
   // Filtering: only the matching letters and their folders, opened; cleared: as before.
+  // A folder opened or closed by hand while filtering stays so until the filter is cleared.
   filter.addEventListener('input', () => {
-    const q = filter.value;
+    query = fold(filter.value); // folded once per keystroke
     let any = false;
     for (const f of folderParts) {
       let shown = 0;
       for (const row of f.rows) {
-        const match = matchesQuery(row.doc, q, row.text);
+        const match = matchesFolded(row.text, query);
         row.item.hidden = !match;
         if (match) shown += 1;
       }
       f.li.hidden = !shown;
       any = any || shown > 0;
-      setOpen(f, fold(q) ? shown > 0 : f.open);
+      if (!query) f.filterOpen = null;
+      setOpen(f, query ? shown > 0 && f.filterOpen !== false : f.open);
     }
     empty.hidden = any;
   });
@@ -652,10 +658,13 @@ export function renderTailor(ctx) {
     hook.addEventListener('input', () => {
       L.hook = hook.value;
     });
-    const lengths = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('tailor.letter.length') },
+    const lengths = h('div', { class: 'segmented tailor-length', role: 'radiogroup', 'aria-label': t('tailor.letter.length') },
       ...Object.keys(logic.LENGTHS).flatMap((code) => [
         h('input', { type: 'radio', name: 'tailor-length', id: `tailor-length-${code}`, value: code, props: { checked: L.length === code } }),
-        h('label', { for: `tailor-length-${code}`, text: t(`tailor.letter.length_${code}`) }),
+        // the name, and its length in small under it (one line each, in English and French)
+        h('label', { for: `tailor-length-${code}` },
+          h('span', { class: 'tailor-length-name', text: t(`tailor.letter.length_${code}`) }),
+          h('span', { class: 'tailor-length-words', text: t('tailor.letter.length_words', { count: logic.LENGTHS[code] }) })),
       ]));
     lengths.addEventListener('change', (event) => {
       L.length = event.target.value;

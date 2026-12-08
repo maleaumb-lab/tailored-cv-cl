@@ -450,3 +450,15 @@
 .tailor-voice-base[hidden] { display: none; }
 .tailor-voice.is-base { cursor: default; }
 .tailor-voice.is-base .tailor-voice-name { color: var(--ink-3); }
+
+/* The letter's length: the name, and "about 280 words" small under it, so each option keeps
+   to its own short lines in English and French. */
+.tailor-length label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 14px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.tailor-length-words { font-size: var(--fs-sm); font-weight: 400; color: var(--ink-3); }

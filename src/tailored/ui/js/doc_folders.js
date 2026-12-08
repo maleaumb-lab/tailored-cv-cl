@@ -38,12 +38,12 @@ export function folderName(folder) {
   return folder.other ? t('docs.folder_other') : folder.name;
 }
 
-// "Company — Role", or the one of them given, or the title.
+// "Company — Role", or the one of them given, or the title, or "Untitled document".
 export function docLine(doc) {
   const company = clean(doc.company);
   const role = clean(doc.role);
   if (company && role) return t('docs.company_role', { company, role });
-  return company || role || clean(doc.title);
+  return company || role || clean(doc.title) || t('docs.untitled');
 }
 
 export function langTag(doc) {
@@ -65,9 +65,14 @@ export function searchText(doc) {
   return fold([doc.company, doc.role, doc.title, doc.industry].filter(Boolean).join(' '));
 }
 
-export function matchesQuery(doc, query, text = null) {
-  const q = fold(query);
-  return !q || (text == null ? searchText(doc) : text).includes(q);
+export function matchesQuery(doc, query) {
+  return matchesFolded(searchText(doc), fold(query));
+}
+
+// The same with the text and the query already folded (the filter folds the query once per
+// keystroke and each letter's text once).
+export function matchesFolded(text, foldedQuery) {
+  return !foldedQuery || text.includes(foldedQuery);
 }
 
 // The <option>s of a document select, in <optgroup>s by folder (none when there is only one

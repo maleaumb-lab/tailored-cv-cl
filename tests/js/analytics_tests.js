@@ -455,4 +455,37 @@ test('the date sent placeholder is in the language of the app', async () => {
   await i18n.load('en');
 });
 
+test('the form\'s document selects are grouped by industry and keep a removed document', async () => {
+  handlers.application_suggestions = () => okEnv({ companies: [], roles: [], industries: [] });
+  const docs = {
+    resume: [
+      { id: 'r2', title: 'CV energy', company: 'Orbis Invented', role: 'Analyst', industry: 'Energy', language: 'en', updated_at: '2026-12-05T10:00:00' },
+      { id: 'r1', title: '', company: null, role: null, industry: 'Banking', language: 'en', updated_at: '2026-12-01T10:00:00' },
+    ],
+    letter: [{ id: 'l1', title: 'Letter', company: 'Orbis Invented', role: 'Analyst', industry: 'Energy', language: 'en', updated_at: '2026-12-05T10:00:00' }],
+  };
+  handlers.documents_list = (kind) => okEnv(docs[kind]);
+  await openApplicationForm({ application: { id: 'a1', company: 'Orbis Invented', role: 'Analyst', status: 'sent', sent_on: '2026-12-01', resume: { id: 'gone' }, letter: { id: 'l1' } } });
+  const resume = await (async () => {
+    for (let i = 0; i < 50; i += 1) {
+      const el = document.querySelector('#app-resume');
+      if (el) return el;
+      await settle();
+    }
+    return null;
+  })();
+  assert(resume, 'the résumé select');
+  assertEqual(Array.from(resume.querySelectorAll('optgroup')).map((g) => g.label), ['Banking', 'Energy']);
+  assertEqual(resume.value, 'gone');
+  assertEqual(resume.selectedOptions[0].textContent, t('analytics.table.removed'));
+  assert(Array.from(resume.options).some((o) => o.textContent === `${t('docs.untitled')} · EN`), 'an untitled résumé is named');
+  const letter = document.querySelector('#app-letter');
+  assertEqual(letter.value, 'l1');
+  assertEqual(letter.querySelectorAll('optgroup').length, 0, 'one folder: no group');
+  document.querySelector('.app-form-dialog .dialog-head .icon-btn').click();
+  await settle();
+  delete handlers.application_suggestions;
+  delete handlers.documents_list;
+});
+
 run();
