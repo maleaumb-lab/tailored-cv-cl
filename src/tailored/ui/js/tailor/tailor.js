@@ -98,6 +98,7 @@ export function resultView(record, { onOpen }) {
   const dropped = Array.isArray(summary.dropped) ? summary.dropped : [];
   const restored = Array.isArray(summary.restored_hidden) ? summary.restored_hidden : [];
   const changes = Array.isArray(summary.changes) ? summary.changes : [];
+  const repairs = Array.isArray(summary.repair_notes) ? summary.repair_notes : [];
   const ad = logic.adTitle(record.job_ad);
 
   const open = h('button', { type: 'button', class: 'btn btn-primary tailor-open' }, icon('resume'), h('span', { text: t('tailor.result.open') }));
@@ -157,6 +158,7 @@ export function resultView(record, { onOpen }) {
     ...removed.map((r) => h('li', { text: [r.text, r.where].filter(Boolean).join(' · ') })),
     ...restored.map((r) => h('li', { text: t('tailor.result.restored_line', { title: r.title || '' }) })),
     ...dropped.filter((d) => d.text).map((d) => h('li', { text: t('tailor.result.dropped_line', { text: d.text }) })),
+    ...repairs.map((note) => h('li', { text: t('tailor.result.repair_line', { text: String(note) }) })),
   ];
   if (leftOut.length) {
     parts.push(h('details', { class: 'tailor-details' },

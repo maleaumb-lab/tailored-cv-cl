@@ -256,6 +256,13 @@ export function installTailorMock(api, env) {
               });
             }
           }
+          // a placeholder the AI changed (tailoring.restore_contacts): also a fact to check
+          for (const m of b.text.matchAll(/\[\s*(?:e-?mail|phone|tel|link|lien|url)[^\]]{0,6}\](?!\()/gi)) {
+            checks.push({
+              path: `sections.${section.id}.entries.${entry.id}.bullets.${b.id}.text`, text: m[0], kind: 'placeholder',
+              snippet: b.text, where: where(tailored, `sections.${section.id}.entries.${entry.id}`),
+            });
+          }
         }
       }
     }
@@ -282,7 +289,16 @@ export function installTailorMock(api, env) {
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(summary);
       const open = db.tailorings.filter((x) => x.profile_id === db.active && x.status !== 'done')
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(record);
-      return ok({ documents, topics: TOPICS.map((key) => ({ key, blocks: counts[key] || 0 })), open });
+      const jobAds = db.jobAds.filter((a) => a.profile_id === db.active).reverse().map((a) => publicAd(a, false));
+      return ok({ documents, topics: TOPICS.map((key) => ({ key, blocks: counts[key] || 0 })), open, job_ads: jobAds });
+    },
+    job_ad_delete(id) {
+      if (needProfile()) return needProfile();
+      const ad = ownAd(id);
+      if (!ad) return fail('not_found');
+      db.jobAds = db.jobAds.filter((a) => a !== ad);
+      db.tailorings = db.tailorings.filter((x) => x.job_ad_id !== id);
+      return ok(null);
     },
     tailoring_start(jobAdId, baseId, inputs) {
       if (needProfile()) return needProfile();
@@ -350,9 +366,10 @@ export function installTailorMock(api, env) {
         { category: 'specific', company: ad.company, role: ad.role, industry: ad.industry });
       Object.assign(x, {
         status: 'done', result_document_id: doc.id, gaps: (answer.gaps || []).slice(0, 12), checks: checksOf(x.base, result.content),
-        summary: { stats: result.stats, removed: result.removed, dropped: [], restored_hidden: [], kept_fields: [], shown: [], placeholders: [], changes: (answer.changes || []).slice(0, 20) },
+        summary: { stats: result.stats, removed: result.removed, dropped: [], restored_hidden: [], kept_fields: [], shown: [], changes: (answer.changes || []).slice(0, 20) },
         error: null, updated_at: now(),
       });
+      x.summary.placeholders = x.checks.filter((c) => c.kind === 'placeholder').map((c) => ({ path: c.path, text: c.text }));
       proposal.status = 'accepted';
       if (env.log) env.log(db.active, 'resume_tailored', doc.id, { title, company: ad.company, checks: x.checks.length });
       return ok(record(x));
@@ -416,8 +433,15 @@ export function installTailorMock(api, env) {
   };
 
   // For checks driven from DevTools or a script: the answer to paste for the open tailoring.
-  window.tailoredMockTailorAnswer = () => {
+  // {placeholder: true} also changes a placeholder, as an AI might ("[E-MAIL 2]").
+  window.tailoredMockTailorAnswer = (options = {}) => {
     const x = db.tailorings.filter((r) => r.profile_id === db.active && r.base).slice(-1)[0];
-    return x ? `Here is the tailored résumé.\n\`\`\`json\n${JSON.stringify(cannedAnswer(x.base), null, 2)}\n\`\`\`` : '';
+    if (!x) return '';
+    const answer = cannedAnswer(x.base);
+    if (options.placeholder) {
+      const e2 = answer.resume.sections.flatMap((s) => s.entries).find((e) => e.id === 'e2');
+      if (e2 && e2.bullets && e2.bullets[0]) e2.bullets[0].text += ' References on request: [E-MAIL 2].';
+    }
+    return `Here is the tailored résumé.\n\`\`\`json\n${JSON.stringify(answer, null, 2)}\n\`\`\``;
   };
 }

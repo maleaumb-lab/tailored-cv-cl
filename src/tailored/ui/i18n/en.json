@@ -733,5 +733,12 @@
   "tailor.facts.go": "Go to",
   "tailor.facts.quoted": "“{text}”",
 
-  "ai.paste.size_long": "This request is about {size} characters long. If the chat refuses it, shorten the ad in the first step and try again."
+  "ai.paste.size_long": "This request is about {size} characters long. If the chat refuses it, shorten the ad in the first step and try again.",
+
+  "tailor.check.kind.placeholder": "changed contact placeholder: put your contact detail back",
+  "tailor.result.repair_line": "Fixed in the answer: {text}",
+  "tailor.ads.title": "Saved job ads ({count})",
+  "tailor.ads.hint": "Removing an ad also removes its tailorings. The résumés made from it stay.",
+  "tailor.ads.remove": "Remove",
+  "tailor.ads.remove_named": "Remove the job ad {name}"
 }

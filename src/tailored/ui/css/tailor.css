@@ -136,6 +136,18 @@
 .tailor-open-status { font-size: var(--fs-sm); color: var(--ink-2); }
 .tailor-open-status.is-failed { color: var(--error-ink); }
 
+/* the saved job ads, folded */
+.tailor-ads > summary {
+  margin: 0 0 8px 4px;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--ink-2);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+.tailor-ads > .tailor-hint { margin: 0 0 8px 4px; }
+
 /* ---------- the screen ---------- */
 
 .view-tailor .view-head { margin-bottom: 18px; }

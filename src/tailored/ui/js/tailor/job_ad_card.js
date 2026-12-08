@@ -7,7 +7,7 @@
 
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
-import { errorText, t } from '../i18n.js';
+import { errorText, language, t } from '../i18n.js';
 import { adErrorKey, adTitle, LIMITS, precheckFile } from './tailor_logic.js';
 
 function carriesFiles(event) {
@@ -159,7 +159,7 @@ function openList(records, { go, onChange }) {
     const name = adTitle(record.job_ad) || t('tailor.open.untitled');
     const item = h(
       'li',
-      { class: 'tailor-open-row' },
+      { class: 'tailor-open-row', dataset: { ad: record.job_ad_id } },
       h(
         'span',
         { class: 'tailor-open-text' },
@@ -186,6 +186,57 @@ function openList(records, { go, onChange }) {
   }
   list.append(...records.map(row));
   return list;
+}
+
+// ---------- the saved job ads (folded): Remove takes the ad and its tailorings away ----------
+
+function dayText(iso) {
+  const date = new Date(String(iso || '').replace(/(\.\d{3})\d+/, '$1'));
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    return date.toLocaleDateString(language(), { day: 'numeric', month: 'short', year: 'numeric' });
+  } catch (ignored) {
+    return date.toDateString();
+  }
+}
+
+// ads: job_ads_list rows; remove(id) -> Promise. Returns the block, or null when there is none.
+export function jobAdsList(ads, { remove }) {
+  if (!Array.isArray(ads) || !ads.length) return null;
+  const summaryText = h('summary', { text: t('tailor.ads.title', { count: ads.length }) });
+  const list = h('ul', { class: 'tailor-open-list tailor-ad-list' });
+  const block = h('details', { class: 'tailor-ads' }, summaryText, h('p', { class: 'tailor-hint', text: t('tailor.ads.hint') }), list);
+  for (const ad of ads) {
+    const name = adTitle(ad) || t('tailor.open.untitled');
+    const error = h('span', { class: 'field-error', role: 'alert' });
+    const button = h('button', { type: 'button', class: 'btn btn-quiet tailor-ad-remove', text: t('tailor.ads.remove'),
+      'aria-label': t('tailor.ads.remove_named', { name }) });
+    const row = h('li', { class: 'tailor-open-row tailor-ad-row' },
+      h('span', { class: 'tailor-open-text' },
+        h('span', { class: 'tailor-open-name', text: name, title: name }),
+        h('span', { class: 'tailor-open-status', text: dayText(ad.created_at) }),
+        error),
+      button);
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      error.textContent = '';
+      try {
+        await remove(ad.id);
+      } catch (exc) {
+        if (!exc || exc.code !== 'not_found') {
+          error.textContent = errorText(exc);
+          button.disabled = false;
+          return;
+        }
+      }
+      row.remove();
+      const left = list.children.length;
+      if (!left) block.remove();
+      else summaryText.textContent = t('tailor.ads.title', { count: left });
+    });
+    list.append(row);
+  }
+  return block;
 }
 
 // ---------- the card ----------
@@ -222,7 +273,7 @@ export function jobAdCard(ctx) {
     return h('div', { class: 'tailor-noai' }, h('p', { text: t('tailor.card.no_ai') }), use, error);
   }
 
-  function card(open) {
+  function card(open, jobAds) {
     const input = adInput({ onAdded: (ad) => ctx.go('tailor', { jobAdId: ad.id, cut: Boolean(ad.cut) }) });
     const section = h(
       'section',
@@ -248,6 +299,18 @@ export function jobAdCard(ctx) {
       block.append(list);
       parts.push(block);
     }
+    const ads = jobAdsList(jobAds, {
+      remove: async (id) => {
+        await call('job_ad_delete', id);
+        // its tailorings went with it
+        for (const row of Array.from(holder.querySelectorAll('.tailor-open .tailor-open-row'))) {
+          if (row.dataset.ad === id) row.remove();
+        }
+        const openBlock = holder.querySelector('.tailor-open');
+        if (openBlock && !openBlock.querySelector('.tailor-open-row')) openBlock.remove();
+      },
+    });
+    if (ads) parts.push(ads);
     holder.replaceChildren(...parts);
   }
 
@@ -262,7 +325,7 @@ export function jobAdCard(ctx) {
     }
     holder.removeAttribute('aria-busy');
     if (!choices.documents.length) noResume();
-    else card(choices.open || []);
+    else card(choices.open || [], choices.job_ads || []);
   }
 
   load();

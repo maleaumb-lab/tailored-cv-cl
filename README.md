@@ -8,10 +8,13 @@
 > - write a résumé in the **Résumé Editor**, directly on the page, in two templates (Classic and Modern), go back
 >   to any saved version, and **Download PDF**;
 > - keep notes about your experience in **Your Data**, see your résumés by industry, the history of what you made
->   and the app's log, and download all your data or import it into another profile.
+>   and the app's log, and download all your data or import it into another profile;
+> - **tailor a résumé to a job ad**: paste the ad or bring it as a file on Home, choose your angle, and get a new
+>   résumé (yours stays as it is) with the facts to check and what the ad asks for that your résumé does not show.
+>   Your contact details are never sent to the AI.
 >
-> Still to come: tailoring a résumé and a cover letter to a job ad, the cover letter editor, turning a file you
-> bring in into a document you can edit, and the analytics.
+> Still to come: the cover letter editor, fonts per part of the document, turning a file you bring in into a
+> document you can edit, and the analytics.
 >
 > **Aperçu.** Cette version permet de :
 >
@@ -22,10 +25,13 @@
 > - rédiger un CV dans l'**Éditeur de CV**, directement sur la page, avec deux modèles (Classique et Moderne),
 >   revenir à une version enregistrée, et **Télécharger le PDF** ;
 > - noter vos expériences dans **Vos données**, voir vos CV par secteur, l'historique de ce que vous avez produit
->   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil.
+>   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil ;
+> - **adapter un CV à une annonce** : collez l'annonce ou apportez-la en fichier sur l'Accueil, choisissez votre
+>   angle, et obtenez un nouveau CV (le vôtre reste tel quel) avec les faits à vérifier et ce que l'annonce demande
+>   et que votre CV ne montre pas. Vos coordonnées ne sont jamais envoyées à l'IA.
 >
-> À venir : l'adaptation d'un CV et d'une lettre de motivation à une offre d'emploi, l'éditeur de lettre, la
-> transformation d'un fichier apporté en document modifiable, et les statistiques.
+> À venir : l'éditeur de lettre, les polices par partie du document, la transformation d'un fichier apporté en
+> document modifiable, et les statistiques.
 
 English first, then [français](#français).
 

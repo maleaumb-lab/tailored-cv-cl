@@ -8,4 +8,4 @@ def test_tailor_js_tests_pass():
     summary = run_js_page("tailor_tests.html")
     failures = ["%s: %s" % (r["name"], r.get("error", "")) for r in summary["results"] if not r["ok"]]
     assert failures == []
-    assert summary["passed"] >= 13
+    assert summary["passed"] >= 15

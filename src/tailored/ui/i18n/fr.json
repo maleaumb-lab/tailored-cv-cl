@@ -733,5 +733,12 @@
   "tailor.facts.go": "Y aller",
   "tailor.facts.quoted": "« {text} »",
 
-  "ai.paste.size_long": "Cette demande fait environ {size} caractères. Si la conversation la refuse, raccourcissez l'annonce à la première étape et recommencez."
+  "ai.paste.size_long": "Cette demande fait environ {size} caractères. Si la conversation la refuse, raccourcissez l'annonce à la première étape et recommencez.",
+
+  "tailor.check.kind.placeholder": "repère de coordonnées modifié : remettez votre coordonnée",
+  "tailor.result.repair_line": "Corrigé dans la réponse : {text}",
+  "tailor.ads.title": "Annonces enregistrées ({count})",
+  "tailor.ads.hint": "Retirer une annonce retire aussi ses adaptations. Les CV faits à partir d'elle restent.",
+  "tailor.ads.remove": "Retirer",
+  "tailor.ads.remove_named": "Retirer l'annonce {name}"
 }

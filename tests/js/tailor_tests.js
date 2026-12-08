@@ -4,6 +4,7 @@ import { test, assert, assertEqual, run } from './harness.js';
 import * as logic from '/js/tailor/tailor_logic.js';
 import { resultView } from '/js/tailor/tailor.js';
 import { factsNotice } from '/js/tailor/facts_notice.js';
+import { jobAdsList } from '/js/tailor/job_ad_card.js';
 import * as i18n from '/js/i18n.js';
 
 await i18n.load('en');
@@ -191,6 +192,44 @@ test('the facts notice lists each fact with a Go to button, and can be dismissed
   assert(dismissed, 'dismissed');
   assertEqual(factsNotice({ ...RECORD, checks: [] }, { onGo() {}, onDismiss() {} }), null);
   assertEqual(factsNotice(null, { onGo() {}, onDismiss() {} }), null);
+});
+
+// ---------- fix round 1 ----------
+
+test('a changed placeholder is a fact to check in the result and the editor notice', () => {
+  const record = {
+    ...RECORD,
+    checks: [{ path: 'sections.s2.entries.e2.bullets.b1.text', text: '[EMAIL 3]', kind: 'placeholder', snippet: 'Write to [EMAIL 3].', where: 'Experience · International Sales Manager' }],
+    summary: { ...RECORD.summary, repair_notes: ['Truncated 1 text(s) that were over the limit'] },
+  };
+  assert(logic.CHECK_KINDS.includes('placeholder'), 'kind known');
+  const view = resultView(record, { onOpen() {} });
+  const fact = view.querySelector('.tailor-check-fact').textContent;
+  assert(fact.includes('[EMAIL 3]') && fact.includes(t('tailor.check.kind.placeholder')), fact);
+  assert(view.textContent.includes('Truncated 1 text(s) that were over the limit'), 'repair note shown');
+  const went = [];
+  const notice = factsNotice(record, { onGo: (p) => went.push(p), onDismiss() {} });
+  assert(notice.textContent.includes('[EMAIL 3]'), 'in the editor notice');
+  notice.querySelector('.tailor-facts-go').click();
+  assertEqual(went, ['sections.s2.entries.e2.bullets.b1.text']);
+});
+
+test('the saved job ads list removes an ad', async () => {
+  const removed = [];
+  const ads = [
+    { id: 'a1', company: 'Calvane Pumps', role: 'Export Sales Manager', created_at: '2026-12-08T10:00:00' },
+    { id: 'a2', company: null, role: null, source_name: 'ad.pdf', created_at: '2026-12-07T10:00:00' },
+  ];
+  const block = jobAdsList(ads, { remove: async (id) => { removed.push(id); } });
+  document.body.append(block);
+  assertEqual(block.querySelectorAll('.tailor-ad-row').length, 2);
+  assert(block.textContent.includes('Calvane Pumps · Export Sales Manager') && block.textContent.includes('ad.pdf'));
+  block.querySelector('.tailor-ad-row .tailor-ad-remove').click();
+  await new Promise((r) => setTimeout(r, 0));
+  assertEqual(removed, ['a1']);
+  assertEqual(block.querySelectorAll('.tailor-ad-row').length, 1);
+  block.remove();
+  assertEqual(jobAdsList([], { remove: async () => {} }), null);
 });
 
 run();

@@ -55,7 +55,7 @@ def test_keys_built_at_run_time_exist(strings):
     families = {
         "tailor.result.%s_one": ("rewritten", "reordered", "removed", "hidden", "shown", "tags"),
         "tailor.result.%s_many": ("rewritten", "reordered", "removed", "hidden", "shown", "tags"),
-        "tailor.check.kind.%s": ("number", "year", "name", "fact", "language"),
+        "tailor.check.kind.%s": ("number", "year", "name", "fact", "language", "placeholder"),
         "tailor.lang.%s": ("en", "fr"),
         "tailor.step.%s": ("1", "2", "3"),
         "tailor.topic.%s": (
