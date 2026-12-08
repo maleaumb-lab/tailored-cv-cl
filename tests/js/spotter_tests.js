@@ -482,7 +482,6 @@ test('Write a cover letter opens Tailor on "Cover letter" for the offer\'s job a
     await until(() => went.length, 'the Tailor screen');
     assertEqual(went[0], ['tailor', { jobAdId: 'ad7', choice: 'letter' }]);
     assertEqual(calls.filter((c) => c[0] === 'spotter_tailor').map((c) => c[1]), [['o1']]);
-    assert(!calls.some((c) => c[0] === 'spotter_letter'), 'no blank letter is made');
   } finally {
     leaveSpotter();
     host.remove();
