@@ -931,6 +931,10 @@ for (const { key } of templates.list()) {
       sheet = render.renderDocument(content, key, opts);
       assertEqual(slotOf(sheet), null, JSON.stringify(opts));
     }
+    content.header.photo_visible = false; // left by a photo dropped on import: means nothing
+    sheet = render.renderDocument(content, key, { editable: true, showHidden: true, photoSlot: true });
+    assert(slotOf(sheet), 'no photo and photo_visible false: the slot still shows');
+    delete content.header.photo_visible;
     content.header.photo = 'photo-abc.png';
     sheet = render.renderDocument(content, key, { editable: true, showHidden: true, photoSlot: true, photoUrl: PNG_URL });
     assertEqual(slotOf(sheet), null, 'a photo: no slot');

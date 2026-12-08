@@ -262,6 +262,7 @@ def test_bad_documents_are_skipped(conn, tmp_path):
     pid = _profile(conn)
     good = sample()
     good["header"]["photo"] = "me.jpg"  # no such photo in this profile
+    good["header"]["photo_visible"] = False  # a hidden one: nothing left to hide once dropped
     path = _zip(
         tmp_path / "docs.zip",
         [
@@ -282,7 +283,8 @@ def test_bad_documents_are_skipped(conn, tmp_path):
     ]
     (doc,) = documents.list_all(conn, pid, "resume")
     assert doc["title"] == "good"
-    assert documents.get(conn, pid, doc["id"])["content"]["header"]["photo"] is None
+    header = documents.get(conn, pid, doc["id"])["content"]["header"]
+    assert header["photo"] is None and "photo_visible" not in header  # the editor's slot shows
 
 
 def test_manifest_document_meta_is_checked(conn, tmp_path):

@@ -515,7 +515,7 @@ def _fix_header(fx: _Fixer, raw: Any) -> Dict[str, Any]:
         fx.notes.add("defaulted")
         photo = None
     header["photo"] = photo
-    if "photo_visible" in raw:
+    if "photo_visible" in raw and photo is not None:  # without a photo there is nothing to hide
         if isinstance(raw["photo_visible"], bool):
             header["photo_visible"] = raw["photo_visible"]
         else:

@@ -422,6 +422,7 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
             photo = content["header"].get("photo")
             if photo and not (photos / photo).is_file():
                 content["header"]["photo"] = None
+                content["header"].pop("photo_visible", None)  # nothing left to show or hide
                 warnings.append({"code": "photo_dropped", "name": name})
         meta = _document_meta(described.get(rel), stem, "Imported letter" if kind == "letter" else "Imported résumé")
         key = (kind, meta["title"], _canonical(content))

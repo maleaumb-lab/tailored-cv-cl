@@ -1356,8 +1356,7 @@
   transform: translateY(-50%);
 }
 
-/* Banner: inside the band's padding. Compact: at the top, as its photo. Ledger draws its photo
-   left of the name; the slot keeps to the right, where it covers nothing. */
+/* Banner: inside the band's padding. Compact: at the top, as its photo. */
 .doc-tpl-banner .doc-photo-slot-box {
   right: 6mm;
 }
@@ -1369,7 +1368,7 @@
 
 /* Modern and Contrast put the photo at the top of the side column, above the contacts: a slot
    there would cover them, so it is a small "Add photo" tab just above the column instead (in
-   the page's top margin). */
+   the page's top margin; Modern: inside the column's top padding). */
 .doc-tpl-modern .doc-side-head .doc-photo-slot-box,
 .doc-tpl-contrast .doc-side-head .doc-photo-slot-box {
   top: auto;
@@ -1382,7 +1381,19 @@
   transform: none;
 }
 
-.doc-sheet .doc-side-head .doc-photo-frame.doc-photo-slot {
+/* Ledger draws its photo left of the name, where a slot would cover it: a small tab just
+   above the name's left edge instead (in the page's top margin). */
+.doc-tpl-ledger .doc-photo-slot-box {
+  top: auto;
+  right: auto;
+  bottom: 100%;
+  left: 0;
+  padding-bottom: 2mm;
+  transform: none;
+}
+
+.doc-sheet .doc-side-head .doc-photo-frame.doc-photo-slot,
+.doc-sheet.doc-tpl-ledger .doc-photo-frame.doc-photo-slot {
   width: auto;
   height: 6.5mm;
   padding: 0 1.5mm;

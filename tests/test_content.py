@@ -366,6 +366,7 @@ def test_repair_keeps_valid_photo_and_blanks_unsafe_one():
 
 def test_photo_visible_is_optional_and_a_yes_or_no():
     doc = sample()
+    doc["header"]["photo"] = "photo-1.png"
     assert "photo_visible" not in doc["header"]  # an older document: valid, photo shown
     assert content.validate(doc) == []
     for value in (True, False):
@@ -379,6 +380,16 @@ def test_photo_visible_is_optional_and_a_yes_or_no():
         fixed, notes = content.repair(clone(doc))
         assert "photo_visible" not in fixed["header"] and notes  # dropped: shown, as without it
         assert content.validate(fixed) == []
+
+
+def test_repair_drops_photo_visible_without_a_photo():
+    # (A photo dropped on import, data_archive: the empty slot must show in the editor.)
+    doc = sample()
+    doc["header"]["photo"] = None
+    doc["header"]["photo_visible"] = False
+    assert content.validate(doc) == []
+    fixed, notes = content.repair(clone(doc))
+    assert "photo_visible" not in fixed["header"] and notes == []  # nothing to tell: nothing lost
 
 
 def test_repair_leaves_an_older_header_without_photo_visible():

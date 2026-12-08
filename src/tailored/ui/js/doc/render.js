@@ -106,12 +106,12 @@ export function nameField(name, ctx, path = 'header.name') {
 }
 
 // The photo where the template puts it; none when header.photo_visible is false (the photo is
-// kept, off the page). With no photo, an editable sheet asked for a photoSlot gets an empty
+// kept, off the page; with no photo the field means nothing and the slot shows). With no photo, an editable sheet asked for a photoSlot gets an empty
 // slot there instead: out of the flow (doc.css), so it never moves a page break, and never
 // printed.
 function photo(content, ctx) {
   const header = content.header;
-  if (header.photo_visible === false) return null;
+  if (header.photo && header.photo_visible === false) return null; // (without a photo it means nothing)
   if (header.photo && typeof ctx.photoUrl === 'string' && PHOTO_URL.test(ctx.photoUrl)) {
     return h('div', { class: 'doc-photo-frame' }, h('img', { class: 'doc-photo', src: ctx.photoUrl, alt: '' }));
   }

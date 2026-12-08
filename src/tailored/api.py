@@ -818,7 +818,7 @@ class Api:
         return profile_id
 
     def _photo_stored(self, profile_id: str, path: Path) -> Dict[str, str]:
-        """Copy (or convert) the image into the photos folder: {name, data_url}."""
+        """A clean copy of the image in the photos folder (doc_export.store_photo): {name, data_url}."""
         try:
             name = doc_export.store_photo(profile_id, path)
             return {"name": name, "data_url": doc_export.photo_data_url(profile_id, name)}

@@ -62,7 +62,9 @@ async function loadPhoto(s, view) {
     photoCache(s)[name] = data.data_url;
     if (s.photoName === name) s.photoUrl = data.data_url;
   } catch (ignored) {
-    s.photoUrl = null; // no photo on the page; the panel says the document names one
+    // No photo on the page; the panel says the document names one. (Unless another photo was
+    // chosen meanwhile: that one stays.)
+    if (s.photoName === name) s.photoUrl = null;
   }
   view.photoChanged();
 }
