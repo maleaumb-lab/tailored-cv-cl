@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 import sqlite3
 import threading
 from pathlib import Path
@@ -40,6 +39,31 @@ def _split_statements(sql: str):
         yield buf
 
 
+def _backup_path(db_file: Path, version: int) -> Path:
+    """``app.db.bak-<version>``; when that exists (an earlier attempt failed), the next free
+    ``app.db.bak-<version>-<n>``, so the first backup is never overwritten."""
+    path = db_file.with_name("%s.bak-%d" % (db_file.name, version))
+    n = 2
+    while path.exists():
+        path = db_file.with_name("%s.bak-%d-%d" % (db_file.name, version, n))
+        n += 1
+    return path
+
+
+def _backup(conn: sqlite3.Connection, db_file: Path, version: int) -> Path:
+    """A consistent copy through SQLite's backup API: it includes what is still in the WAL,
+    even when another connection's read snapshot blocks a checkpoint."""
+    target = _backup_path(db_file, version)
+    partial = target.with_name(target.name + ".partial")
+    out = sqlite3.connect(str(partial))
+    try:
+        conn.backup(out)
+    finally:
+        out.close()
+    partial.replace(target)
+    return target
+
+
 def migrate(conn: sqlite3.Connection, migrations_dir: Optional[Path] = None) -> int:
     mdir = Path(migrations_dir) if migrations_dir is not None else MIGRATIONS_DIR
     with LOCK:
@@ -55,8 +79,7 @@ def migrate(conn: sqlite3.Connection, migrations_dir: Optional[Path] = None) -> 
         if current > 0:
             db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
             if db_file:
-                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                shutil.copyfile(db_file, db_file + ".bak-%d" % current)
+                _backup(conn, Path(db_file), current)
 
         for number, f in pending:
             try:

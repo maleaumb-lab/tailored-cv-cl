@@ -71,3 +71,52 @@ def test_lock_is_reentrant():
     with db.LOCK:
         with db.LOCK:
             pass
+
+
+def _copy_migrations(tmp_path_factory, extra_name, extra_sql):
+    mig = tmp_path_factory.mktemp("mig")
+    for f in db.MIGRATIONS_DIR.glob("*.sql"):
+        (mig / f.name).write_text(f.read_text())
+    (mig / extra_name).write_text(extra_sql)
+    return mig
+
+
+def test_backup_is_complete_while_another_connection_reads(conn, tmp_path_factory):
+    """A second connection holding a read snapshot (the UI) blocks a WAL checkpoint; the
+    backup must still hold every committed row."""
+    conn.execute("INSERT INTO profiles (id, name, name_key, created_at) VALUES ('p1', 'Camille Durand', 'camille', 'x')")
+    reader = db.connect(paths.data_dir() / "app.db")
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM settings").fetchall()
+    conn.execute("INSERT INTO profiles (id, name, name_key, created_at) VALUES ('p2', 'Alex Martin', 'alex', 'x')")
+    try:
+        mig = _copy_migrations(tmp_path_factory, "%03d_x.sql" % (LATEST + 1), "CREATE TABLE extra (id INTEGER);")
+        assert db.migrate(conn, migrations_dir=mig) == LATEST + 1
+    finally:
+        reader.execute("ROLLBACK")
+        reader.close()
+    backup = sqlite3.connect(str(paths.data_dir() / ("app.db.bak-%d" % LATEST)))
+    try:
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert backup.execute("PRAGMA user_version").fetchone()[0] == LATEST
+        assert backup.execute("SELECT count(*) FROM profiles").fetchone()[0] == 2
+    finally:
+        backup.close()
+
+
+def test_second_failed_migration_keeps_the_first_backup(conn, tmp_path_factory):
+    conn.execute("INSERT INTO profiles (id, name, name_key, created_at) VALUES ('p1', 'Camille Durand', 'camille', 'x')")
+    mig = _copy_migrations(tmp_path_factory, "%03d_bad.sql" % (LATEST + 1), "THIS IS NOT SQL;")
+    with pytest.raises(sqlite3.Error):
+        db.migrate(conn, migrations_dir=mig)
+    conn.execute("DELETE FROM profiles")
+    with pytest.raises(sqlite3.Error):
+        db.migrate(conn, migrations_dir=mig)
+    first = paths.data_dir() / ("app.db.bak-%d" % LATEST)
+    second = paths.data_dir() / ("app.db.bak-%d-2" % LATEST)
+    for path, count in ((first, 1), (second, 0)):
+        backup = sqlite3.connect(str(path))
+        try:
+            assert backup.execute("SELECT count(*) FROM profiles").fetchone()[0] == count, path.name
+        finally:
+            backup.close()
