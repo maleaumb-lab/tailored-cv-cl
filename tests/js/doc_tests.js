@@ -380,6 +380,29 @@ for (const key of ['classic', 'modern']) {
   });
 }
 
+for (const key of ['classic', 'modern']) {
+  test(`render ${key}: a hidden first entry shown in the editor does not carry (and dim) the section title`, () => {
+    const content = copy(sample);
+    content.sections[1].entries[0].visible = false; // e2, the first entry of Experience
+    const sheet = render.renderDocument(content, key, { editable: true, showHidden: true });
+    const title = sheet.querySelector('[data-path="sections.s2.title"]');
+    assert(title, 'the title is drawn');
+    assertEqual(title.closest('.is-hidden'), null, 'the title is not inside the hidden entry');
+    const start = title.parentElement;
+    assert(start.classList.contains('doc-section-start') && start.classList.contains('doc-keep'), 'the title sits in the section-start wrapper');
+    assertEqual(start.parentElement.dataset.id, 's2', 'the wrapper is a child of its section');
+    const e2 = sheet.querySelector('[data-id="e2"]');
+    assert(e2.classList.contains('is-hidden'), 'the hidden entry is dimmed');
+    assertEqual(e2.querySelectorAll('.doc-section-title').length, 0, 'the hidden entry holds no title');
+    // A visible first entry still carries the title in its lead, and printing leaves the hidden one out.
+    const shown = render.renderDocument(copy(sample), key, { editable: true, showHidden: true });
+    assert(shown.querySelector('[data-id="e2"] .doc-entry-lead [data-path="sections.s2.title"]'), 'visible first entry: title in its lead');
+    const printed = render.renderDocument(content, key, { editable: false, showHidden: false });
+    assertEqual(printed.querySelectorAll('[data-id="e2"]').length, 0, 'printed without the hidden entry');
+    assert(printed.querySelector('[data-id="e3"] .doc-entry-lead [data-path="sections.s2.title"]'), 'printed: title with the next entry');
+  });
+}
+
 test('render: an empty bullet is left out when reading, kept when editing', () => {
   const content = copy(sample);
   content.sections[1].entries[0].bullets[0].text = '';

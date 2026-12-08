@@ -246,8 +246,10 @@ function renderSection(section, ctx) {
   const title = field('h2', 'doc-section-title', `sections.${section.id}.title`, 'title', section.title, ctx, 'doc.field.section_title');
   const entries = section.entries.map((entry) => renderEntry(section, entry, ctx)).filter(Boolean);
   // The title travels with the first entry, never alone at the bottom of a page: inside the
-  // entry's lead, or with the whole entry when it is compact (or when there is none).
-  const lead = entries.length ? entries[0].querySelector('.doc-entry-lead') : null;
+  // entry's lead, or with the whole entry when it is compact (or when there is none). A hidden
+  // first entry (drawn dimmed in the editor) takes the wrapper too, so the title is not dimmed.
+  const first = entries.length && !entries[0].classList.contains('is-hidden') ? entries[0] : null;
+  const lead = first ? first.querySelector('.doc-entry-lead') : null;
   if (lead) {
     if (title) {
       lead.prepend(title);
