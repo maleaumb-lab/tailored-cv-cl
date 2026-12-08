@@ -402,9 +402,58 @@ test('the editor notice of a letter lists the letter facts; a left-out recipient
   assertEqual(resumeNotice.querySelectorAll('.tailor-facts-item').length, 2); // the résumé's own
 });
 
-test('the removal question counts letters in the keep line', () => {
-  const text = removalText('Calvane Pumps', { finished: 1, checks: 3, unfinished: 0, letters: 1 });
+test('the removal question lists the letters as an item and in the keep line', async () => {
+  const text = removalText('Calvane Pumps', { finished: 1, checks: 3, unfinished: 0, letters: 1, letter_checks: 2 });
   assertEqual(text.keep, t('tailor.ads.confirm_keep_letters'));
+  assertEqual(text.items, [
+    t('tailor.ads.confirm_finished_one', { count: 1 }), t('tailor.ads.confirm_checks_many', { count: 3 }),
+    t('tailor.ads.confirm_letters_one', { count: 1 }),
+  ]);
+  const two = removalText('Calvane Pumps', { finished: 2, checks: 0, unfinished: 0, letters: 2 });
+  assert(two.items.includes(t('tailor.ads.confirm_letters_many', { count: 2 })), two.items.join(' | '));
+  assert(two.items[1].includes('2'), two.items[1]);
+  await i18n.load('fr');
+  const fr = removalText('Calvane Pumps', { finished: 2, checks: 0, unfinished: 0, letters: 2 });
+  assert(fr.items[1].includes('2 lettres de motivation') && !fr.items[1].includes('—'), fr.items[1]);
+  await i18n.load('en');
+});
+
+test('the base letter cannot also be ticked as an example of tone', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const letters = [
+    { id: 'l1', title: 'Calder letter', updated_at: '2026-12-01T10:00:00' },
+    { id: 'l2', title: 'Orbis letter', updated_at: '2026-12-02T10:00:00' },
+  ];
+  const state = { base_letter_id: null, voice_ids: ['l1'] };
+  const picker = voicePicker(letters, state);
+  const grid = document.createElement('div');
+  grid.append(...picker.labels);
+  document.body.append(grid);
+  const boxes = grid.querySelectorAll('input[type=checkbox]');
+  const notes = grid.querySelectorAll('.tailor-voice-base');
+  assert(!boxes[0].disabled && boxes[0].checked && notes[0].hidden, 'no base: l1 ticked and free');
+  state.base_letter_id = 'l1';
+  picker.sync();
+  assert(boxes[0].disabled && !boxes[0].checked && !notes[0].hidden, 'l1 is the base: off, unticked, with a note');
+  assertEqual(state.voice_ids, []);
+  assertEqual(notes[0].textContent, t('tailor.letter.voice_is_base'));
+  boxes[1].checked = true;
+  boxes[1].dispatchEvent(new Event('change'));
+  assertEqual(state.voice_ids, ['l2']);
+  state.base_letter_id = 'l2';
+  picker.sync();
+  assert(!boxes[0].disabled && boxes[1].disabled && !boxes[1].checked, 'the note follows the base');
+  assertEqual(state.voice_ids, []);
+  assertEqual(logic.toggleVoice(['l1'], 'l2', true, 'l2'), ['l1']);
+  assertEqual(logic.withBase(['l1', 'l2'], 'l1'), ['l2']);
+  grid.remove();
+});
+
+test('the new letter check kinds have their words', () => {
+  for (const kind of ['language_name', 'link']) {
+    assert(logic.LETTER_CHECK_KINDS.includes(kind), kind);
+    assert(t(`tailor.check.kind.${kind}`) !== `tailor.check.kind.${kind}`, kind);
+  }
 });
 
 test('the "what is sent" sheet names every item of a "Both" request', async () => {

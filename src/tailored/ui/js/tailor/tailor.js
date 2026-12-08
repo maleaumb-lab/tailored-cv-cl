@@ -99,6 +99,37 @@ function block(titleText, ...content) {
 
 // The letter part of a result: its Open button, a word when it runs onto a second page (pages
 // given once measured), its facts to check. Exported for the tests.
+// The voice examples to tick (``state``: {base_letter_id, voice_ids}, changed in place). The
+// base letter's box is off and unticked with a short note: its text is never sent, so it
+// cannot be an example of tone. Call ``sync`` after the base letter changes.
+export function voicePicker(letters, state) {
+  const boxes = [];
+  const notes = [];
+  const sync = () => {
+    state.voice_ids = logic.withBase(state.voice_ids, state.base_letter_id);
+    boxes.forEach((box, i) => {
+      const isBase = box.value === state.base_letter_id;
+      box.disabled = isBase;
+      box.checked = state.voice_ids.includes(box.value);
+      notes[i].hidden = !isBase;
+    });
+  };
+  const labels = letters.map((d) => {
+    const id = `tailor-voice-${d.id}`;
+    const box = h('input', { type: 'checkbox', id, value: d.id, props: { checked: state.voice_ids.includes(d.id) } });
+    boxes.push(box);
+    const note = h('span', { class: 'tailor-hint tailor-voice-base', text: t('tailor.letter.voice_is_base') });
+    notes.push(note);
+    box.addEventListener('change', () => {
+      state.voice_ids = logic.toggleVoice(state.voice_ids, d.id, box.checked, state.base_letter_id);
+      sync();
+    });
+    return h('label', { class: 'tailor-topic tailor-voice', for: id }, box, h('span', { class: 'tailor-topic-name', text: docLabel(d) }), note);
+  });
+  sync();
+  return { labels, sync };
+}
+
 export function letterBlock(record, { onOpenLetter, pages = 1 }) {
   const checks = logic.letterChecks(record);
   const open = h('button', { type: 'button', class: 'btn tailor-open-letter' }, icon('letter'), h('span', { text: t('tailor.letter.open') }));
@@ -519,20 +550,12 @@ export function renderTailor(ctx) {
     const baseSelect = h('select', { class: 'field', id: 'tailor-base-letter' },
       h('option', { value: '', text: t('tailor.letter.base_none'), props: { selected: !L.base_letter_id } }),
       ...letters.map((d) => h('option', { value: d.id, text: docLabel(d), props: { selected: d.id === L.base_letter_id } })));
+    const voiceHint = h('p', { class: 'tailor-hint', text: letters.length ? t('tailor.letter.voice_hint') : t('tailor.letter.no_letters') });
+    const picker = voicePicker(letters, L);
+    const voices = picker.labels;
     baseSelect.addEventListener('change', () => {
       L.base_letter_id = baseSelect.value || null;
-    });
-    const voiceHint = h('p', { class: 'tailor-hint', text: letters.length ? t('tailor.letter.voice_hint') : t('tailor.letter.no_letters') });
-    const voiceBoxes = [];
-    const voices = letters.map((d) => {
-      const id = `tailor-voice-${d.id}`;
-      const box = h('input', { type: 'checkbox', id, value: d.id, props: { checked: L.voice_ids.includes(d.id) } });
-      voiceBoxes.push(box);
-      box.addEventListener('change', () => {
-        L.voice_ids = logic.toggleVoice(L.voice_ids, d.id, box.checked);
-        for (const other of voiceBoxes) other.checked = L.voice_ids.includes(other.value);
-      });
-      return h('label', { class: 'tailor-topic tailor-voice', for: id }, box, h('span', { class: 'tailor-topic-name', text: docLabel(d) }));
+      picker.sync();
     });
     const hook = h('input', { class: 'field', type: 'text', id: 'tailor-hook', maxlength: String(logic.LETTER_LIMITS.hook + 20), placeholder: t('tailor.letter.hook_placeholder'), value: L.hook || '' });
     hook.addEventListener('input', () => {

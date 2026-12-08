@@ -91,13 +91,17 @@ Editor), step 2 asks **What do you want?**: **Résumé** (the tailoring above, u
 - The letter's facts come from the résumé you start from, the notes you tick and what you type. **Layout and
   sender**: one of your letters (its template, typography and sender are reused, its text is not sent) or the
   header of the résumé with the Classic template. **Examples of my tone**: up to two of your letters, none ticked at
-  first. **Why this employer**: one line. **Length**: Short (about 180 words), Standard (about 280) or Long (about
-  380). **Language**: the ad's by default.
-- The app adds your name, contact details, the place and date (from your city, today) and the signature itself.
-- **Facts to check** lists every number, date, name, tool, degree or language level of the letter that is not in
-  your own material, with its sentence. The job ad counts only for what is said about the employer. A name taken
-  from one of your example letters, a sentence copied from one, and a recipient line that is not in the ad (left
-  out) are listed too. Nothing is removed for you.
+  first (the letter chosen for the layout cannot be one). **Why this employer**: one line. **Length**: Short (about
+  180 words), Standard (about 280) or Long (about 380). **Language**: the ad's by default. The screen starts on your
+  last choice; the first time, on **Both** if you have a letter, else on **Résumé**.
+- The app adds your name, contact details, the place and date (the town of your city line, today; the date alone
+  when there is no town) and the signature itself.
+- **Facts to check** lists every number, date, name, tool, degree, language or language level of the letter that is
+  not in your own material, with its sentence. The job ad counts only in a part of a sentence about the employer
+  (one naming the company or the role, or saying "your"); anything said about you must come from your material. A
+  name taken from one of your example letters, a sentence copied from one, a link the AI added (removed, its words
+  kept) and a recipient line that is not in the ad (left out) are listed too. At most 40 facts are listed. Nothing
+  else is removed for you.
 - If the letter runs onto a second page, the result says so, with **Open in the editor**. With **Both**, if one
   part of the answer cannot be used, the other is kept and **Ask again** asks only for the missing part.
 - One job is one application: **Mark as sent** on the résumé or on the letter marks it. **Write a cover letter for
@@ -250,14 +254,18 @@ un collage).
 - Les faits de la lettre viennent du CV de départ, des notes cochées et de ce que vous saisissez. **Mise en page et
   expéditeur** : une de vos lettres (son modèle, sa typographie et son expéditeur sont repris, son texte n'est pas
   envoyé) ou l'en-tête du CV avec le modèle Classique. **Exemples de mon ton** : jusqu'à deux de vos lettres,
-  aucune cochée au départ. **Pourquoi cet employeur** : une ligne. **Longueur** : Courte (environ 180 mots),
-  Standard (environ 280) ou Longue (environ 380). **Langue** : celle de l'annonce par défaut.
-- L'application ajoute elle-même votre nom, vos coordonnées, le lieu et la date (votre ville, aujourd'hui) et la
-  signature.
-- **Faits à vérifier** liste chaque nombre, date, nom, outil, diplôme ou niveau de langue de la lettre absent de
-  vos propres éléments, avec sa phrase. L'annonce ne compte que pour ce qui est dit de l'employeur. Un nom repris
-  d'une de vos lettres d'exemple, une phrase copiée de l'une d'elles et une ligne de destinataire absente de
-  l'annonce (laissée de côté) sont aussi listés. Rien n'est retiré à votre place.
+  aucune cochée au départ (la lettre choisie pour la mise en page ne peut pas en être une). **Pourquoi cet
+  employeur** : une ligne. **Longueur** : Courte (environ 180 mots), Standard (environ 280) ou Longue (environ 380).
+  **Langue** : celle de l'annonce par défaut. L'écran reprend votre dernier choix ; la première fois, **Les deux**
+  si vous avez une lettre, sinon **CV**.
+- L'application ajoute elle-même votre nom, vos coordonnées, le lieu et la date (la ville de votre ligne de ville,
+  aujourd'hui ; la date seule s'il n'y a pas de ville) et la signature.
+- **Faits à vérifier** liste chaque nombre, date, nom, outil, diplôme, langue ou niveau de langue de la lettre
+  absent de vos propres éléments, avec sa phrase. L'annonce ne compte que dans une partie de phrase sur l'employeur
+  (qui nomme l'entreprise ou le poste, ou dit « vous », « votre ») ; ce qui est dit de vous doit venir de vos
+  éléments. Un nom repris d'une de vos lettres d'exemple, une phrase copiée de l'une d'elles, un lien ajouté par
+  l'IA (retiré, ses mots gardés) et une ligne de destinataire absente de l'annonce (laissée de côté) sont aussi
+  listés. Au plus 40 faits sont listés. Rien d'autre n'est retiré à votre place.
 - Si la lettre déborde sur une deuxième page, le résultat le dit, avec **Ouvrir dans l'éditeur**. Avec **Les
   deux**, si une partie de la réponse ne peut pas être utilisée, l'autre est gardée et **Redemander** ne redemande
   que la partie manquante.

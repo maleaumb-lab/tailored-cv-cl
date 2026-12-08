@@ -12,7 +12,7 @@ export const CHECK_KINDS = ['number', 'year', 'name', 'fact', 'language', 'place
 export const CHOICES = ['resume', 'letter', 'both'];
 export const LENGTHS = { short: 180, standard: 280, long: 380 };
 export const LETTER_LIMITS = { hook: 300, voice: 2 };
-export const LETTER_CHECK_KINDS = ['from_ad', 'other_letter', 'copied', 'recipient', 'recipient_contact'];
+export const LETTER_CHECK_KINDS = ['from_ad', 'other_letter', 'copied', 'recipient', 'recipient_contact', 'language_name', 'link'];
 
 const length = (value) => Array.from(String(value || '')).length;
 
@@ -154,10 +154,16 @@ export function startChoice(choices, wanted) {
 }
 
 // The voice examples after ticking (on) or unticking one: at most two, in the order ticked.
-export function toggleVoice(ids, id, on) {
+export function toggleVoice(ids, id, on, baseId = null) {
   const list = (Array.isArray(ids) ? ids : []).filter((x) => x !== id);
-  if (on) list.push(id);
+  if (on && id !== baseId) list.push(id);
   return list.slice(-LETTER_LIMITS.voice);
+}
+
+// The letter chosen for the layout is never an example of tone too (its text is not sent):
+// choosing it as the base unticks it.
+export function withBase(ids, baseId) {
+  return (Array.isArray(ids) ? ids : []).filter((x) => x !== baseId);
 }
 
 // The label of the button that sends the request.

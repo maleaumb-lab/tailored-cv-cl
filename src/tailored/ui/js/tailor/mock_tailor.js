@@ -333,11 +333,25 @@ export function installTailorMock(api, env) {
     return copy(MOCK_LETTERS[language === 'fr' ? 'fr' : 'en']);
   }
 
+  // As sender_city in Python: the last comma part that is not a street or a country, without
+  // its postcode ("12 rue des Lilas, 69003 Lyon" is "Lyon"); "" when nothing usable remains.
+  const STREET = /^(rue|avenue|av|boulevard|bd|impasse|chemin|allée|place|quai|route|cours|passage|street|st|road|rd|lane|drive|way|court|close)$/i;
+  const COUNTRIES = ['france', 'suisse', 'switzerland', 'belgique', 'belgium', 'luxembourg', 'germany', 'spain', 'italy', 'united kingdom', 'uk'];
+  function townOf(label) {
+    const parts = String(label || '').split(',').map((part) => part.trim()).filter(Boolean).reverse();
+    for (const part of parts) {
+      const words = part.split(/\s+/);
+      if (words.some((w) => STREET.test(w.replace(/\.$/, ''))) || /^\d{1,3}\b/.test(part) || COUNTRIES.includes(part.toLowerCase())) continue;
+      return words.filter((w) => !/\d/.test(w)).join(' ');
+    }
+    return '';
+  }
+
   function letterOf(x, answerLetter, ad) {
     const language = x.letterLanguage;
     const sender = copy(x.sender);
     const city = ((sender.contacts || []).find((c) => c.type === 'city') || {}).label || '';
-    const town = city.split(',')[0].trim();
+    const town = townOf(city);
     const day = new Date();
     const when = language === 'fr'
       ? `${day.getDate() === 1 ? '1er' : day.getDate()} ${MONTHS.fr[day.getMonth()]} ${day.getFullYear()}`
@@ -393,7 +407,8 @@ export function installTailorMock(api, env) {
       const letters = db.documents.filter((d) => d.profile_id === db.active && d.kind === 'letter')
         .sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(summary);
       const last = db.tailorings.filter((x) => x.profile_id === db.active).slice(-1)[0];
-      const defaultChoice = letters.length || !last ? 'both' : choiceOf(last);
+      // The remembered choice first; with none, "both" when there is a letter, else "resume".
+      const defaultChoice = last ? choiceOf(last) : letters.length ? 'both' : 'resume';
       return ok({ documents, topics: TOPICS.map((key) => ({ key, blocks: counts[key] || 0 })), open, job_ads: jobAds, letters, default_choice: defaultChoice });
     },
     job_ad_removal(id) {
@@ -401,9 +416,11 @@ export function installTailorMock(api, env) {
       if (!ownAd(id)) return fail('not_found');
       const mine = db.tailorings.filter((x) => x.job_ad_id === id);
       const done = mine.filter((x) => x.status === 'done');
-      const checks = done.reduce((n, x) => n + (Array.isArray(x.checks) ? x.checks.length : 0) + (x.letter ? x.letter.checks.length : 0), 0);
-      const letters = mine.filter((x) => x.letter_document_id).length;
-      return ok({ finished: done.length, checks, unfinished: mine.length - done.length, ...(letters ? { letters } : {}) });
+      const checks = done.reduce((n, x) => n + (Array.isArray(x.checks) ? x.checks.length : 0), 0);
+      const withLetter = mine.filter((x) => x.letter_document_id);
+      const letters = withLetter.length;
+      const letterChecks = withLetter.reduce((n, x) => n + (x.letter ? x.letter.checks.length : 0), 0);
+      return ok({ finished: done.length, checks, unfinished: mine.length - done.length, ...(letters ? { letters, letter_checks: letterChecks } : {}) });
     },
     job_ad_delete(id) {
       if (needProfile()) return needProfile();
@@ -425,6 +442,7 @@ export function installTailorMock(api, env) {
         const voice = Array.isArray(inputs.voice_ids) ? inputs.voice_ids : [];
         if (voice.length > 2 || String(inputs.hook || '').length > 300 || (inputs.length && !LENGTHS[inputs.length])) return fail('bad_request');
         if ((inputs.base_letter_id && !ownLetter(inputs.base_letter_id)) || voice.some((v) => !ownLetter(v))) return fail('not_found');
+        if (inputs.base_letter_id && voice.includes(inputs.base_letter_id)) return fail('bad_request');
         Object.assign(clean, {
           choice, hook: String(inputs.hook || '').split(/\s+/).filter(Boolean).join(' '), length: inputs.length || 'standard',
           letter_language: inputs.letter_language || '', base_letter_id: inputs.base_letter_id || null, voice_ids: voice.slice(),
@@ -545,6 +563,24 @@ export function installTailorMock(api, env) {
       return ok(null);
     },
   });
+
+  // Deleting a tailored document (documents.delete): a "Both" keeps the part that stays and
+  // forgets the deleted one, its facts to check with it; a tailoring left with nothing goes.
+  const deleteDocument = api.document_delete;
+  api.document_delete = (id) => {
+    const result = deleteDocument(id);
+    if (!result.ok) return result;
+    for (const x of db.tailorings.filter((r) => r.profile_id === db.active)) {
+      if (x.letter_document_id === id && x.result_document_id) {
+        x.letter_document_id = null;
+        x.letter = null;
+      } else if (x.result_document_id === id && x.letter_document_id) {
+        x.result_document_id = null;
+      }
+    }
+    db.tailorings = db.tailorings.filter((x) => x.result_document_id !== id && x.letter_document_id !== id);
+    return result;
+  };
 
   // "Cover letter" and "Both" (tailoring.py's _complete_parts, in small): each part asked for is
   // read on its own; a valid part is saved even when the other is not, and asked again alone.
