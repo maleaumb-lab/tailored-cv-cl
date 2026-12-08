@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
 from .. import label_suggest, letter_tailoring, notes, tailoring
+from .. import spotter_score  # Job Spotter
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,17 @@ TASKS: Dict[str, AITask] = {
     _TAILOR_BOTH.name: _TAILOR_BOTH,
     _SUGGEST_LABELS.name: _SUGGEST_LABELS,
 }
+
+# ---------- Job Spotter: rate offers against the résumé and the targets (spotter_score.py) ----------
+
+_SCORE_OFFERS = AITask(
+    name=spotter_score.TASK,
+    instructions=spotter_score.INSTRUCTIONS,
+    schema=spotter_score.ANSWER_SCHEMA,
+    untrusted_fields=spotter_score.UNTRUSTED_FIELDS,
+    sent_labels=dict(spotter_score.SENT_LABELS),
+)
+TASKS[_SCORE_OFFERS.name] = _SCORE_OFFERS
 
 
 def get(name: str) -> AITask:

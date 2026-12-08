@@ -826,6 +826,9 @@ def test_a_version_8_database_with_a_waiting_tailoring_migrates_and_completes(da
     latest = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"))
     assert conn.execute("PRAGMA user_version").fetchone()[0] == latest
     assert (data_dir / "app.db.bak-8").exists()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert "job_offers" in tables  # 009 (Job Spotter) applied before 011
+    assert "letter_document_id" in [r["name"] for r in conn.execute("PRAGMA table_info(tailorings)")]
     monkeypatch.setattr(api_module, "system_language", lambda: "en")
     api = api_module.Api(conn)
     api._ai_cache = {"mode": "copy_paste", "claude": {}, "can_connect": False}
@@ -847,3 +850,89 @@ def test_a_version_8_database_with_a_waiting_tailoring_migrates_and_completes(da
     kinds = [r[0] for r in conn.execute("SELECT kind FROM events WHERE profile_id = ?", (pid,))]
     assert kinds.count("resume_tailored") == 2
     conn.close()
+
+
+def _migrations_upto(tmp_path_factory, upto):
+    import shutil
+
+    from tailored import db
+
+    old = tmp_path_factory.mktemp("old")
+    for f in sorted(db.MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql")):
+        if int(f.name[:3]) <= upto:
+            shutil.copyfile(str(f), str(old / f.name))
+    return old
+
+
+@pytest.mark.parametrize("start_at", [8, 9])
+def test_a_database_at_8_or_9_goes_to_11_with_offers_and_letter_links(data_dir, tmp_path_factory, start_at):
+    """009 (Job Spotter) then 011 (letter tailoring); 010 is not used."""
+    from tailored import db
+
+    numbers = sorted(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("[0-9][0-9][0-9]_*.sql"))
+    assert 9 in numbers and 11 in numbers and 10 not in numbers
+    conn = db.connect()
+    assert db.migrate(conn, migrations_dir=_migrations_upto(tmp_path_factory, start_at)) == start_at
+    pid = profiles.create(conn, "Camille")["id"]
+    assert db.migrate(conn) == max(numbers) >= 11
+    assert (data_dir / ("app.db.bak-%d" % start_at)).exists()
+    tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert {"job_offers", "job_spotter_settings", "tailorings"} <= tables
+    assert "letter_document_id" in [r["name"] for r in conn.execute("PRAGMA table_info(tailorings)")]
+    indexes = {r["name"] for r in conn.execute("PRAGMA index_list(tailorings)")}
+    assert "tailorings_by_letter" in indexes
+    # both features work on the migrated database
+    resume = documents.create(conn, pid, "resume", "CV", "en", sample())
+    ad = job_ads.add(conn, pid, AD)
+    record = tailoring.start(conn, pid, ad["id"], resume["id"], {"choice": "letter", "topics": []})
+    tailoring.prepare(conn, pid, record["id"])
+    done = tailoring.complete(conn, pid, record["id"], {"letter": GOOD_LETTER})
+    assert done["status"] == "done" and done["letter_document_id"]
+    from tailored import job_spotter
+
+    assert job_spotter.list_offers(conn, pid) == []
+    conn.close()
+
+
+def test_the_resume_facts_of_a_both_are_capped_and_the_resume_choice_is_not(conn, setup):
+    s = setup
+
+    def invented(payload):
+        resume = json.loads(payload["resume"])
+        n = 0
+        for section in resume["sections"]:
+            for entry in section.get("entries", []):
+                for bullet in entry.get("bullets", []):
+                    bullet["text"] = " ".join("Won %d deals." % (1000 + n + i) for i in range(8))
+                    n += 8
+        return resume
+
+    record, request = start(conn, s, "both")
+    done = tailoring.complete(conn, s["pid"], record["id"], {"resume": invented(request["payload"]), "letter": GOOD_LETTER})
+    assert len(done["checks"]) == tailoring.MAX_BOTH_RESUME_CHECKS
+    record, request = start(conn, s, "resume")
+    done = tailoring.complete(conn, s["pid"], record["id"], {"resume": invented(request["payload"])})
+    assert len(done["checks"]) > tailoring.MAX_BOTH_RESUME_CHECKS  # "Résumé": as it always was
+
+
+def test_download_my_data_carries_the_tailored_letter_and_the_offers(conn, setup, tmp_path):
+    """The archive after the merge with Job Spotter: the letter made for a job ad (with its
+    company and category) and the offers and targets both go out and come back."""
+    from tailored import data_archive, job_spotter
+
+    s = setup
+    record, request = start(conn, s, "both")
+    done = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"]))
+    made = documents.get(conn, s["pid"], done["letter_document_id"])
+    job_spotter.set_targets(conn, s["pid"], {"titles": ["export sales manager"]})
+    job_spotter.add_text(conn, s["pid"], AD)
+    out = data_archive.export_zip(conn, s["pid"], tmp_path / "a.zip")
+    assert out["letters"] == 4 and out["offers"] == 1
+    other = profiles.create(conn, "Alex")["id"]
+    result = data_archive.import_zip(conn, other, tmp_path / "a.zip")
+    assert result["warnings"] == [] and result["letters_added"] == 4 and result["offers_added"] == 1
+    back = [d for d in documents.list_all(conn, other, "letter") if d["title"] == made["title"]]
+    assert len(back) == 1 and back[0]["company"] == "Nordvik Pumps" and back[0]["category"] == "specific"
+    assert documents.get(conn, other, back[0]["id"])["content"]["paragraphs"] == made["content"]["paragraphs"]
+    assert job_spotter.settings(conn, other)["targets"]["titles"] == ["export sales manager"]
+    assert len(job_spotter.list_offers(conn, other)) == 1

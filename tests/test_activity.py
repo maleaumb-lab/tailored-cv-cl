@@ -25,6 +25,7 @@ def test_kinds():
         "job_ad_added", "resume_tailored",
         "application_recorded", "application_status",  # Analytics
         "letter_tailored",  # Write a cover letter for a job ad
+        "offers_added", "offer_stage",  # Job Spotter
     )
 
 

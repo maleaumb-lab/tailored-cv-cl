@@ -39,6 +39,9 @@ KINDS = (
     "application_status",
     # Write a cover letter for a job ad
     "letter_tailored",
+    # Job Spotter: offers added (pasted or from files), an offer moved to another stage
+    "offers_added",
+    "offer_stage",
 )
 PAGE_SIZE = 100
 

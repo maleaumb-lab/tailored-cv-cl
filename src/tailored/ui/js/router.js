@@ -1,6 +1,6 @@
 // Left-sidebar navigation between the app's views.
 
-export const VIEWS = ['home', 'resume_editor', 'letter_editor', 'history', 'analytics', 'settings', 'tailor'];
+export const VIEWS = ['home', 'resume_editor', 'letter_editor', 'history', 'analytics', 'settings', 'tailor', 'spotter'];
 
 // render(view, params) returns the element for a view; the sidebar's [data-view] buttons select it.
 // go(view, params, {focus}) can pass parameters to the view (for example {documentId}, from Your

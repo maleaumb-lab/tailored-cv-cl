@@ -97,6 +97,7 @@ MAX_INPUT = 2000         # characters per typed field
 MAX_NOTES_CHARS = 8000   # characters of selected notes sent
 MAX_GAPS = 12
 MAX_CHANGES = 20
+MAX_BOTH_RESUME_CHECKS = 60  # facts to check of the résumé made with a letter ("Both"), at most
 MAX_LINE = 300           # characters per gap or change kept
 STATUSES = ("draft", "waiting", "done", "failed")
 OPEN = ("draft", "waiting", "failed")
@@ -121,7 +122,7 @@ def _now() -> str:
 
 from .withholding import (  # noqa: E402,F401
     _Withholder, _field_texts, _strings, placeholder_literals, restore_contacts, sent_fields,
-    sent_literals, withhold_contacts,
+    sent_literals, withhold_contacts, withhold_texts,
 )
 from . import truth_check as _truth  # noqa: E402
 from .truth_check import _snippet  # noqa: E402
@@ -1330,7 +1331,9 @@ def _complete_parts(
     gaps = _merged(
         _loads(row["gaps_json"], []) or [], _lines(data.get("gaps"), MAX_GAPS, stored["mapping"], literals), MAX_GAPS
     )
-    checks = made["resume"]["checks"] if "resume" in made else _loads(row["checks_json"], [])
+    # The résumé part's facts to check, capped for "Both" (the "Résumé" choice keeps its own
+    # list exactly as before).
+    checks = made["resume"]["checks"][:MAX_BOTH_RESUME_CHECKS] if "resume" in made else _loads(row["checks_json"], [])
     try:
         conn.execute(
             "UPDATE tailorings SET status = ?, result_document_id = COALESCE(?, result_document_id), "

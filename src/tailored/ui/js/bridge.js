@@ -28,6 +28,7 @@
 import { installYourDataMock } from './data/mock_your_data.js';
 import { installTailorMock } from './tailor/mock_tailor.js'; // Tailor a résumé to a job ad
 import { installAnalyticsMock } from './analytics/mock_analytics.js'; // Analytics
+import { installSpotterMock } from './spotter/mock_spotter.js'; // Job Spotter
 import { installLabelsMock } from './editor/mock_labels.js'; // keyword labels
 import * as labelRules from './doc/labels.js'; // keyword labels
 import { styleErrors } from './doc/typography.js'; // Typography: content.style
@@ -833,6 +834,8 @@ function createMock() {
   installTailorMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
   // Analytics: applications and figures (its option: analytics/mock_analytics.js)
   installAnalyticsMock(api, { db, params, ok, fail, now, uid, copy, needProfile, addDocument });
+  // Job Spotter: invented offers (its options: spotter/mock_spotter.js)
+  installSpotterMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
   // Keyword labels: groups, view, Suggest labels (editor/mock_labels.js)
   seedLabels = installLabelsMock(api, { db, params, ok, fail, uid, needProfile, aiState, copy });
 

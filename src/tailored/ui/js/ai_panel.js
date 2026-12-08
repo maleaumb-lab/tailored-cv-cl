@@ -22,6 +22,7 @@ function taskTitle(task) {
   if (task === 'tailor_resume') return t('ai.task.tailor_resume');
   if (task === 'tailor_letter') return t('ai.task.tailor_letter'); // Write a cover letter for a job ad
   if (task === 'tailor_both') return t('ai.task.tailor_both');
+  if (task === 'score_offers') return t('ai.task.score_offers'); // Job Spotter
   if (task === 'suggest_labels') return t('ai.task.suggest_labels'); // keyword labels
   return t('ai.task.other');
 }
