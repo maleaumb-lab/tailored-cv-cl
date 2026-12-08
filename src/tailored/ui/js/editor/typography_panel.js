@@ -46,8 +46,11 @@ function fontList(anchor, current, onChoose) {
     typography.FONTS.filter((f) => f.category === category).map((f) => option(f.key, f.name, f.stack))));
   const list = h('div', { role: 'listbox', class: 'ty-listbox', 'aria-label': t('typography.family') },
     option('', t('typography.default')), groups);
+  // Opens left of the button, beside the panel, from the button's top: the list (about 410 px)
+  // never covers the button or the row it belongs to.
+  const r = anchor.getBoundingClientRect();
   const popover = openPopover({
-    anchor,
+    anchor: { top: r.top, bottom: r.top - 6, left: r.left - 256, right: r.left - 16 },
     label: t('typography.family'),
     className: 'ty-font-list',
     build: () => [list],

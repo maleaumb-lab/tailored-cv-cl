@@ -615,6 +615,12 @@
   font-weight: 600;
   line-height: 1;
 }
+/* "Aa" and the panel icon alone (their titles name them) when the tool row is short of room
+   (French at 1280 px); the panel's own tabs say Structure and Typography. */
+@media (max-width: 1320px) {
+  .ed-fonts .ed-tool-label,
+  .ed-panel-toggle .ed-tool-label { display: none; }
+}
 
 /* The Typography tab. */
 .ty-panel { padding: 12px 12px 0; }
@@ -641,9 +647,11 @@
 .ty-reset { width: 24px; height: 24px; }
 .ty-reset svg.icon { width: 14px; height: 14px; }
 .ty-reset:disabled { visibility: hidden; }
+/* The font on its own line (its name is drawn in it), then the size and the weight. */
 .ty-row-controls {
-  display: flex;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 5px;
   padding-top: 4px;
 }
 .ty-family, .ty-size, .ty-weight {
@@ -656,7 +664,7 @@
   border-radius: 6px;
 }
 .ty-family {
-  flex: 1 1 auto;
+  grid-column: 1 / -1;
   overflow: hidden;
   padding: 0 8px;
   text-align: left;
@@ -664,8 +672,6 @@
   text-overflow: ellipsis;
 }
 .ty-family.is-set { font-size: 14px; }
-.ty-size { flex: 0 0 76px; }
-.ty-weight { flex: 0 0 82px; }
 .ty-family.is-set, .ty-size.is-set, .ty-weight.is-set { color: var(--ink); border-color: var(--accent); }
 .ty-family:focus, .ty-size:focus, .ty-weight:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--ring); }
 .ty-foot {

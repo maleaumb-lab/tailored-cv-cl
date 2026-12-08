@@ -747,7 +747,7 @@
   "typography.open": "Choisir les polices de chaque partie du CV",
   "typography.hint": "Choisissez la police, la taille et la graisse de chaque partie. Toutes ces polices sont fournies avec macOS : le PDF est le même sur tous les Mac.",
   "typography.default": "Celle du modèle",
-  "typography.default_size": "Par défaut ({n} pt)",
+  "typography.default_size": "Défaut ({n} pt)",
   "typography.points": "{n} pt",
   "typography.family": "Police",
   "typography.family_of": "{part} : police, {font}",
