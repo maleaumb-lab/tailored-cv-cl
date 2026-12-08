@@ -109,7 +109,8 @@ _TITLES = {
                   "passions", "activities", "interets"),
     "references": ("references", "referees"),
     "contact": ("contact", "contacts", "coordonnees", "personal details", "informations personnelles",
-                "details", "personal information", "contact details"),
+                "details", "personal information", "contact details", "kontakt", "kontaktdaten",
+                "contatti", "contacto", "contato", "contactgegevens"),
 }
 _TITLE_TYPE = {title: kind for kind, titles in _TITLES.items() for title in titles}
 _KEYWORDS = (

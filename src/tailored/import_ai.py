@@ -238,6 +238,7 @@ _MORE_STREETS = re.compile(
     r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
     r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
 _VIA = re.compile(r"(?<!\w)Via(?!\w)")
+_ZONE_STREET_PREFIX = re.compile(r"^\s*(?:place|bd|av|ave|cours)\.?\s+\S", re.IGNORECASE)
 # Bare years are excluded below. A Dutch postcode can start with one, so recognise its
 # two letters first and keep the common prose phrase "AB Testing" out of that branch.
 _POSTCODE = re.compile(
@@ -325,7 +326,7 @@ def _zone_street(piece: str) -> str:
     """In the contact zone: a piece that names a street, wherever its number stands ("rue des
     Lilas", "Calle Mayor 5", "Hauptstraße 12", "Résidence Les Pins", "bât. B"), without a
     postcode and town that follow it."""
-    if not _street_word(piece):
+    if not (_street_word(piece) or _ZONE_STREET_PREFIX.match(piece)):
         return ""
     return re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", piece.strip())[0].strip()
 
@@ -407,13 +408,14 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
     above the greeting (up to 8). A résumé: lines placed in the header or a Contact section,
     plus the first 8 lines up to the first section title, bullet or dated entry."""
     order = [line["n"] for line in extracted["lines"]]
+    footers = {line["n"] for line in extracted["lines"] if line.get("source") == "footer"}
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
     if local.get("kind") == "letter":
         zone = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
-        return zone | set(top)
+        return zone | set(top) | footers
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
     zone = set(order[: min(end, _ZONE_LINES)])
     roles = local.get("roles", {})
@@ -426,7 +428,7 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
             in_contact = n in contact_titles
         if in_contact or line.get("source") == "header" or any(p.startswith("header.") for p in paths[n]):
             zone.add(n)
-    return zone
+    return zone | footers
 
 
 class _Held:

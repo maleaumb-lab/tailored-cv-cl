@@ -316,6 +316,48 @@ def test_contact_section_after_the_main_pdf_column_is_withheld():
         assert text in payload["lines"]
 
 
+@pytest.mark.parametrize("title", [
+    "KONTAKT", "Kontakt", "Contatti", "Contacto", "Contato", "Contactgegevens", "Kontaktdaten",
+])
+def test_international_contact_titles_start_a_contact_zone(title):
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE"] + ["Managed 15000 customers"] * 7:
+        source.add(text, column=1)
+    source.add(title, column=2)
+    source.add("Hauptstraße, Berlin", column=2)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert local["roles"]["contact_titles"] == [10]
+    assert "Hauptstraße" in mapping.values()
+    assert "Hauptstraße" not in payload["lines"]
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_footer_streets_are_withheld(kind):
+    source = X._Lines()
+    source.add("Avery Finch", size=22)
+    for text in ["EXPERIENCE", "Dear Hiring Team,"] + ["Managed 15000 customers"] * 7:
+        source.add(text)
+    source.add("Hauptstraße, Berlin", source="footer")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    assert 11 in A.contact_zone(extracted, local)
+    assert "Hauptstraße" in mapping.values()
+    assert "Hauptstraße" not in payload["lines"]
+
+
+@pytest.mark.parametrize("street, town", [
+    ("Place Bellecour", "Lyon"), ("Bd Voltaire", "Paris"),
+    ("Cours Lafayette", "Lyon"), ("Av. Foch", "Paris"),
+])
+def test_unnumbered_street_prefixes_in_a_contact_zone(street, town):
+    line = "%s, %s" % (street, town)
+    assert A.address_pieces(line, True) == ([street], [])
+    assert A.address_pieces(line, False) == ([], [])
+
+
 @pytest.mark.parametrize("source_type", ["body", "header"])
 def test_address_late_in_the_header_is_withheld(source_type):
     source = X._Lines()
