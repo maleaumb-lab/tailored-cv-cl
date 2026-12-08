@@ -1,4 +1,7 @@
 // Résumé content + template -> DOM. Used by the editor (on screen) and by print.html (PDF).
+// A cover letter (content.kind === 'letter') is drawn by render_letter.js: renderDocument,
+// renderBlock, updateBlock and fieldNodes hand it over, and layoutPages and fitToWidth work
+// on its sheet unchanged.
 //
 // renderDocument(content, templateKey, opts) -> the sheet element (div.doc-sheet).
 //   opts: {editable, showHidden, photoUrl}
@@ -41,6 +44,7 @@ import { t } from '../i18n.js';
 import * as inline from './inline.js';
 import * as templates from './templates.js';
 import { applyStyle } from './typography.js';
+import { renderLetter, renderLetterBlock, updateLetterBlock } from './render_letter.js'; // cover letters
 
 // The printed page: A4 with these top and bottom margins on every page (the @page rule in
 // doc.css says the same). Left and right margins are padding inside the sheet.
@@ -55,7 +59,8 @@ const PHOTO_URL = /^data:image\/(png|jpeg);base64,[A-Za-z0-9+/]+=*$/;
 // ---------------------------------------------------------------------------
 // Fields
 
-function field(tag, className, path, key, value, ctx, placeholderKey, rich = false) {
+// (field, link and nameField are shared with render_letter.js.)
+export function field(tag, className, path, key, value, ctx, placeholderKey, rich = false) {
   const text = typeof value === 'string' ? value : '';
   if (!text && !ctx.editable) return null;
   const el = document.createElement(tag);
@@ -77,13 +82,14 @@ function known(key) {
   return t(key) !== key;
 }
 
-function link(url, ...children) {
+export function link(url, ...children) {
   return h('a', { href: url, rel: 'noopener noreferrer' }, ...children);
 }
 
 // The whole name in one field; the last word is the surname (shown bold by the templates).
-function nameField(name, ctx) {
-  const el = field('h1', 'doc-name', 'header.name', 'name', name, ctx, 'doc.field.name');
+// path: "header.name" (a résumé) or "sender.name" (a letter).
+export function nameField(name, ctx, path = 'header.name') {
+  const el = field('h1', 'doc-name', path, 'name', name, ctx, 'doc.field.name');
   if (!el || !name) return el;
   const match = /^([\s\S]*\s)(\S+)$/.exec(name);
   el.textContent = '';
@@ -283,8 +289,11 @@ function isSide(ctx, section) {
   return ctx.tpl.layout === 'sidebar' && (ctx.tpl.sideTypes || []).includes(section.type);
 }
 
+const isLetter = (content) => Boolean(content) && content.kind === 'letter';
+
 export function renderDocument(content, templateKey, opts) {
   const ctx = context(content, templateKey, opts);
+  if (isLetter(content)) return renderLetter(content, ctx); // a cover letter: render_letter.js
   const sheet = h('div', {
     class: `doc-sheet doc-tpl-${ctx.tpl.key}${ctx.editable ? ' is-editable' : ''}`,
     'data-template': ctx.tpl.key,
@@ -309,6 +318,7 @@ export function renderDocument(content, templateKey, opts) {
 
 export function renderBlock(content, templateKey, opts, blockId) {
   const ctx = context(content, templateKey, opts);
+  if (isLetter(content)) return renderLetterBlock(content, ctx, blockId);
   if (blockId === 'header') return headerBlock(content, ctx);
   if (blockId === 'contacts') return contactsBlock(content, ctx);
   const section = content.sections.find((s) => s.id === blockId);
@@ -320,7 +330,7 @@ export function renderBlock(content, templateKey, opts, blockId) {
 export function fieldNodes(el, value) {
   const text = typeof value === 'string' ? value : '';
   if (!text) return [];
-  if (el.dataset.path === 'header.name') return Array.from(nameField(text, { editable: false }).childNodes);
+  if (el.dataset.path === 'header.name' || el.dataset.path === 'sender.name') return Array.from(nameField(text, { editable: false }).childNodes);
   if ('rich' in el.dataset) return inline.toNodes(text);
   return [document.createTextNode(text)];
 }
@@ -333,6 +343,7 @@ export function fieldNodes(el, value) {
 //   section, or a hidden one without showHidden).
 // Returns the block's new element, or null when it is not shown.
 export function updateBlock(sheet, content, templateKey, opts, blockId) {
+  if (isLetter(content)) return updateLetterBlock(sheet, content, context(content, templateKey, opts), blockId);
   const old = sheet.querySelector(`[data-id="${blockId}"]`);
   const el = renderBlock(content, templateKey, opts, blockId);
   if (blockId === 'header' || blockId === 'contacts') {

@@ -9,7 +9,8 @@
 //   Keys: Enter in a bullet splits it (at the end: a new empty bullet below), in a keyword
 //   starts the next keyword, in the free-text fields (an entry's text, the summary) is a new
 //   line, anywhere else leaves the field, like Escape. Backspace in an empty bullet or keyword
-//   removes it. Command+B / Command+I in a formatted field. Paste and drop insert plain text.
+//   removes it. In a cover letter, a paragraph and a line of the address act like a bullet:
+//   Enter splits it into two, Backspace in an empty one removes it (never the last paragraph). Command+B / Command+I in a formatted field. Paste and drop insert plain text.
 //   ctx: {state, focusPath(path, where), notice(key, vars), layoutSoon(), undo(), redo(),
 //         onSelectionBar(info | null)}
 // pastedText(dataTransfer, multiline) -> the plain text a paste or a drop inserts.
@@ -29,8 +30,11 @@ export function isRich(el) {
   return 'rich' in el.dataset;
 }
 
-// bullet | tag | multiline (an entry's text: summary and free text) | line
+// bullet | tag | multiline (an entry's text: summary and free text) | line, and in a cover
+// letter: paragraph | address (a line of the recipient's address)
 export function fieldKind(el) {
+  if (/^paragraphs\.[^.]+\.text$/.test(el.dataset.path || '')) return 'paragraph';
+  if (/^recipient\.lines\.[^.]+\.text$/.test(el.dataset.path || '')) return 'address';
   if (/\.bullets\.[^.]+\.text$/.test(el.dataset.path || '')) return 'bullet';
   if (el.dataset.field === 'tag') return 'tag';
   if (el.dataset.field === 'text') return 'multiline';
@@ -287,6 +291,38 @@ export function attachEditing(element, ctx) {
     if (target) ctx.focusPath(bulletPath(sectionId, entryId, target.id), bullets[i - 1] ? 'end' : 'start');
   }
 
+  // A cover letter: Enter inside a paragraph (or an address line) cuts it in two at the caret,
+  // the second part a new paragraph (line) after it; Backspace in an empty one removes it.
+  // One undo step each. op: splitParagraph | splitLine; path(id) -> the new field's path.
+  function splitLetterItem(field, type, path) {
+    const id = field.dataset.path.split('.')[type === 'splitLine' ? 2 : 1];
+    const offsets = rich.selectionOffsets(field) || { start: field.textContent.length, end: field.textContent.length };
+    const clean = (text) => text.replace(/\n+$/, '').replace(/ /g, ' ').replace(/\n/g, ' ');
+    const before = isRich(field) ? rich.textBefore(field, offsets.start) : field.textContent.slice(0, offsets.start);
+    const after = isRich(field) ? rich.textAfter(field, offsets.end) : field.textContent.slice(offsets.end);
+    const result = state.apply({ type, id, before: clean(before).replace(/ +$/, ''), after: clean(after).replace(/^ +/, '') });
+    if (!result.ok) {
+      notice(result.reason, result.vars);
+      return;
+    }
+    ctx.focusPath(path(result.id), 'start');
+  }
+
+  function removeEmptyLetterItem(field, kind) {
+    const isLine = kind === 'address';
+    const id = field.dataset.path.split('.')[isLine ? 2 : 1];
+    const list = (isLine ? valueAt(state.get(), 'recipient.lines') : valueAt(state.get(), 'paragraphs')) || [];
+    const i = list.findIndex((item) => item.id === id);
+    const target = list[i - 1] || list[i + 1] || null;
+    const result = state.apply({ type: isLine ? 'removeLine' : 'removeParagraph', id });
+    if (!result.ok) {
+      notice(result.reason, result.vars);
+      return;
+    }
+    const path = (to) => (isLine ? `recipient.lines.${to}.text` : `paragraphs.${to}.text`);
+    if (target) ctx.focusPath(path(target.id), list[i - 1] ? 'end' : 'start');
+  }
+
   function nextTag(field) {
     const { sectionId, entryId, index } = parsePath(field.dataset.path);
     commit(field);
@@ -334,6 +370,10 @@ export function attachEditing(element, ctx) {
         splitBullet(field);
       } else if (kind === 'tag' && !mod) {
         nextTag(field);
+      } else if ((kind === 'paragraph' || kind === 'address') && !event.shiftKey && !mod) {
+        commit(field);
+        splitLetterItem(field, kind === 'address' ? 'splitLine' : 'splitParagraph',
+          (id) => (kind === 'address' ? `recipient.lines.${id}.text` : `paragraphs.${id}.text`));
       } else {
         field.blur();
       }
@@ -346,6 +386,9 @@ export function attachEditing(element, ctx) {
       } else if (kind === 'tag') {
         event.preventDefault();
         removeEmptyTag(field, true);
+      } else if (kind === 'paragraph' || kind === 'address') {
+        event.preventDefault();
+        removeEmptyLetterItem(field, kind);
       }
     }
   }

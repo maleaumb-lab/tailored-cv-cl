@@ -10,6 +10,7 @@ import { createRouter } from './router.js';
 import { renderSettings } from './settings.js';
 import { showSplash } from './splash.js';
 import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from './editor/resume_editor.js';
+import { leaveLetterEditor, renderLetterEditor } from './editor/letter_editor.js'; // Cover Letter Editor
 import { renderYourData } from './data/your_data.js';
 import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a résumé to a job ad
 import { renderAnalytics } from './analytics/analytics.js'; // Analytics
@@ -72,9 +73,16 @@ function renderView(view, params) {
   if (view !== 'tailor') leaveTailor();
   if (view === 'resume_editor') {
     leaveHome();
+    leaveLetterEditor();
     return renderResumeEditor({ state, params: params || {}, setParams: (next) => router.setParams(next), go });
   }
   leaveResumeEditor();
+  // Cover Letter Editor
+  if (view === 'letter_editor') {
+    leaveHome();
+    return renderLetterEditor({ state, params: params || {}, setParams: (next) => router.setParams(next), go });
+  }
+  leaveLetterEditor();
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh(), go });
   leaveHome();
   // Tailor a résumé to a job ad (from Home's card, Home's "Continue" or the editor's toolbar)

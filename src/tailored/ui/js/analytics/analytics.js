@@ -112,8 +112,8 @@ function calendarCard(data, env) {
 function documentItem(row, env) {
   const actions = row.actions.map((a) => t(`analytics.day.action.${a}`)).join(', ');
   const title = row.title || t('analytics.day.untitled');
-  const open = row.kind === 'resume' && !row.removed
-    ? h('button', { type: 'button', class: 'btn btn-small', text: t('analytics.open'), on: { click: () => env.go('resume_editor', { documentId: row.document_id }) } })
+  const open = (row.kind === 'resume' || row.kind === 'letter') && !row.removed
+    ? h('button', { type: 'button', class: 'btn btn-small', text: t('analytics.open'), on: { click: () => env.go(row.kind === 'letter' ? 'letter_editor' : 'resume_editor', { documentId: row.document_id }) } })
     : null;
   return h('li', { class: 'an-day-item' },
     h('div', { class: 'an-day-main' },
@@ -286,11 +286,10 @@ function documentLinks(app, env) {
     if (!link) continue;
     if (link.removed) {
       parts.push(h('span', { class: 'an-doc is-removed', text: t(`analytics.table.${kind}_removed`) }));
-    } else if (kind === 'resume') {
-      parts.push(h('button', { type: 'button', class: 'an-doc-link', text: link.title, title: t('analytics.open'),
-        on: { click: () => env.go('resume_editor', { documentId: link.id }) } }));
     } else {
-      parts.push(h('span', { class: 'an-doc', text: link.title }));
+      // the résumé opens in the Résumé Editor, the letter in the Cover Letter Editor
+      parts.push(h('button', { type: 'button', class: 'an-doc-link', text: link.title, title: t('analytics.open'),
+        on: { click: () => env.go(kind === 'resume' ? 'resume_editor' : 'letter_editor', { documentId: link.id }) } }));
     }
   }
   return parts.length ? h('div', { class: 'an-docs' }, parts) : null;

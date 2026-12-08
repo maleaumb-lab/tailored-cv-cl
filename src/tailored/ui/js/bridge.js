@@ -17,6 +17,8 @@
 // invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
 // ?photo=1 (the sample résumé has a photo: an invented drawing, made on a canvas).
 // ?save=fail (saving a document fails with invalid_content), ?repaired=1 (the sample opens as repaired).
+// Every profile also opens with two invented sample cover letters (English and French, from
+// fixtures/sample_letter_*.json); ?letters=empty leaves them out.
 // ?source=cancel|slow|<error code> ("Choose a file" is cancelled, takes 4 s, or fails with that code;
 // without it, each choice adds the next invented sample file), ?sources=two (a profile starts with
 // two files in each zone).
@@ -215,6 +217,17 @@ function createMock() {
     }
     return samplePromise;
   };
+  // Cover letters: the two invented sample letters, and the starter wording of a new letter.
+  const fixtures = {};
+  const loadFixture = (name) => {
+    if (!fixtures[name]) {
+      fixtures[name] = fetch(`fixtures/${name}.json`).then((r) => {
+        if (!r.ok) throw new Error(String(r.status));
+        return r.json();
+      });
+    }
+    return fixtures[name];
+  };
   async function seedSample(profileId) {
     if (params.get('docs') === 'empty' || db.seeded[profileId]) return;
     db.seeded[profileId] = true;
@@ -225,6 +238,36 @@ function createMock() {
     } catch (exc) {
       console.warn('[mock] sample résumé not loaded (serve ui/ over http):', exc);
     }
+    // ?letters=empty: no sample letter. ?lang=fr: the French one is the most recent.
+    if (params.get('letters') === 'empty') return;
+    try {
+      const order = params.get('lang') === 'fr' ? ['en', 'fr'] : ['fr', 'en'];
+      for (const lang of order) {
+        const letter = copy(await loadFixture(`sample_letter_${lang}`));
+        const title = lang === 'fr' ? 'Lettre exemple (Camille Durand)' : 'Sample letter (Camille Durand)';
+        addDocument(profileId, 'letter', title, lang, letter, 'classic', { category: 'generic' });
+      }
+    } catch (exc) {
+      console.warn('[mock] sample letters not loaded (serve ui/ over http):', exc);
+    }
+  }
+  // letter_content.new_letter: placeholder wording, and the sender from a résumé when given.
+  async function newLetter(language, header) {
+    const words = (await loadFixture('letter_starter'))[language];
+    const id = () => uid().slice(0, 8);
+    const sender = { name: '', title: '', contacts: [] };
+    if (header) {
+      sender.name = String(header.name || '').slice(0, 200);
+      sender.title = String(header.title || '').slice(0, 200);
+      sender.contacts = (header.contacts || []).slice(0, 12).map((c) => ({ id: id(), type: c.type, label: c.label, url: c.url }));
+    }
+    return {
+      schema: 1, kind: 'letter', language, sender,
+      recipient: { lines: words.recipient.map((text) => ({ id: id(), text })) },
+      place_date: words.place_date, subject: words.subject, greeting: words.greeting,
+      paragraphs: words.paragraphs.map((text) => ({ id: id(), text, hidden: false })),
+      closing: words.closing, signature: { name: sender.name },
+    };
   }
   function addDocument(profileId, kind, title, language, content, template, meta = {}) {
     const stamp = now();
@@ -261,15 +304,31 @@ function createMock() {
     }
     return [out, null];
   }
-  function contentErrors(content) {
+  function contentErrors(content, kind = 'resume') {
     if (!content || typeof content !== 'object' || Array.isArray(content)) return ['content: must be an object'];
     const errors = [];
     if (content.schema !== 1) errors.push('schema: must be 1');
-    if (content.kind !== 'resume') errors.push("kind: must be 'resume'");
+    if (content.kind !== kind) errors.push(`kind: must be '${kind}'`);
     if (!LANGS.includes(content.language)) errors.push('language: must be one of: en, fr');
-    if (!content.header || typeof content.header !== 'object') errors.push('header: must be an object');
-    if (!Array.isArray(content.sections)) errors.push('sections: must be a list');
-    errors.push(...styleErrors(content.style)); // Typography
+    if (kind === 'letter') {
+      // letter_content.validate's main rules
+      if (!content.sender || typeof content.sender !== 'object') errors.push('sender: must be an object');
+      if (!content.recipient || !Array.isArray(content.recipient.lines)) errors.push('recipient.lines: must be a list');
+      for (const key of ['place_date', 'subject', 'greeting', 'closing']) {
+        if (typeof content[key] !== 'string') errors.push(`${key}: must be text`);
+        else if (content[key].length > 200) errors.push(`${key}: must be at most 200 characters`);
+      }
+      const paragraphs = content.paragraphs;
+      if (!Array.isArray(paragraphs) || paragraphs.length < 1 || paragraphs.length > 12) errors.push('paragraphs: must have 1 to 12 items');
+      else paragraphs.forEach((p, i) => {
+        if (!p || typeof p.text !== 'string' || p.text.length > 2000 || typeof p.hidden !== 'boolean') errors.push(`paragraphs[${i}]: not usable`);
+      });
+      if (!content.signature || typeof content.signature.name !== 'string') errors.push('signature.name: must be text');
+    } else {
+      if (!content.header || typeof content.header !== 'object') errors.push('header: must be an object');
+      if (!Array.isArray(content.sections)) errors.push('sections: must be a list');
+    }
+    errors.push(...styleErrors(content.style, kind)); // Typography
     return errors;
   }
   const needProfile = () => (db.active ? null : fail('no_profile', 'Open a profile first'));
@@ -428,11 +487,22 @@ function createMock() {
       }
       return doc ? ok({ ...summary(doc), content: copy(doc.content) }) : fail('not_found');
     },
-    document_create(kind, title, language) {
+    async document_create(kind, title, language, fromResumeId = null) {
       if (needProfile()) return needProfile();
-      if (kind !== 'resume' || !LANGS.includes(language)) return fail('bad_request');
+      if ((kind !== 'resume' && kind !== 'letter') || !LANGS.includes(language)) return fail('bad_request');
       const [clean, code] = cleanTitle(title);
       if (code) return fail(code);
+      if (kind === 'letter') {
+        let header = null;
+        if (fromResumeId !== null && fromResumeId !== undefined) {
+          const source = ownDocument(fromResumeId);
+          if (!source) return fail('not_found');
+          if (source.kind !== 'resume') return fail('bad_request');
+          header = copy(source.content.header);
+        }
+        return ok(summary(addDocument(db.active, kind, clean, language, await newLetter(language, header), 'classic')));
+      }
+      if (fromResumeId !== null && fromResumeId !== undefined) return fail('bad_request');
       const fr = language === 'fr';
       const section = (type, name) => ({ id: uid().slice(0, 8), type, title: name, visible: true, entries: [] });
       const content = {
@@ -452,11 +522,11 @@ function createMock() {
       if (params.get('save') === 'fail') {
         return fail('invalid_content', 'sections[1].entries[0].title: longer than 200 characters', { errors: ['mock failure'] });
       }
-      const errors = contentErrors(content);
-      if (errors.length) return fail('invalid_content', errors.join('; '), { errors });
-      if (typeof template !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(template)) return fail('bad_request');
       const doc = ownDocument(id);
       if (!doc) return fail('not_found');
+      const errors = contentErrors(content, doc.kind);
+      if (errors.length) return fail('invalid_content', errors.join('; '), { errors });
+      if (typeof template !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(template)) return fail('bad_request');
       const stamp = now();
       doc.content = copy(content);
       doc.template = template;
@@ -678,7 +748,7 @@ function createMock() {
     document_photo(id) {
       if (needProfile()) return needProfile();
       const doc = ownDocument(id);
-      if (!doc || !doc.content.header.photo) return fail('not_found');
+      if (!doc || doc.kind !== 'resume' || !doc.content.header.photo) return fail('not_found'); // a letter has none
       return ok({ data_url: mockPortrait() });
     },
     document_export_pdf(id) {
@@ -687,7 +757,7 @@ function createMock() {
       if (!doc) return fail('not_found');
       if (params.get('pdf') === 'fail') return fail('export_failed', 'The PDF could not be made: mock failure');
       const name = doc.title.replace(/[^\p{L}\p{N} _-]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'resume';
-      return ok({ path: `~/Library/Application Support/Tailored CV + CL (mock)/files/exports/${name}.pdf`, pages: 2 });
+      return ok({ path: `~/Library/Application Support/Tailored CV + CL (mock)/files/exports/${name}.pdf`, pages: doc.kind === 'letter' ? 1 : 2 });
     },
     // ----- the Résumé Editor (same codes as api.py) -----
     document_reveal_export(path) {

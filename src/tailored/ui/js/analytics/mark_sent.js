@@ -11,6 +11,7 @@ import { longDate } from './calendar.js';
 function presetFor(doc) {
   return {
     resume_document_id: doc.kind === 'resume' ? doc.id : '',
+    letter_document_id: doc.kind === 'letter' ? doc.id : '', // from the Cover Letter Editor
     company: doc.company || '', role: doc.role || '', industry: doc.industry || '',
     language: doc.language === 'en' || doc.language === 'fr' ? doc.language : '',
   };

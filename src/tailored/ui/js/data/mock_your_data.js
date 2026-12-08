@@ -147,7 +147,7 @@ export function installYourDataMock(api, env) {
       );
     }
     if (params.get('docs') === 'empty') return;
-    const sample = db.documents.find((d) => d.profile_id === pid);
+    const sample = db.documents.find((d) => d.profile_id === pid && d.kind === 'resume');
     if (!sample) return;
     sample.industry = sample.industry || 'Banking';
     const extra = [

@@ -475,6 +475,154 @@
   border-radius: 0;
 }
 
+/* ---------- Cover letter (js/doc/render_letter.js) ----------
+   The same sheet, page margins and page layout as the résumé, one column. Each template keeps
+   its résumé look for the name, the title line, the contacts and the accent, so a résumé and
+   its letter read as one set. Typography parts of a letter: name, sender (title line and
+   contacts), recipient, date, subject, body (greeting and paragraphs), closing, signature. */
+
+.doc-letter .lt-body {
+  padding: 0 22mm;
+}
+
+.doc-letter .lt-sender-title {
+  padding-top: 1.6mm;
+  color: var(--doc-accent);
+  font-family: var(--doc-font-sender, var(--doc-sans));
+  font-size: var(--doc-size-sender, 10.5pt);
+  font-weight: var(--doc-weight-sender, 500);
+  letter-spacing: 0.01em;
+}
+
+.doc-letter .lt-sender .doc-contacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 4.6mm;
+  padding-top: 2.6mm;
+  font-family: var(--doc-font-sender, var(--doc-sans));
+  font-size: var(--doc-size-sender, 8.6pt);
+  font-weight: var(--doc-weight-sender, 400);
+}
+
+.doc-letter .lt-address {
+  padding-top: 11mm;
+}
+
+/* A French letter puts the address (and the place and date) on the right, an English one on
+   the left. */
+.doc-letter .lt-lang-fr .lt-address,
+.doc-letter .lt-lang-fr .lt-date {
+  padding-left: 92mm;
+}
+
+.doc-letter .lt-recipient {
+  font-family: var(--doc-font-recipient, var(--doc-sans));
+  font-size: var(--doc-size-recipient, 9.5pt);
+  font-weight: var(--doc-weight-recipient, 400);
+  line-height: 1.45;
+}
+
+.doc-letter .lt-date {
+  padding-top: 9mm;
+  color: var(--doc-soft);
+  font-family: var(--doc-font-date, var(--doc-sans));
+  font-size: var(--doc-size-date, 9.5pt);
+  font-weight: var(--doc-weight-date, 400);
+}
+
+.doc-letter .lt-subject {
+  padding-top: 8mm;
+  color: var(--doc-ink);
+  font-family: var(--doc-font-subject, var(--doc-sans));
+  font-size: var(--doc-size-subject, 10pt);
+  font-weight: var(--doc-weight-subject, 650);
+}
+
+.doc-letter .lt-greeting {
+  padding-top: 7mm;
+}
+
+.doc-letter .lt-greeting,
+.doc-letter .lt-paragraph {
+  font-family: var(--doc-font-body, var(--doc-sans));
+  font-size: var(--doc-size-body, 10pt);
+  font-weight: var(--doc-weight-body, 400);
+  line-height: 1.5;
+}
+
+.doc-letter .lt-paragraph {
+  padding-top: 3.2mm;
+  white-space: pre-line;
+}
+
+.doc-letter .lt-greeting + .lt-paragraphs > .lt-paragraph:first-child {
+  padding-top: 4mm;
+}
+
+.doc-letter .lt-signoff {
+  padding-top: 7mm;
+}
+
+.doc-letter .lt-closing {
+  font-family: var(--doc-font-closing, var(--doc-sans));
+  font-size: var(--doc-size-closing, 10pt);
+  font-weight: var(--doc-weight-closing, 400);
+  line-height: 1.5;
+}
+
+.doc-letter .lt-signature {
+  padding-top: 14mm;
+  font-family: var(--doc-font-signature, var(--doc-sans));
+  font-size: var(--doc-size-signature, 11pt);
+  font-weight: var(--doc-weight-signature, 600);
+}
+
+/* Classic: the résumé's serif name over a green rule, the signature in the same serif. */
+.doc-letter.doc-tpl-classic .doc-header {
+  display: block;
+}
+
+.doc-letter.doc-tpl-classic .lt-signature {
+  font-family: var(--doc-font-signature, var(--doc-serif));
+  font-size: var(--doc-size-signature, 12pt);
+  font-weight: var(--doc-weight-signature, 600);
+}
+
+/* Modern: the résumé's light sans name and spaced capitals in oak, on the side column's tint. */
+.doc-letter.doc-tpl-modern .lt-sender {
+  padding: 6mm 7mm 5.4mm;
+  border-left: 1.2mm solid var(--doc-accent);
+  background: var(--doc-tint);
+}
+
+.doc-letter.doc-tpl-modern .lt-sender-title {
+  padding-top: 2.2mm;
+  font-size: var(--doc-size-sender, 8.6pt);
+  font-weight: var(--doc-weight-sender, 650);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.doc-letter.doc-tpl-modern .doc-contact {
+  padding-top: 0;
+}
+
+.doc-letter.doc-tpl-modern .doc-contact-label {
+  display: inline;
+  padding-right: 1.3mm;
+}
+
+.doc-letter.doc-tpl-modern .lt-subject {
+  color: var(--doc-accent);
+}
+
+@media screen {
+  /* No side column on a letter (print.js leaves out the root tint too). */
+  .doc-sheet.doc-letter.doc-tpl-modern {
+    background-image: none;
+  }
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {

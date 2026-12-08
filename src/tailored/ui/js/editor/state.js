@@ -38,9 +38,15 @@
 // Consecutive setText on the same path less than 1 s apart are one undo step (typing), never
 // across a save, an undo or a redo; noMerge makes its own step (bold, a link). Consecutive
 // setFont on the same part less than 1 s apart are one step too.
+//
+// A cover letter (content.kind === 'letter') has its own operations, in letter_ops.js, with
+// the same undo, merging and saved marker; setTemplate, replaceAll, setFont and resetFonts
+// are shared (fonts use the letter's typography parts). changedSectionId is then the letter
+// block drawn again (sender, recipient, date, subject, greeting, body, signoff) or "style".
 
 import * as templates from '../doc/templates.js';
 import * as typography from '../doc/typography.js';
+import { collectLetterIds, createLetterOps } from './letter_ops.js';
 
 // content.py's limits (tests/test_editor_hooks.py compares them).
 export const LIMITS = {
@@ -147,6 +153,10 @@ function randomId() {
 }
 
 function collectIds(content, used) {
+  if (content.kind === 'letter') {
+    collectLetterIds(content, used);
+    return;
+  }
   for (const c of content.header.contacts) used.add(c.id);
   for (const s of content.sections) {
     used.add(s.id);
@@ -159,6 +169,7 @@ function collectIds(content, used) {
 
 export function createEditorState(initialContent, initialTemplate, options = {}) {
   const now = options.now || (() => Date.now());
+  const isLetter = Boolean(initialContent) && initialContent.kind === 'letter';
   const used = new Set();
   collectIds(initialContent, used);
   let current = { content: initialContent, template: templates.get(initialTemplate).key };
@@ -259,7 +270,10 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     },
     replaceAll(c, op) {
       const content = op.content;
-      if (!content || typeof content !== 'object' || !Array.isArray(content.sections) || !content.header) refuse('editor.bad_value');
+      if (!content || typeof content !== 'object') refuse('editor.bad_value');
+      // a version of the same kind of document only
+      if (isLetter ? (content.kind !== 'letter' || !Array.isArray(content.paragraphs) || !content.sender || !content.recipient)
+        : (content.kind === 'letter' || !Array.isArray(content.sections) || !content.header)) refuse('editor.bad_value');
       collectIds(content, used);
       return { content, template: templates.get(op.template).key, changed: null };
     },
@@ -371,14 +385,14 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     },
     // ---- Typography: fonts per part (content.style) ----
     setFont(c, op) {
-      if (!typography.part(op.part)) refuse('editor.bad_value');
+      if (!typography.part(op.part, c.kind)) refuse('editor.bad_value');
       const given = typography.FONT_FIELDS.filter((f) => Object.prototype.hasOwnProperty.call(op, f) && op[f] !== undefined);
       if (!given.length) refuse('editor.bad_value');
       const before = typography.settingOf(c, op.part);
       const setting = { ...before };
       for (const f of given) {
         if (op[f] === null) delete setting[f];
-        else if (typography.fieldOk(op.part, f, op[f])) setting[f] = op[f];
+        else if (typography.fieldOk(op.part, f, op[f], c.kind)) setting[f] = op[f];
         else refuse('editor.bad_value');
       }
       const same = typography.FONT_FIELDS.every((f) => setting[f] === before[f]);
@@ -386,7 +400,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     },
     resetFonts(c, op) {
       if (op.part !== undefined) {
-        if (!typography.part(op.part)) refuse('editor.bad_value');
+        if (!typography.part(op.part, c.kind)) refuse('editor.bad_value');
         const fonts = c.style && c.style.fonts;
         const has = Boolean(fonts) && Object.prototype.hasOwnProperty.call(fonts, op.part);
         return { content: has ? withFonts(c, op.part, {}) : c, changed: 'style' };
@@ -396,6 +410,26 @@ export function createEditorState(initialContent, initialTemplate, options = {})
       return { content: rest, changed: 'style' };
     },
   };
+
+  // A letter: its own operations (letter_ops.js), and the shared template, version and fonts.
+  const ops = !isLetter ? OPS : {
+    ...createLetterOps({
+      newId, refuse, checkText, replaceAt, insertAt, removeAt, moveTo, indexById, insertIndex, moveIndex,
+      contactTypes: templates.CONTACT_TYPES,
+    }),
+    setTemplate: OPS.setTemplate,
+    replaceAll: OPS.replaceAll,
+    setFont: OPS.setFont,
+    resetFonts: OPS.resetFonts,
+  };
+  // setText's result for either kind (the same value again makes no step).
+  if (isLetter) {
+    const letterSetText = ops.setText;
+    ops.setText = (c, op) => {
+      const [content, changed] = letterSetText(c, op.path, op.value);
+      return { content: valueAt(c, op.path) === op.value ? c : content, changed };
+    };
+  }
 
   // The content with one part's setting (an empty one is taken away, and so is a style left
   // with no font: a document without overrides has no "style").
@@ -420,10 +454,10 @@ export function createEditorState(initialContent, initialTemplate, options = {})
   }
 
   function apply(op) {
-    if (!op || !Object.prototype.hasOwnProperty.call(OPS, op.type)) return { ok: false, reason: 'editor.bad_value', vars: {} };
+    if (!op || !Object.prototype.hasOwnProperty.call(ops, op.type)) return { ok: false, reason: 'editor.bad_value', vars: {} };
     let step;
     try {
-      step = OPS[op.type](current.content, op);
+      step = ops[op.type](current.content, op);
     } catch (exc) {
       if (exc instanceof Refused) return { ok: false, reason: exc.reason, vars: exc.vars };
       throw exc;

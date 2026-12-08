@@ -1,5 +1,6 @@
 // The Typography tab of the editor's panel: a font, a size and a weight for each named part
-// of the résumé (doc/typography.js), each with Reset, and Reset all. Also the panel's tabs
+// of the résumé or the cover letter (doc/typography.js; the kind is the state's content's),
+// each with Reset, and Reset all. Also the panel's tabs
 // (Structure, Typography) and the toolbar's "Aa" button that opens this tab.
 //
 // createTypographyPanel({state, page}) -> {element, refresh(), destroy()}
@@ -26,7 +27,8 @@ function points(n) {
   }
 }
 
-const partName = (key) => t(`typography.part.${key}`);
+// A part's name in the tab: a cover letter's parts have their own (typography.letter_part.*).
+const partName = (key, kind) => t(kind === 'letter' ? `typography.letter_part.${key}` : `typography.part.${key}`);
 
 // ---------------------------------------------------------------------------
 // The font list
@@ -104,15 +106,17 @@ export function createTypographyPanel({ state, page }) {
     h('div', { class: 'ty-foot' }, resetAll));
 
   const apply = (op) => state.apply(op);
+  const kind = state.get().kind === 'letter' ? 'letter' : 'resume'; // the parts of a résumé or a letter
+  const name = (key) => partName(key, kind);
 
-  for (const p of typography.PARTS) {
-    const label = h('span', { class: 'ty-label', id: `ty-label-${p.key}`, text: partName(p.key) });
+  for (const p of typography.partsFor(kind)) {
+    const label = h('span', { class: 'ty-label', id: `ty-label-${p.key}`, text: name(p.key) });
     const family = h('button', { type: 'button', class: 'ty-family', 'aria-haspopup': 'listbox' });
-    const size = h('select', { class: 'ty-size', 'aria-label': t('typography.size_of', { part: partName(p.key) }) },
+    const size = h('select', { class: 'ty-size', 'aria-label': t('typography.size_of', { part: name(p.key) }) },
       h('option', { value: '' }),
-      typography.sizes(p.key).map((n) => h('option', { value: String(n), text: t('typography.points', { n: points(n) }) })));
-    const weight = h('select', { class: 'ty-weight', 'aria-label': t('typography.weight_of', { part: partName(p.key) }) });
-    const reset = h('button', { type: 'button', class: 'icon-btn ty-reset', 'aria-label': t('typography.reset_part', { part: partName(p.key) }), title: t('typography.reset') }, icon('retry'));
+      typography.sizes(p.key, kind).map((n) => h('option', { value: String(n), text: t('typography.points', { n: points(n) }) })));
+    const weight = h('select', { class: 'ty-weight', 'aria-label': t('typography.weight_of', { part: name(p.key) }) });
+    const reset = h('button', { type: 'button', class: 'icon-btn ty-reset', 'aria-label': t('typography.reset_part', { part: name(p.key) }), title: t('typography.reset') }, icon('retry'));
     const row = h('li', { class: 'ty-row', dataset: { part: p.key } },
       h('div', { class: 'ty-row-head' }, label, reset),
       h('div', { class: 'ty-row-controls' }, family, size, weight));
@@ -148,14 +152,14 @@ export function createTypographyPanel({ state, page }) {
   function refresh() {
     const content = state.get();
     const template = state.template();
-    for (const p of typography.PARTS) {
+    for (const p of typography.partsFor(kind)) {
       const { family, size, weight, reset } = rows.get(p.key);
       const setting = typography.settingOf(content, p.key);
       const f = setting.family ? typography.font(setting.family) : null;
       family.textContent = f ? f.name : t('typography.default');
       family.style.fontFamily = f ? f.stack : '';
       family.classList.toggle('is-set', Boolean(f));
-      family.setAttribute('aria-label', t('typography.family_of', { part: partName(p.key), font: family.textContent }));
+      family.setAttribute('aria-label', t('typography.family_of', { part: name(p.key), font: family.textContent }));
       size.options[0].textContent = t('typography.default_size', { n: points(p.defaults[template] || p.defaults.classic) });
       size.value = setting.size !== undefined ? String(setting.size) : '';
       size.classList.toggle('is-set', setting.size !== undefined);

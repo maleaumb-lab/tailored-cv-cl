@@ -2,7 +2,10 @@
 // highlighted item, the hover controls and the selection bar.
 //
 // createPage({state, scroller, onNotice(key, vars), confirmDelete(title), chooseSectionType(anchor),
-//             openLink({rect, href, apply(href) -> {ok, reason}}), photoUrl}) -> {
+//             openLink({rect, href, apply(href) -> {ok, reason}}), photoUrl, onLayout({pages})}) -> {
+// A cover letter (state.get().kind === 'letter') uses the same page: its blocks are drawn
+// again by id (render.updateBlock hands them to render_letter.js); it has no hover controls.
+// onLayout is told the page count each time the page breaks are measured.
 //   element      put it in `scroller` (the element that scrolls), then call render()
 //   render()     the whole sheet (also after a template change)
 //   focusPath(path, 'start'|'end'), focusFirst(entryId)
@@ -34,6 +37,7 @@ const ENTRY_TEXT = /^sections\.([^.]+)\.entries\.([^.]+)\.text$/;
 export function createPage(options) {
   const { state, scroller } = options;
   const notice = options.onNotice || (() => {});
+  const isLetter = state.get().kind === 'letter'; // a cover letter: render_letter.js draws it
   const wrap = h('div', { class: 'ed-sheet-wrap' });
   const selbar = selectionBar();
   const element = h('div', { class: 'ed-page' }, wrap, selbar.element);
@@ -84,7 +88,7 @@ export function createPage(options) {
   function markPart() {
     if (!sheet) return;
     for (const el of sheet.querySelectorAll('.ed-part-hl')) el.classList.remove('ed-part-hl');
-    const p = partShown ? typography.part(partShown) : null;
+    const p = partShown ? typography.part(partShown, state.get().kind) : null;
     if (p) for (const el of sheet.querySelectorAll(p.selector)) el.classList.add('ed-part-hl');
   }
 
@@ -157,8 +161,9 @@ export function createPage(options) {
     clearTimeout(layoutTimer);
     layoutTimer = null;
     if (!sheet || !sheet.isConnected || destroyed) return;
-    render.layoutPages(sheet);
+    const laid = render.layoutPages(sheet);
     controls.refresh();
+    if (options.onLayout) options.onLayout(laid);
   }
 
   function layoutSoon() {
@@ -290,7 +295,9 @@ export function createPage(options) {
     onSelectionBar: (info) => selbar.update(info),
   });
 
-  const controls = createHoverControls({
+  // The hover controls move and delete résumé sections, entries and bullets; a cover letter's
+  // paragraphs are moved from its structure panel (and by keyboard there).
+  const controls = isLetter ? { show() {}, hide() {}, refresh() {}, destroy() {} } : createHoverControls({
     wrap,
     state,
     focusPath,
@@ -323,7 +330,7 @@ export function createPage(options) {
     fit,
     setPhoto(url) {
       photo = url || null;
-      if (sheet) refreshHeader();
+      if (sheet && !isLetter) refreshHeader();
       layoutNextFrame();
     },
     format: (kind) => editing.format(kind),

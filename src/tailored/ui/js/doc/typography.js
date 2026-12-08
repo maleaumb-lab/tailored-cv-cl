@@ -14,6 +14,8 @@
 // letters. Each stack ends in a generic family. New York is the system serif: WebKit reaches
 // it through ui-serif (Safari 13.1 and later); where ui-serif is unknown, Georgia is used.
 // content.py has the same keys, parts and ranges (tests/test_typography.py compares them).
+// A cover letter has parts of its own (LETTER_PARTS): the functions below take the
+// document's kind as their last argument ('resume' when it is left out).
 
 export const FONTS = [
   { key: 'helvetica_neue', name: 'Helvetica Neue', stack: '"Helvetica Neue", Helvetica, Arial, sans-serif', category: 'sans', weights: [400, 500, 700] },
@@ -57,6 +59,19 @@ export const PARTS = [
   { key: 'tags', min: 8, max: 11, defaults: { classic: 9.5, modern: 8 }, selector: '.doc-tag' },
 ];
 
+// A cover letter's parts (render_letter.js draws them; doc.css has the template sizes).
+// letter_content.FONT_PARTS in Python has the same keys and ranges.
+export const LETTER_PARTS = [
+  { key: 'name', min: 16, max: 36, defaults: { classic: 25, modern: 24 }, selector: '.doc-name' },
+  { key: 'sender', min: 8, max: 12, defaults: { classic: 8.6, modern: 8.6 }, selector: '.lt-sender-title, .lt-sender .doc-contacts' },
+  { key: 'recipient', min: 8, max: 12, defaults: { classic: 9.5, modern: 9.5 }, selector: '.lt-recipient' },
+  { key: 'date', min: 8, max: 12, defaults: { classic: 9.5, modern: 9.5 }, selector: '.lt-date' },
+  { key: 'subject', min: 9, max: 14, defaults: { classic: 10, modern: 10 }, selector: '.lt-subject' },
+  { key: 'body', min: 9, max: 13, defaults: { classic: 10, modern: 10 }, selector: '.lt-greeting, .lt-paragraph' },
+  { key: 'closing', min: 9, max: 13, defaults: { classic: 10, modern: 10 }, selector: '.lt-closing' },
+  { key: 'signature', min: 9, max: 18, defaults: { classic: 12, modern: 11 }, selector: '.lt-signature' },
+];
+
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
@@ -64,33 +79,38 @@ export function font(key) {
   return FONTS.find((f) => f.key === key) || null;
 }
 
-export function part(key) {
-  return PARTS.find((p) => p.key === key) || null;
+// The parts of a kind of document ('resume' when left out), in the Typography tab's order.
+export function partsFor(kind) {
+  return kind === 'letter' ? LETTER_PARTS : PARTS;
 }
 
-export function sizes(partKey) {
-  const p = part(partKey);
+export function part(key, kind) {
+  return partsFor(kind).find((p) => p.key === key) || null;
+}
+
+export function sizes(partKey, kind) {
+  const p = part(partKey, kind);
   const out = [];
   if (!p) return out;
   for (let n = p.min; n <= p.max + 1e-9; n += SIZE_STEP) out.push(Math.round(n * 2) / 2);
   return out;
 }
 
-export function sizeOk(partKey, size) {
-  const p = part(partKey);
+export function sizeOk(partKey, size, kind) {
+  const p = part(partKey, kind);
   return Boolean(p) && typeof size === 'number' && isFinite(size) && size >= p.min && size <= p.max && Number.isInteger(size * 2);
 }
 
 // Is one field of a part's setting usable? (content.py's rules.)
-export function fieldOk(partKey, field, value) {
+export function fieldOk(partKey, field, value, kind) {
   if (field === 'family') return typeof value === 'string' && Boolean(font(value));
-  if (field === 'size') return sizeOk(partKey, value);
+  if (field === 'size') return sizeOk(partKey, value, kind);
   if (field === 'weight') return WEIGHTS.includes(value);
   return false;
 }
 
 // The problems content.validate would report for `style` (the browser mock's check).
-export function styleErrors(style) {
+export function styleErrors(style, kind) {
   if (style === undefined) return [];
   if (!isObject(style)) return ['style: must be an object'];
   const errors = Object.keys(style).filter((k) => k !== 'fonts').map((k) => `style: unknown key '${k}'`);
@@ -98,12 +118,12 @@ export function styleErrors(style) {
   if (!isObject(style.fonts)) return errors.concat('style.fonts: must be an object');
   for (const [key, setting] of Object.entries(style.fonts)) {
     const path = `style.fonts.${key}`;
-    if (!part(key)) errors.push(`${path}: unknown part`);
+    if (!part(key, kind)) errors.push(`${path}: unknown part`);
     else if (!isObject(setting)) errors.push(`${path}: must be an object`);
     else {
       for (const [field, value] of Object.entries(setting)) {
         if (!FONT_FIELDS.includes(field)) errors.push(`${path}: unknown key '${field}'`);
-        else if (!fieldOk(key, field, value)) errors.push(`${path}.${field}: not usable`);
+        else if (!fieldOk(key, field, value, kind)) errors.push(`${path}.${field}: not usable`);
       }
     }
   }
@@ -121,13 +141,14 @@ export const cssPart = (partKey) => partKey.replace(/_/g, '-');
 // Puts the document's overrides on the sheet as custom properties (and takes away the ones
 // it no longer has). Only usable values are set.
 export function applyStyle(sheet, content) {
-  for (const p of PARTS) {
+  const kind = content && content.kind === 'letter' ? 'letter' : 'resume';
+  for (const p of partsFor(kind)) {
     const setting = settingOf(content, p.key);
     const name = cssPart(p.key);
     const values = {
-      font: fieldOk(p.key, 'family', setting.family) ? font(setting.family).stack : '',
-      size: fieldOk(p.key, 'size', setting.size) ? `${setting.size}pt` : '',
-      weight: fieldOk(p.key, 'weight', setting.weight) ? String(setting.weight) : '',
+      font: fieldOk(p.key, 'family', setting.family, kind) ? font(setting.family).stack : '',
+      size: fieldOk(p.key, 'size', setting.size, kind) ? `${setting.size}pt` : '',
+      weight: fieldOk(p.key, 'weight', setting.weight, kind) ? String(setting.weight) : '',
     };
     for (const [kind, value] of Object.entries(values)) {
       if (value) sheet.style.setProperty(`--doc-${kind}-${name}`, value);

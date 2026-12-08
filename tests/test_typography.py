@@ -227,8 +227,12 @@ def test_the_interface_lists_the_same_families_parts_and_weights():
     fonts = re.findall(r"\{ key: '(\w+)', name: '[^']+', stack: ", source)
     assert tuple(fonts) == content.FONT_FAMILIES
     parts = re.findall(r"\{ key: '(\w+)', min: ([\d.]+), max: ([\d.]+),", source)
+    # the résumé's parts, then the cover letter's (letter_content.FONT_PARTS)
+    from tailored import letter_content
     assert [(k, float(lo), float(hi)) for k, lo, hi in parts] == [
         (k, float(lo), float(hi)) for k, (lo, hi) in content.FONT_PARTS.items()
+    ] + [
+        (k, float(lo), float(hi)) for k, (lo, hi) in letter_content.FONT_PARTS.items()
     ]
     weights = re.search(r"export const WEIGHTS = \[([^\]]*)\];", source).group(1)
     assert tuple(int(w) for w in re.findall(r"\d+", weights)) == content.FONT_WEIGHTS
