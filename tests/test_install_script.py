@@ -80,3 +80,7 @@ def test_every_failure_after_pip_puts_the_libraries_back():
 def test_final_message_does_not_promise_an_update_at_every_launch():
     assert "updates itself each time you open it" not in TEXT
     assert "updates itself when a new version is out" in TEXT
+
+
+def test_an_install_drops_any_update_watch():
+    assert '"$RUNTIME/update-watch.json"' in TEXT

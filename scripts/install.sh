@@ -349,7 +349,8 @@ EOF
     fi
     die "cannot put the new version in place"
   fi
-  rm -rf "$RUNTIME/incoming" "$RUNTIME/bad-release"
+  # A fresh install is not a fresh update: no rollback watch is carried over.
+  rm -rf "$RUNTIME/incoming" "$RUNTIME/bad-release" "$RUNTIME/update-watch.json"
 
   step "Building $APP_NAME.app in ~/Applications"
   rm -rf "$APP"

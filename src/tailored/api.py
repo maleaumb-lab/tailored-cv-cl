@@ -48,6 +48,7 @@ TAILOR_TASKS = (tailoring.TASK, letter_tailoring.TASK_LETTER, letter_tailoring.T
 from . import analytics, applications  # Analytics
 from .applications import ApplicationError
 from . import import_ai, imports  # Import a file into an editable document
+from . import update_watch
 # Keyword labels: the profile's groups, the view switches, AI suggestions
 from . import label_groups, label_suggest
 from .label_groups import LabelGroupError
@@ -378,6 +379,7 @@ class Api:
 
     @_endpoint(locked=False)
     def boot(self) -> Dict[str, Any]:
+        update_watch.started()  # the page runs: a fresh update is a good one
         ai = self._refresh_ai()  # runs `claude auth status`: outside the lock
         with db.LOCK:
             self._active_id = None  # the picker always shows at launch

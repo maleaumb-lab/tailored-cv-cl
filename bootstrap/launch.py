@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 import zlib
 from pathlib import Path
-from typing import Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 REPO = "maleaumb-lab/tailored-cv-cl"
@@ -40,7 +40,6 @@ MAX_JSON_BYTES = 1024 * 1024
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 MAX_UNPACKED_BYTES = 300 * 1024 * 1024
 PIP_TIMEOUT = 30 * 60
-STARTUP_TIMEOUT = 10.0
 CHECK_MARKER = "Tailored launcher checks passed"
 LOG_LIMIT_BYTES = 100 * 1024
 
@@ -660,34 +659,112 @@ def _update_locked(runtime: Path, repo: str) -> bool:
     return True
 
 
-def launch_after_update(runtime: Path) -> Optional[int]:
-    """Return the child's exit code, or None to start the restored release."""
-    current, previous = runtime / "current", runtime / "previous"
-    with update_lock(runtime) as have_lock:
-        program, argv, env = build_launch(runtime, os.environ)
-        child = subprocess.Popen(argv, executable=program, env=env)
+# ---------------------------------------------------------------------------
+# Watching the first start of a fresh update (the app side is tailored/update_watch.py)
+# ---------------------------------------------------------------------------
+
+WATCH_NAME = "update-watch.json"
+WATCH_ENV = "TAILORED_UPDATE_WATCH"
+
+
+def _watch_file(runtime: Path) -> Path:
+    return Path(runtime) / WATCH_NAME
+
+
+def db_user_version(runtime: Path) -> int:
+    """The schema version of ``app.db`` beside the runtime folder, read only (0 when none)."""
+    path = Path(runtime).parent / "app.db"
+    if not path.is_file():
+        return 0
+    try:
+        import sqlite3
+
+        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
         try:
-            status = child.wait(timeout=STARTUP_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            status = None
-        if status and have_lock and previous.is_dir():
-            tag_file = current / ".release-tag"
-            tag = tag_file.read_text(encoding="utf-8").strip()
-            log(runtime, "%s exited during startup (status %d); restoring previous release" % (tag, status))
-            if needs_pip(previous, current) and not run_pip(runtime, previous / "requirements.txt"):
-                raise BrokenInstall("could not restore the previous release's libraries")
-            # Move the previous release out of the way before apply_update rotates current.
-            rollback = runtime / "rollback"
-            previous.rename(rollback)
-            try:
-                apply_update(runtime, rollback)
-            except (UpdateError, OSError):
-                if rollback.exists() and not previous.exists():
-                    rollback.rename(previous)
-                raise
-            record_bad_release(runtime, tag)
-            return None
-    return child.wait() if status is None else status
+            return int(conn.execute("PRAGMA user_version").fetchone()[0])
+        finally:
+            conn.close()
+    except Exception:
+        return 0
+
+
+def _release_tag(folder: Path) -> str:
+    try:
+        return (Path(folder) / ".release-tag").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def start_watch(runtime: Path) -> None:
+    """After an update: watch the first start of the new version. The app clears the file
+    when its page starts, or marks it failed when it cannot start."""
+    data = {"tag": _release_tag(Path(runtime) / "current"), "user_version": db_user_version(runtime),
+            "state": "pending"}
+    try:
+        _watch_file(runtime).write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def read_watch(runtime: Path) -> Optional[Dict[str, Any]]:
+    try:
+        data = json.loads(_watch_file(runtime).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _drop_watch(runtime: Path) -> None:
+    try:
+        _watch_file(runtime).unlink()
+    except OSError:
+        pass
+
+
+def check_watch(runtime: Path) -> bool:
+    """At launch: go back to the previous version when the freshly updated one reported that it
+    could not start. Never for a version that was only killed (still "pending"), and never when
+    that start upgraded the database (the previous version cannot read it). True on rollback."""
+    runtime = Path(runtime)
+    watch = read_watch(runtime)
+    if watch is None:
+        if _watch_file(runtime).exists():
+            _drop_watch(runtime)
+        return False
+    current, previous = runtime / "current", runtime / "previous"
+    tag = _release_tag(current)
+    if not tag or watch.get("tag") != tag:
+        _drop_watch(runtime)  # another version was installed since
+        return False
+    if watch.get("state") != "failed":
+        return False
+    with update_lock(runtime) as have_lock:
+        if not have_lock:
+            return False
+        if not previous.is_dir():
+            log(runtime, "%s could not start and there is no previous version to go back to" % tag)
+            _drop_watch(runtime)
+            return False
+        recorded = watch.get("user_version")
+        if not isinstance(recorded, int) or db_user_version(runtime) > recorded:
+            log(runtime, "%s could not start but upgraded the database; keeping it" % tag)
+            _drop_watch(runtime)
+            return False
+        log(runtime, "%s could not start (%s); going back to the previous version" % (tag, watch.get("reason", "")))
+        if needs_pip(previous, current) and not run_pip(runtime, previous / "requirements.txt"):
+            raise BrokenInstall("could not restore the previous release's libraries")
+        # Move the previous release out of the way before apply_update rotates current.
+        rollback = runtime / "rollback"
+        previous.rename(rollback)
+        try:
+            apply_update(runtime, rollback)
+        except (UpdateError, OSError):
+            if rollback.exists() and not previous.exists():
+                rollback.rename(previous)
+            raise
+        record_bad_release(runtime, tag)
+        _drop_watch(runtime)
+        return True
 
 
 def main(argv: Optional[List[str]] = None) -> None:
@@ -716,12 +793,22 @@ def main(argv: Optional[List[str]] = None) -> None:
         )
         sys.exit(1)
 
+    try:
+        check_watch(runtime)
+    except BrokenInstall as exc:
+        log(runtime, str(exc))
+        show_error(
+            "Tailored CV + CL could not start after an update attempt.\n\n"
+            "Please run the install line from the README again (it keeps your data)."
+        )
+        sys.exit(1)
+    except Exception as exc:  # going back must never stop the app
+        log(runtime, "rollback check failed: %s" % exc)
+
     if os.environ.get("TAILORED_NO_UPDATE") != "1":
         try:
             if update_if_newer(runtime):
-                status = launch_after_update(runtime)
-                if status is not None:
-                    sys.exit(status if status >= 0 else 128 - status)
+                start_watch(runtime)
         except BrokenInstall as exc:
             log(runtime, str(exc))
             show_error(
@@ -733,6 +820,10 @@ def main(argv: Optional[List[str]] = None) -> None:
             log(runtime, "update check failed: %s" % exc)
 
     program, argv_out, env = build_launch(runtime, os.environ)
+    env.pop(WATCH_ENV, None)
+    if read_watch(runtime) is not None:
+        env[WATCH_ENV] = str(_watch_file(runtime))
+    # exec, never a child process: the window belongs to the app the user opened
     os.execve(program, argv_out, env)
 
 

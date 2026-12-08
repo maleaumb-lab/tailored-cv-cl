@@ -154,3 +154,56 @@ def test_run_sets_up_logging_before_the_app(data_dir, calls, monkeypatch):
 )
 def test_parse_apple_languages(output, expected):
     assert startup.parse_apple_languages(output) == expected
+
+
+# ---------- the update watch: the app tells the next launch whether a fresh update started ----------
+
+from tailored import update_watch  # noqa: E402
+
+
+@pytest.fixture
+def watch(tmp_path, monkeypatch):
+    path = tmp_path / "update-watch.json"
+    path.write_text('{"tag": "v0.2.0", "user_version": 11, "state": "pending"}', encoding="utf-8")
+    monkeypatch.setenv(update_watch.ENV, str(path))
+    return path
+
+
+def test_a_crash_marks_the_watch_failed_before_the_dialog(data_dir, calls, monkeypatch, watch):
+    import json
+
+    states = []
+    monkeypatch.setattr(startup, "show_crash_dialog", lambda folder: states.append(json.loads(watch.read_text())["state"]))
+    assert crash_with(monkeypatch, RuntimeError("boom")) == 1
+    assert states == ["failed"], "written before the dialog waits for the user"
+
+
+def test_a_window_closed_before_the_page_started_marks_the_watch_failed(data_dir, calls, monkeypatch, watch):
+    import json
+
+    monkeypatch.setattr(app, "main", lambda: None)
+    assert startup.run() == 0
+    assert json.loads(watch.read_text())["state"] == "failed"
+
+
+def test_a_started_page_clears_the_watch(data_dir, calls, monkeypatch, watch):
+    def main():
+        update_watch.started()  # what Api.boot does once the page has loaded
+
+    monkeypatch.setattr(app, "main", main)
+    assert startup.run() == 0
+    assert not watch.exists()
+
+
+def test_without_a_watch_nothing_is_written(data_dir, calls, monkeypatch, tmp_path):
+    monkeypatch.delenv(update_watch.ENV, raising=False)
+    update_watch.failed("crash")
+    update_watch.started()
+    assert not (tmp_path / "update-watch.json").exists()
+
+
+def test_boot_clears_the_watch(conn, watch):
+    from tailored.api import Api
+
+    assert Api(conn).boot()["ok"] is True
+    assert not watch.exists()

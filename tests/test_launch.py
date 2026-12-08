@@ -861,41 +861,88 @@ def test_import_check_rejects_lookbehind_in_staged_ui(launch, tmp_path):
     assert not launch.import_ok(runtime)
 
 
-@pytest.mark.parametrize("exit_code, rollback", [(1, True), (0, False)])
-def test_fresh_update_startup_exit(launch, tmp_path, monkeypatch, exit_code, rollback):
+def _watch(runtime):
+    import json
+
+    path = runtime / "update-watch.json"
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def _set_watch_state(runtime, state):
+    import json
+
+    data = _watch(runtime)
+    data["state"] = state
+    (runtime / "update-watch.json").write_text(json.dumps(data))
+
+
+def _launch_twice(launch, tmp_path, monkeypatch, state, user_version_after=None):
+    """An update is applied and the app is exec'd with a watch; the app leaves ``state`` (None:
+    it cleared the watch); then the app is opened again."""
     runtime = make_runtime(tmp_path)
     publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
-    tree = tmp_path / "tree-v0.2.0"
-    (tree / "src/tailored/__main__.py").write_text(f"raise SystemExit({exit_code})\n")
-    make_tarball(tmp_path / "rel-v0.2.0.tgz", tree)
     monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
     seen = []
-    monkeypatch.setattr(launch.os, "execve", lambda *args: seen.append(launch.installed_version(runtime / "current")))
-    if rollback:
-        launch.main([])
-        assert seen == [(0, 1, 0)]
-        assert launch._bad_release(runtime) == (0, 2, 0)
+    monkeypatch.setattr(launch.os, "execve", lambda prog, argv, env: seen.append(
+        (launch.installed_version(runtime / "current"), env.get("TAILORED_UPDATE_WATCH"))))
+    launch.main([])
+    assert seen[0][0] == (0, 2, 0) and seen[0][1] == str(runtime / "update-watch.json")
+    assert _watch(runtime)["tag"] == "v0.2.0" and _watch(runtime)["state"] == "pending"
+    if state is None:
+        (runtime / "update-watch.json").unlink()
     else:
-        with pytest.raises(SystemExit) as exc:
-            launch.main([])
-        assert exc.value.code == 0
-        assert seen == []
-        assert launch.installed_version(runtime / "current") == (0, 2, 0)
+        _set_watch_state(runtime, state)
+    if user_version_after is not None:
+        import sqlite3
+
+        db = sqlite3.connect(str(tmp_path / "app.db"))
+        db.execute("PRAGMA user_version = %d" % user_version_after)
+        db.close()
+    launch.main([])
+    return runtime, seen
 
 
-def test_failure_after_startup_window_keeps_updated_release(launch, tmp_path, monkeypatch):
-    runtime = make_runtime(tmp_path)
-    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
-    tree = tmp_path / "tree-v0.2.0"
-    (tree / "src/tailored/__main__.py").write_text("import time\ntime.sleep(0.1)\nraise SystemExit(2)\n")
-    make_tarball(tmp_path / "rel-v0.2.0.tgz", tree)
-    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(launch, "STARTUP_TIMEOUT", 0.01)
-    with pytest.raises(SystemExit) as exc:
-        launch.main([])
-    assert exc.value.code == 2
-    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+def test_a_force_quit_never_rolls_back(launch, tmp_path, monkeypatch):
+    # SIGKILL: the app wrote nothing, the watch stays pending
+    runtime, seen = _launch_twice(launch, tmp_path, monkeypatch, "pending")
+    assert [v for v, _ in seen] == [(0, 2, 0), (0, 2, 0)]
     assert not launch._bad_release(runtime)
+    assert seen[1][1] is not None, "still watched until the page starts"
+
+
+def test_a_reported_start_failure_rolls_back_at_the_next_launch(launch, tmp_path, monkeypatch):
+    runtime, seen = _launch_twice(launch, tmp_path, monkeypatch, "failed")
+    assert [v for v, _ in seen] == [(0, 2, 0), (0, 1, 0)]
+    assert launch._bad_release(runtime) == (0, 2, 0)
+    assert _watch(runtime) is None and seen[1][1] is None
+    assert launch.installed_version(runtime / "previous") == (0, 2, 0)
+
+
+def test_a_started_release_is_kept(launch, tmp_path, monkeypatch):
+    runtime, seen = _launch_twice(launch, tmp_path, monkeypatch, None)
+    assert [v for v, _ in seen] == [(0, 2, 0), (0, 2, 0)]
+    assert seen[1][1] is None and not launch._bad_release(runtime)
+
+
+def test_no_rollback_onto_an_older_schema(launch, tmp_path, monkeypatch):
+    runtime, seen = _launch_twice(launch, tmp_path, monkeypatch, "failed", user_version_after=99)
+    assert [v for v, _ in seen] == [(0, 2, 0), (0, 2, 0)]
+    assert not launch._bad_release(runtime) and _watch(runtime) is None
+
+
+def test_a_watch_for_another_release_is_dropped(launch, tmp_path, monkeypatch):
+    import json
+
+    runtime = make_runtime(tmp_path)
+    (runtime / "previous").mkdir()
+    (runtime / "update-watch.json").write_text(json.dumps({"tag": "v9.9.9", "user_version": 0, "state": "failed"}))
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_NO_UPDATE", "1")
+    seen = []
+    monkeypatch.setattr(launch.os, "execve", lambda prog, argv, env: seen.append(env.get("TAILORED_UPDATE_WATCH")))
+    launch.main([])
+    assert seen == [None] and _watch(runtime) is None
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
 
 
 @pytest.mark.parametrize("function", ["venv_is_stale", "installed_version", "parse_version", "latest_release"])

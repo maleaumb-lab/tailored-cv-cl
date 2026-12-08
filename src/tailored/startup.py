@@ -24,7 +24,7 @@ import traceback
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, paths
+from . import __version__, paths, update_watch
 
 LOG_NAME = "tailored.log"
 CRASH_NAME = "crash.log"
@@ -201,6 +201,9 @@ def run() -> int:
 
         app.main()
     except Exception as exc:
+        update_watch.failed("crash")  # before the dialog, which waits for the user
         report_crash(exc)
         return 1
+    if update_watch.pending():  # the window closed before its page ever started
+        update_watch.failed("no_start")
     return 0
