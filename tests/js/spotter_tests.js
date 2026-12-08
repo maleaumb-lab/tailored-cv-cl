@@ -318,6 +318,37 @@ test('paste: an empty box is refused here, a bad link is explained', async () =>
   }
 });
 
+async function dropFiles(element, fixtures) {
+  const transfer = new DataTransfer();
+  const contents = new Map();
+  for (const [name, text, type] of fixtures) {
+    transfer.items.add(new File([text], name, { type }));
+    contents.set(name, text);
+  }
+  const now = Date.now;
+  const reader = window.FileReader;
+  const reads = [];
+  Date.now = () => { throw new Error('drop tests must complete without reading the wall clock'); };
+  window.FileReader = class extends EventTarget {
+    readAsDataURL(file) {
+      reads.push(file.name);
+      queueMicrotask(() => {
+        this.result = `data:${file.type};base64,${btoa(contents.get(file.name))}`;
+        this.dispatchEvent(new Event('load'));
+      });
+    }
+  };
+  try {
+    element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true, bubbles: true }));
+    // File reads and stubbed bridge replies finish as microtasks before the next timer tick.
+    await sleep(0);
+    return reads;
+  } finally {
+    window.FileReader = reader;
+    Date.now = now;
+  }
+}
+
 test('drop: several files, each read and sent; a wrong type is refused before reading', async () => {
   reset();
   handlers.spotter_add_dropped = (name, data) => (name === 'scan.pdf' ? failEnv('no_text', 'none') : okEnv({ added: [offer(9)], duplicates: 0, found: 1 }));
@@ -325,16 +356,12 @@ test('drop: several files, each read and sent; a wrong type is refused before re
   const card = intakeCard({ onAdded: (list) => added.push(...list), onClose() {} });
   const host = mount(card.element);
   try {
-    const files = [
-      new File(['Export Sales Manager\nNordvik Pumps'], 'alert.txt', { type: 'text/plain' }),
-      new File(['%PDF-1.4'], 'scan.pdf', { type: 'application/pdf' }),
-      new File(['MZ'], 'tool.exe'),
-    ];
-    const transfer = new DataTransfer();
-    for (const f of files) transfer.items.add(f);
-    const drop = new DragEvent('drop', { dataTransfer: transfer, cancelable: true, bubbles: true });
-    card.element.dispatchEvent(drop);
-    await until(() => card.element.querySelectorAll('.sp-intake-results li').length === 3, 'three lines');
+    const reads = await dropFiles(card.element, [
+      ['alert.txt', 'Export Sales Manager\nNordvik Pumps', 'text/plain'],
+      ['scan.pdf', '%PDF-1.4', 'application/pdf'],
+      ['tool.exe', 'MZ'],
+    ]);
+    assertEqual(reads, ['alert.txt', 'scan.pdf']);
     const sent = calls.filter((c) => c[0] === 'spotter_add_dropped');
     assertEqual(sent.map((c) => c[1][0]), ['alert.txt', 'scan.pdf']);
     assertEqual(atob(sent[0][1][1]), 'Export Sales Manager\nNordvik Pumps');
@@ -571,10 +598,9 @@ test('a refused repeat is named; too many dropped files are said', async () => {
   const card = intakeCard({ onAdded() {}, onClose() {} });
   const host = mount(card.element);
   try {
-    const transfer = new DataTransfer();
-    for (let i = 0; i < 23; i += 1) transfer.items.add(new File([`Offer ${i} text`], `offer-${i}.txt`, { type: 'text/plain' }));
-    card.element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true, bubbles: true }));
-    await until(() => card.element.querySelector('.sp-intake-results li.is-error'), () => `the warning (${calls.filter((c) => c[0] === 'spotter_add_dropped').length} sent; ${card.element.querySelector('.sp-intake-results').textContent})`, 30000);
+    const files = Array.from({ length: 23 }, (_, i) => [`offer-${i}.txt`, `Offer ${i} text`, 'text/plain']);
+    const reads = await dropFiles(card.element, files);
+    assertEqual(reads, files.slice(0, 20).map(([name]) => name));
     assertEqual(calls.filter((c) => c[0] === 'spotter_add_dropped').length, 20);
     assertEqual(card.element.querySelector('.sp-intake-results li.is-error').textContent,
       '3 more files were not read: at most 20 files at a time. Add them in another go.');
