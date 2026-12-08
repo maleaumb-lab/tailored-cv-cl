@@ -1,12 +1,31 @@
 # Tailored CV + CL
 
-> **Preview.** This first version lets you create profiles, connect Claude or use copy-paste mode, and run the
-> AI connection test and the diagnostics. Importing your documents, tailoring them and the editors arrive in the
-> next versions.
+> **Preview.** This version lets you:
 >
-> **Aperçu.** Cette première version permet de créer des profils, de connecter Claude ou d'utiliser le mode
-> copier-coller, et de lancer le test de connexion à l'IA et les diagnostics. L'import de vos documents, leur
-> adaptation et les éditeurs arrivent dans les prochaines versions.
+> - create profiles, connect Claude or use copy-paste mode, and run the AI connection test and the diagnostics;
+> - bring in your résumé and cover letter files on the Home page (**Choose a file**, or drop them there): the app
+>   keeps a copy of each original;
+> - write a résumé in the **Résumé Editor**, directly on the page, in two templates (Classic and Modern), go back
+>   to any saved version, and **Download PDF**;
+> - keep notes about your experience in **Your Data**, see your résumés by industry, the history of what you made
+>   and the app's log, and download all your data or import it into another profile.
+>
+> Still to come: tailoring a résumé and a cover letter to a job ad, the cover letter editor, turning a file you
+> bring in into a document you can edit, and the analytics.
+>
+> **Aperçu.** Cette version permet de :
+>
+> - créer des profils, connecter Claude ou utiliser le mode copier-coller, et lancer le test de connexion à l'IA et
+>   les diagnostics ;
+> - apporter vos fichiers de CV et de lettre de motivation sur l'Accueil (**Choisir un fichier**, ou en les
+>   déposant) : l'application garde une copie de chaque original ;
+> - rédiger un CV dans l'**Éditeur de CV**, directement sur la page, avec deux modèles (Classique et Moderne),
+>   revenir à une version enregistrée, et **Télécharger le PDF** ;
+> - noter vos expériences dans **Vos données**, voir vos CV par secteur, l'historique de ce que vous avez produit
+>   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil.
+>
+> À venir : l'adaptation d'un CV et d'une lettre de motivation à une offre d'emploi, l'éditeur de lettre, la
+> transformation d'un fichier apporté en document modifiable, et les statistiques.
 
 English first, then [français](#français).
 
@@ -63,14 +82,15 @@ without it, using **Copy-paste mode**, which needs only a Claude or ChatGPT acco
 The app checks the answer. If something is wrong with it, it tells you and offers a **Copy correction request**
 button to send back. Before the first request of each kind, the app shows exactly what will be sent.
 
-Profiles, settings and the diagnostics work without any AI.
+Profiles, settings, the Résumé Editor, Your Data and the diagnostics work without any AI.
 
 ### Where your data lives
 
 In the folder `~/Library/Application Support/Tailored CV + CL` on your Mac:
 
-- `app.db` holds your profiles and settings (and, in later versions, your documents and history).
-- `files` will hold your imported files and your exports.
+- `app.db` holds your profiles, settings, résumés with their saved versions, and the app's log.
+- `files` holds, for each profile, the copies of the files you brought in, your PDF exports, your notes and the
+  photos of your résumés.
 - `tailored.log` and, if the app ever fails to start, `crash.log` record problems. If something goes wrong,
   send these files to the person who gave you the app.
 - `runtime` holds the program itself and can always be rebuilt by the install line.
@@ -159,15 +179,15 @@ L'application vérifie la réponse. Si quelque chose ne va pas, elle vous l'expl
 **Copier la demande de correction** à renvoyer. Avant la première demande de chaque type, l'application montre
 exactement ce qui sera envoyé.
 
-Les profils, les réglages et les diagnostics fonctionnent sans aucune IA.
+Les profils, les réglages, l'Éditeur de CV, Vos données et les diagnostics fonctionnent sans aucune IA.
 
 ### Où sont vos données
 
 Dans le dossier `~/Library/Application Support/Tailored CV + CL` de votre Mac :
 
-- `app.db` contient vos profils et vos réglages (et, dans les prochaines versions, vos documents et votre
-  historique).
-- `files` contiendra vos fichiers importés et vos exports.
+- `app.db` contient vos profils, vos réglages, vos CV avec leurs versions enregistrées, et le journal de l'app.
+- `files` contient, pour chaque profil, les copies des fichiers que vous avez apportés, vos exports PDF, vos
+  notes et les photos de vos CV.
 - `tailored.log` et, si l'application n'arrive pas à démarrer, `crash.log` notent les problèmes. En cas de souci,
   envoyez ces fichiers à la personne qui vous a donné l'application.
 - `runtime` contient le programme lui-même et peut toujours être refait avec la ligne d'installation.
