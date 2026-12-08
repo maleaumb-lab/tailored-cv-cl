@@ -1129,12 +1129,22 @@ def parse_letter(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool =
     taken = {n for n in (date, subject, greeting, closing) if n is not None}
     top = [n for n in order[: top_end if g_at is not None else 0] if n not in taken]
     if g_at is None:
-        # No greeting: the top is the sender block only; the rest is the body.
+        # Without a greeting, look for a short recipient name followed by address details
+        # immediately after the sender's details.
         top = []
         i = 0
-        while i < len(order) and order[i] not in taken and (i == 0 or strong_contact(texts[order[i]]) or address_like(texts[order[i]])):
+        while i < c_at and order[i] not in taken and (
+                i == 0 or strong_contact(texts[order[i]]) or address_like(texts[order[i]])):
             top.append(order[i])
             i += 1
+        if (len(top) >= 2 and i + 1 < c_at and order[i] not in taken
+                and name_like(texts[order[i]]) and not _BODY_ACTION.match(texts[order[i]])
+                and order[i + 1] not in taken and _contact_block_detail(texts[order[i + 1]])):
+            top.append(order[i])
+            i += 1
+            while i < c_at and order[i] not in taken and _contact_block_detail(texts[order[i]]):
+                top.append(order[i])
+                i += 1
     # Sender: the first line (a name), then the contact lines that follow it.
     if top:
         roles["sender"].append(top[0])
@@ -1146,7 +1156,7 @@ def parse_letter(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool =
             roles["sender"].append(rest[k])
             k += 1
         roles["recipient"] = rest[k:]
-    body_start = (g_at + 1) if g_at is not None else len(roles["sender"])
+    body_start = (g_at + 1) if g_at is not None else len(top)
     body = [n for n in order[body_start:c_at] if n not in taken]
     after = [n for n in order[c_at + 1:]] if closing is not None else []
     if after:

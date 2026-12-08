@@ -417,7 +417,7 @@ def test_without_section_titles_body_figures_are_still_sent(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["resume", "letter"])
-def test_titleless_contact_zone_is_bounded_even_with_late_parsed_contacts(kind):
+def test_titleless_document_keeps_structured_contacts_beyond_the_bounded_fallback(kind):
     source = X._Lines()
     source.add("Avery Finch")
     for i in range(10):
@@ -427,9 +427,8 @@ def test_titleless_contact_zone_is_bounded_even_with_late_parsed_contacts(kind):
     local = P.parse(extracted["lines"], kind, "en")
     prefix = "header.contacts." if kind == "resume" else "sender.contacts."
     assert any(path.startswith(prefix) for path in local["placement"]["9"])
-    structured = {n for n in range(9, 12) if kind == "resume"
-                  and any(path.startswith(prefix) for path in local["placement"][str(n)])}
-    assert 9 in structured if kind == "resume" else not structured
+    structured = {n for n in range(9, 12) if any(path.startswith(prefix) for path in local["placement"][str(n)])}
+    assert 9 in structured
     assert A.contact_zone(extracted, local) == set(range(1, 9)) | {12} | structured
 
 
@@ -555,3 +554,25 @@ def test_untitled_docx_keeps_page_headers_beyond_the_top_fallback(kind):
 def test_dutch_address_postcodes_survive_year_disambiguation(line, postcode, zone):
     _, spans = A.address_pieces(line, zone)
     assert [line[a:b] for a, b in spans] == ([postcode] if postcode else [])
+
+
+@pytest.mark.parametrize("recipient_align", ["left", "right"])
+def test_letter_sender_and_recipient_are_withheld_without_greeting_or_subject(recipient_align):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for i in range(8):
+        source.add("sender%d@example.org" % i)
+    source.add("12 rue des Lilas", align="left")
+    source.add("Nordvik Pumps", align=recipient_align)
+    source.add("Calle Mayor 5, Madrid", align=recipient_align)
+    source.add("I am writing to apply for the advertised role.")
+    source.add("Opened 3 stores on Calle Nueva.")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, "letter", "en")
+    payload, mapping = A.build_payload(extracted, local, "letter", "en")
+    assert not local["roles"]["greeting"] and not local["roles"]["subject"]
+    assert {10, 11, 12} <= A.contact_zone(extracted, local)
+    assert local["roles"]["recipient"] == [11, 12]
+    assert "Calle Mayor 5" in mapping.values()
+    assert "Calle Mayor 5" not in payload["lines"]
+    assert "Opened 3 stores on Calle Nueva." in payload["lines"]
