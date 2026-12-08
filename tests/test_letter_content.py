@@ -257,6 +257,23 @@ def test_validate_kind_and_repair_kind_choose_the_model():
     assert content.repair_kind(clone(letter), "letter")[0] == letter
 
 
+def test_the_editor_uses_the_same_letter_limits_as_the_model():
+    import re
+
+    source = (Path(__file__).resolve().parents[1] / "src" / "tailored" / "ui" / "js" / "editor" / "letter_ops.js").read_text("utf-8")
+    block = re.search(r"export const LETTER_LIMITS = \{([^}]*)\}", source).group(1)
+    limits = {k: int(v) for k, v in re.findall(r"(\w+): (\d+)", block)}
+    assert limits == {
+        "paragraphs": letter_content.MAX_PARAGRAPHS,
+        "lines": letter_content.MAX_RECIPIENT_LINES,
+        "contacts": content.MAX_CONTACTS,
+        "text": letter_content.MAX_TEXT,
+        "title": letter_content.MAX_TITLE,
+    }
+    hideable = re.search(r"export const HIDEABLE = \[([^\]]*)\]", source).group(1)
+    assert tuple(re.findall(r"'(\w+)'", hideable)) == letter_content.HIDEABLE
+
+
 def test_the_resume_model_still_refuses_a_letter_kind_and_a_letter_style_part():
     from sample_content import sample as resume_sample
 

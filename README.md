@@ -7,13 +7,14 @@
 >   keeps a copy of each original;
 > - write a résumé in the **Résumé Editor**, directly on the page, in two templates (Classic and Modern), go back
 >   to any saved version, and **Download PDF**;
+> - write a cover letter the same way in the **Cover Letter Editor** (see below);
 > - keep notes about your experience in **Your Data**, see your résumés by industry, the history of what you made
 >   and the app's log, and download all your data or import it into another profile;
 > - **tailor a résumé to a job ad**: paste the ad or bring it as a file on Home, choose your angle, and get a new
 >   résumé (yours stays as it is) with the facts to check and what the ad asks for that your résumé does not show.
 >   Your contact details are never sent to the AI.
 >
-> Still to come: the cover letter editor, fonts per part of the document, turning a file you bring in into a
+> Still to come: fonts per part of the document, turning a file you bring in into a
 > document you can edit, and the analytics.
 >
 > **Aperçu.** Cette version permet de :
@@ -24,13 +25,14 @@
 >   déposant) : l'application garde une copie de chaque original ;
 > - rédiger un CV dans l'**Éditeur de CV**, directement sur la page, avec deux modèles (Classique et Moderne),
 >   revenir à une version enregistrée, et **Télécharger le PDF** ;
+> - rédiger une lettre de motivation de la même façon dans l'**Éditeur de lettre** (voir plus bas) ;
 > - noter vos expériences dans **Vos données**, voir vos CV par secteur, l'historique de ce que vous avez produit
 >   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil ;
 > - **adapter un CV à une annonce** : collez l'annonce ou apportez-la en fichier sur l'Accueil, choisissez votre
 >   angle, et obtenez un nouveau CV (le vôtre reste tel quel) avec les faits à vérifier et ce que l'annonce demande
 >   et que votre CV ne montre pas. Vos coordonnées ne sont jamais envoyées à l'IA.
 >
-> À venir : l'éditeur de lettre, les polices par partie du document, la transformation d'un fichier apporté en
+> À venir : les polices par partie du document, la transformation d'un fichier apporté en
 > document modifiable, et les statistiques.
 
 English first, then [français](#français).
@@ -45,6 +47,26 @@ will prepare a tailored version for every job you apply to, which you read and e
 Preview note above for what works today.
 
 Everything stays on your Mac. The app has no account and no subscription.
+
+### Cover Letter Editor
+
+Open **Cover Letter Editor** in the sidebar. It works like the Résumé Editor: you type on the page itself, and the
+**Structure** panel on the right lists the parts of the letter.
+
+- **New letter** (in the list of your letters, at the top left) asks for a title and a language, then starts from
+  a **blank letter** (sample wording in brackets, to replace) or from **the header of one of your résumés** (only
+  your name, title and contacts are copied).
+- In a paragraph, **Return** starts a new paragraph after it and **Backspace** in an empty paragraph removes it.
+  **Shift + Return** is a line break inside the paragraph.
+- In the Structure panel you can add, move, hide and delete paragraphs (Option + Up or Down moves the selected one),
+  and show or hide the recipient and the subject.
+- **Classic** and **Modern** match the résumé templates of the same name. A French letter puts the recipient and the
+  date on the right, an English one on the left. The **Aa** button sets the font, size and weight of each part.
+- The line at the top shows the number of words in the body. If the letter runs onto a second page, a quiet note
+  says so; nothing is blocked.
+- **Save**, **History**, **Undo** and **Redo**, **Download PDF** (one A4 page) and **Mark as sent** (the
+  application then records this letter) work as for a résumé. A cover letter cannot be the starting point of
+  **Tailor to a job ad**: choose a résumé for that.
 
 ### Install (3 steps)
 
@@ -134,6 +156,27 @@ sur votre Mac et préparera une version adaptée à chaque offre, que vous relir
 l'utiliser. Voyez la note Aperçu en haut de la page pour ce qui fonctionne aujourd'hui.
 
 Tout reste sur votre Mac. L'application n'a ni compte ni abonnement.
+
+### Éditeur de lettre
+
+Ouvrez **Éditeur de lettre** dans la barre latérale. Il fonctionne comme l'éditeur de CV : vous écrivez directement
+sur la page, et le panneau **Structure** à droite liste les parties de la lettre.
+
+- **Nouvelle lettre** (dans la liste de vos lettres, en haut à gauche) demande un titre et une langue, puis part
+  d'une **lettre vierge** (un texte exemple entre crochets, à remplacer) ou de **l'en-tête d'un de vos CV** (seuls
+  votre nom, votre titre et vos coordonnées sont repris).
+- Dans un paragraphe, **Entrée** commence un nouveau paragraphe après lui et **Effacement arrière** dans un
+  paragraphe vide le supprime. **Maj + Entrée** fait un retour à la ligne dans le paragraphe.
+- Dans le panneau Structure, vous pouvez ajouter, déplacer, masquer et supprimer des paragraphes (Option + Haut ou
+  Bas déplace celui qui est sélectionné), et afficher ou masquer le destinataire et l'objet.
+- **Classique** et **Moderne** vont avec les modèles de CV du même nom. Une lettre en français place le
+  destinataire et la date à droite, une lettre en anglais à gauche. Le bouton **Aa** règle la police, la taille et
+  la graisse de chaque partie.
+- La ligne du haut indique le nombre de mots du corps de la lettre. Si la lettre déborde sur une deuxième page, une
+  note discrète le signale, sans rien bloquer.
+- **Enregistrer**, **Historique**, **Annuler** et **Rétablir**, **Télécharger le PDF** (une page A4) et
+  **Marquer comme envoyée** (la candidature retient alors cette lettre) fonctionnent comme pour un CV. Une lettre
+  ne peut pas servir de point de départ à **Adapter à une annonce** : choisissez un CV pour cela.
 
 ### Installation (3 étapes)
 
