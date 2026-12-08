@@ -220,6 +220,7 @@
   "doc.template.classic": "Classic",
   "doc.template.modern": "Modern",
   "doc.template.editorial": "Editorial",
+  "doc.template.banner": "Banner",
   "doc.page": "Page {n}",
   "doc.field.name": "Your name",
   "doc.field.headline": "Headline",

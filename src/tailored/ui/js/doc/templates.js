@@ -23,6 +23,11 @@ const TEMPLATES = [
     nameKey: 'doc.template.editorial',
     layout: 'single',
   },
+  {
+    key: 'banner',
+    nameKey: 'doc.template.banner',
+    layout: 'single',
+  },
 ];
 
 export function list() {
