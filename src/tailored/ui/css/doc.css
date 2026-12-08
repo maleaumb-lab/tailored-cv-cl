@@ -853,7 +853,8 @@
   font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 12pt)/1.2 var(--doc-font-section-title, var(--doc-sans));
 }
 
-.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-lead,
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-lead:not(.doc-section-start),
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-lead.doc-section-start > :not(.doc-section-title),
 .doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry > .doc-bullets {
   padding-left: 4mm;
   border-left: 0.65pt solid var(--doc-rule);
