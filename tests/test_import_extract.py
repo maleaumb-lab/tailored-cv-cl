@@ -337,6 +337,36 @@ def test_cancel_and_the_deadline_act_inside_a_page(tmp_path):
     assert time.monotonic() - start < 1.2
 
 
+@pytest.mark.parametrize("layout_fails", [False, True])
+@pytest.mark.parametrize("cancel", [False, True])
+def test_pdf_checks_stop_after_layout_before_fallback_or_empty_page(tmp_path, monkeypatch, layout_fails, cancel):
+    from pypdf import PageObject
+
+    data = F.long_pdf(tmp_path / "layout.pdf", 1).read_bytes()
+    passes = []
+    tick = 0.0
+
+    def extract_text(self, *, extraction_mode="plain", visitor_text=None, **kwargs):
+        nonlocal tick
+        if visitor_text is not None:
+            passes.append("styles")
+        elif extraction_mode == "layout":
+            passes.append("layout")
+            tick = 2.0
+            if layout_fails:
+                raise ValueError("layout unavailable")
+        else:
+            passes.append("fallback")
+        return ""
+
+    monkeypatch.setattr(PageObject, "extract_text", extract_text)
+    monkeypatch.setattr(X.time, "monotonic", lambda: tick)
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(data, stop=lambda: cancel and tick > 0, seconds=1.0)
+    assert exc.value.code == ("import_cancelled" if cancel else "import_timeout")
+    assert passes == ["styles", "layout"]
+
+
 def test_styles_are_found_by_lookup_not_by_scanning():
     pieces = [["Jordan Blake", 24.0, True, False], ["Export Sales Manager", 13.0, False, False],
               ["Leeds", 10.0, False, False]]
@@ -375,6 +405,77 @@ def test_a_page_that_unpacks_to_too_much_drawing_is_refused_at_once(tmp_path):
     assert time.monotonic() - start < 1.5
 
 
+def _inline_image():
+    size = 2048
+    # Raw gray samples include bytes that resemble PDF operators, including EI and Tj.
+    samples = (b" EI Tj " * (size * size // 7 + 1))[:size * size]
+    return b"q\nBI /W %d /H %d /CS /G /BPC 8 ID\n" % (size, size) + samples + b"\nEI\nQ\n"
+
+
+@pytest.mark.parametrize("in_form", [False, True])
+def test_large_inline_image_does_not_count_as_page_drawing(tmp_path, in_form):
+    image = _inline_image()
+    if in_form:
+        path = F.raw_page_pdf(tmp_path / "i.pdf", F._SOME_TEXT + b"/Fm1 Do\n", {"Fm1": image})
+    else:
+        path = F.raw_page_pdf(tmp_path / "i.pdf", image + F._SOME_TEXT)
+    assert texts(X.extract(path))[0] == "Camille Durand line 0"
+
+
+def test_repeated_inline_images_still_count_toward_the_overall_stream_cap(tmp_path, monkeypatch):
+    image = _inline_image()
+    monkeypatch.setattr(X, "MAX_PAGE_STREAM_BYTES", len(image) * 2)
+    path = F.raw_page_pdf(tmp_path / "i.pdf", F._SOME_TEXT + b"/Fm1 Do\n" * 3, {"Fm1": image})
+    with pytest.raises(X.ImportError, match="too much drawing") as exc:
+        X.extract(path)
+    assert exc.value.code == "import_too_long"
+
+
+@pytest.mark.parametrize("bait", [
+    b"BT (BI /X) Tj ET\n",
+    b"q\nBI /W 4 /H 4 /CS /G /BPC 8 ID\n" + b"x" * 16 + b"\nEI\nQ\n",
+    b"BT (\nBI /W 2000 /H 3000 /CS /G /BPC 8 ID\n",
+])
+def test_oversize_drawing_with_inline_image_tokens_never_reaches_pypdf(tmp_path, monkeypatch, bait):
+    from pypdf.generic import ContentStream
+
+    content = F._SOME_TEXT + bait + b"0 0 m 1 1 l S\n" * 580000
+    if bait.startswith(b"BT (\n"):
+        end = len(F._SOME_TEXT) + len(bait) + 6000000
+        content = content[:end] + b"\nEI\n" + content[end:] + b") Tj ET\n"
+    path = F.raw_page_pdf(tmp_path / "drawing.pdf", content)
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("oversize drawing reached pypdf's content parser")
+
+    monkeypatch.setattr(ContentStream, "_parse_content_stream", unexpected_parse)
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path, stop=lambda: False)
+
+
+def test_a_large_inline_image_with_unknown_encoding_counts_as_drawing(tmp_path):
+    drawing = b"0 0 m 1 1 l S\n" * 65000
+    image = b"q\nBI /CS /G /BPC 8 /F /Foo ID\n" + b"x" * (7 * 1024 * 1024) + b"\nEI\nQ\n"
+    path = F.raw_page_pdf(tmp_path / "image.pdf", F._SOME_TEXT + drawing + image)
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path)
+
+
+def test_pdf_can_cancel_before_parsing_inline_images(tmp_path, monkeypatch):
+    from pypdf.generic import ContentStream
+
+    path = F.raw_page_pdf(tmp_path / "image.pdf", F._SOME_TEXT + _inline_image())
+    checks = iter([False, False, True])
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("cancel was checked after starting the content parser")
+
+    monkeypatch.setattr(ContentStream, "_parse_content_stream", unexpected_parse)
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=lambda: next(checks, True))
+    assert exc.value.code == "import_cancelled"
+
+
 def test_a_page_just_under_the_content_cap_stops_about_on_time(tmp_path):
     import time
 
@@ -400,3 +501,50 @@ def test_text_hidden_through_a_style_is_left_out_and_checks_clean(tmp_path):
     assert texts(result) == ["Camille Durand", "Shown", "but this", "EXPERIENCE"]
     assert {w["code"]: w["count"] for w in result["warnings"]} == {"hidden": 3}
     assert result["source_check"]["ok"] is True, result["source_check"]
+
+
+@pytest.mark.parametrize("bait", [b"()", b"BI ", b"BI " + b"/W 1 " * 800 + b"\n", b"%\n"],
+                         ids=["strings", "BI", "long-headers", "comments"])
+def test_oversize_inline_estimator_input_is_rejected_before_cancel_window(tmp_path, bait):
+    import time
+
+    stream = F._SOME_TEXT + b"BI " + bait * (int(7.9 * 1024 * 1024) // len(bait))
+    path = F.raw_page_pdf(tmp_path / "oversize.pdf", stream)
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=lambda: time.monotonic() - start > 0.3)
+    assert exc.value.code in {"import_too_long", "import_cancelled"}
+    assert time.monotonic() - start < 0.6
+
+
+def test_inline_estimator_stops_when_its_drawing_budget_is_spent(tmp_path):
+    import time
+
+    stream = F._SOME_TEXT + b"BI " + b"()" * (3 * X.MAX_PAGE_CONTENT)
+    path = F.raw_page_pdf(tmp_path / "too-much-drawing.pdf", stream)
+    start = time.monotonic()
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path)
+    assert time.monotonic() - start < 0.6
+
+
+@pytest.mark.parametrize("in_form", [False, True])
+def test_inline_estimator_checks_for_cancel_inside_the_scan(tmp_path, in_form):
+    import inspect
+
+    stream = b"BI " + b"()" * (X.MAX_PAGE_CONTENT // 4)
+    if in_form:
+        path = F.raw_page_pdf(tmp_path / "cancel.pdf", F._SOME_TEXT + b"/Fm1 Do\n", {"Fm1": stream})
+    else:
+        path = F.raw_page_pdf(tmp_path / "cancel.pdf", F._SOME_TEXT + stream)
+    checks = 0
+
+    def cancel_during_scan():
+        nonlocal checks
+        if any(frame.function == "_estimated_inline_bytes" for frame in inspect.stack()):
+            checks += 1
+        return checks >= 2
+
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=cancel_during_scan)
+    assert exc.value.code == "import_cancelled"

@@ -74,6 +74,12 @@ _STREET_WORDS_NUMBERED = (
 )
 _STREET_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(_STREET_WORDS), re.IGNORECASE)
 _STREET_NUMBERED_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(_STREET_WORDS_NUMBERED), re.IGNORECASE)
+_IMPORT_STREETS = re.compile(
+    r"(?<!\w)(?:calle|avenida|paseo|plaza|carrer|viale|piazza|corso|vicolo|straat|laan|plein|gracht|gasse|platz"
+    r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
+    r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
+_VIA = re.compile(r"(?<!\w)Via(?!\w)")  # "Via Roma", apart from "via LinkedIn"
+_CONTACT_STREET_PREFIX = re.compile(r"^\s*(?:place|bd|av|ave|cours)\.?\s+\S", re.IGNORECASE)
 _UK_POSTCODE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}(?![A-Za-z0-9])")
 _DIGIT_RUN = re.compile(r"(?<!\d)\d{4,}(?!\d)")
 
@@ -115,6 +121,12 @@ def _street_like(text: str) -> bool:
     if _STREET_RE.search(text):
         return True
     return any(c.isdigit() for c in text) and bool(_STREET_NUMBERED_RE.search(text))
+
+
+def import_street_like(text: str, in_contact_zone: bool = False) -> bool:
+    """Recognize the street words used by document import."""
+    return (_street_like(text) or bool(_IMPORT_STREETS.search(text) or _VIA.search(text))
+            or (in_contact_zone and bool(_CONTACT_STREET_PREFIX.match(text))))
 
 
 def _digit_run(part: str) -> str:

@@ -308,12 +308,138 @@ def test_a_letter_s_blocks_and_body(tmp_path, kind):
     assert rows[10] == "My portfolio is at %s and I work with Node.js and ASP.NET." % ph["Camille-Durand.fr"]
 
 
-def test_without_section_titles_the_zone_stops_after_8_lines(tmp_path):
-    rows, ph, zone = _rows(F.lines_docx(tmp_path / "n.docx", F.NO_TITLES), "resume")
-    assert max(zone) <= 8
+def test_contact_section_after_the_main_pdf_column_is_withheld():
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE", "Service Engineer", "2020 - 2024"] + ["Managed 15000 customers"] * 5:
+        source.add(text, column=1)
+    for text in ["CONTACT", "Hauptstraße 12, Berlin", "Calle Mayor 5", "Avenue Foch, Paris",
+                 "SKILLS", "Built dashboards for 15000 customers", "Calle Nueva 31"]:
+        source.add(text, column=2)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert set(local["roles"]["contact_titles"]) == {10}
+    assert {"Hauptstraße 12", "Calle Mayor 5", "Avenue Foch"} <= set(mapping.values())
+    for text in ("Hauptstraße 12", "Calle Mayor 5", "Avenue Foch"):
+        assert text not in payload["lines"]
+    for text in ("Managed 15000 customers", "Built dashboards for 15000 customers", "Calle Nueva 31"):
+        assert text in payload["lines"]
+
+
+@pytest.mark.parametrize("title", [
+    "KONTAKT", "Kontakt", "Contatti", "Contacto", "Contato", "Contactgegevens", "Kontaktdaten",
+])
+def test_international_contact_titles_start_a_contact_zone(title):
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE"] + ["Managed 15000 customers"] * 7:
+        source.add(text, column=1)
+    source.add(title, column=2)
+    source.add("Hauptstraße, Berlin", column=2)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert local["roles"]["contact_titles"] == [10]
+    assert "Hauptstraße" in mapping.values()
+    assert "Hauptstraße" not in payload["lines"]
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_footer_streets_are_withheld(kind):
+    source = X._Lines()
+    source.add("Avery Finch", size=22)
+    for text in ["EXPERIENCE", "Dear Hiring Team,"] + ["Managed 15000 customers"] * 7:
+        source.add(text)
+    source.add("Hauptstraße, Berlin", source="footer")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    assert 11 in A.contact_zone(extracted, local)
+    assert "Hauptstraße" in mapping.values()
+    assert "Hauptstraße" not in payload["lines"]
+
+
+@pytest.mark.parametrize("street, town", [
+    ("Place Bellecour", "Lyon"), ("Bd Voltaire", "Paris"),
+    ("Cours Lafayette", "Lyon"), ("Av. Foch", "Paris"),
+])
+def test_unnumbered_street_prefixes_in_a_contact_zone(street, town):
+    line = "%s, %s" % (street, town)
+    assert A.address_pieces(line, True) == ([street], [])
+    assert A.address_pieces(line, False) == ([], [])
+
+
+@pytest.mark.parametrize("heading", ["Things I did", "What I worked on", "WORK HISTORY NOTES"])
+def test_plain_heading_ends_the_contact_zone(heading):
+    source = X._Lines()
+    for text in ["Avery Finch", "Service Engineer", "CONTACT", "ADDRESS", "Avenue Foch, Paris",
+                 "avery@example.org", heading, "Opened 3 stores on Calle Mayor",
+                 "Ran the Avenue project for Booking.com", "Managed 15000 customers",
+                 "Moved 2500 pallets to the 75011 depot", "Lyon 2024"]:
+        source.add(text)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert 5 in A.contact_zone(extracted, local)
+    assert A.contact_zone(extracted, local).isdisjoint(range(7, 13))
+    assert "Avenue Foch" in mapping.values()
+    assert "Opened 3 stores on Calle Mayor" in payload["lines"]
+    assert "Ran the Avenue project" in payload["lines"]
+
+
+@pytest.mark.parametrize("street", ["Place Bellecour", "Via Roma", "Hauptstraße"])
+def test_last_unnumbered_contact_street_is_not_read_as_a_plain_heading(street):
+    source = X._Lines()
+    for text in ["Avery Finch", "Service Engineer", "CONTACT", "avery@example.org",
+                 street, "Opened 3 stores last year"]:
+        source.add(text)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert street in mapping.values()
+    assert street not in payload["lines"]
+
+
+@pytest.mark.parametrize("source_type", ["body", "header"])
+def test_address_late_in_the_header_is_withheld(source_type):
+    source = X._Lines()
+    source.add("Avery Finch", size=22)
+    source.add("Service Engineer")
+    for n in range(6):
+        source.add("Profile line %d" % n)
+    source.add("Avenue Foch, Paris", source=source_type)
+    if source_type == "body":
+        source.add("avery@example.org")  # the parser places the adjacent address in the header
+    source.add("EXPERIENCE")
+    source.add("Managed 15000 customers", list=True)
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en")
+    assert 9 in A.contact_zone(extracted, local)
+    payload, _ = A.build_payload(extracted, local, "resume", "en")
+    assert "Avenue Foch" not in payload["lines"]
+    assert "Managed 15000 customers" in payload["lines"]
+
+
+def test_without_section_titles_body_figures_are_still_sent(tmp_path):
+    rows, _, _ = _rows(F.lines_docx(tmp_path / "n.docx", F.NO_TITLES), "resume")
     assert rows[5] == "Planned 2500 deliveries"  # in the zone, no sign of an address
     assert rows[9] == "Managed 15000 customers across Europe"
     assert rows[10] == "Shipped 12000 parcels to Lyon"
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_titleless_document_keeps_structured_contacts_beyond_the_bounded_fallback(kind):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for i in range(10):
+        source.add("contact%d@example.org" % i)
+    source.add("Hauptstraße, Berlin", source="footer")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], kind, "en")
+    prefix = "header.contacts." if kind == "resume" else "sender.contacts."
+    assert any(path.startswith(prefix) for path in local["placement"]["9"])
+    structured = {n for n in range(9, 12) if any(path.startswith(prefix) for path in local["placement"][str(n)])}
+    assert 9 in structured
+    assert A.contact_zone(extracted, local) == set(range(1, 9)) | {12} | structured
 
 
 @pytest.mark.parametrize("text, zone, streets, postcodes", [
@@ -325,9 +451,18 @@ def test_without_section_titles_the_zone_stops_after_8_lines(tmp_path):
     ("94105-1234", False, [], ["94105-1234"]),
     ("Projects 2019-2021", False, [], []),
     ("1012 AB Amsterdam", False, [], ["1012 AB"]),
-    ("2019 AB Testing", False, [], []),  # a year never starts a Dutch postcode
+    ("2012 AB Haarlem", False, [], ["2012 AB"]),
+    ("2012 AB Haarlem", True, [], ["2012 AB"]),
+    ("2012 AB Aerdenhout", True, [], ["2012 AB"]),
+    ("2012 AB", True, [], ["2012 AB"]),
+    ("2012 AB", False, [], []),
+    ("Kerkstraat 5, 1012 AB Amsterdam (NL)", True, ["Kerkstraat 5"], ["1012 AB"]),
+    ("avery@example.org | 1012 AB Amsterdam NL", True, [], ["1012 AB"]),
+    ("Phone +31 6 12345678, 2012 AB Haarlem (Noord-Holland)", True, [], ["2012 AB"]),
+    ("2019 AB Testing", False, [], []),
     ("2019 AB Testing", True, [], []),
     ("Since 2019 AB Testing at Acme", False, [], []),
+    ("Since 2019 AB Testing at Acme", True, [], []),
     ("Top 1000 Paris", False, [], []),
     ("Lyon 2024", True, [], []),
     ("10000 hours of flight", True, [], []),
@@ -344,6 +479,14 @@ def test_address_pieces_round3(text, zone, streets, postcodes):
     assert [text[a:b] for a, b in spans] == postcodes
 
 
+@pytest.mark.parametrize("text", [
+    "2018 IT Strategy", "2023 HR Transformation", "2021 QA Lead", "2020 US Election",
+    "2019 BV Holland", "2019 AB Volvo partnership", "2019 EU Commission grant",
+])
+def test_dutch_postcode_like_body_text_is_sent(text):
+    assert A.address_pieces(text, False) == ([], [])
+
+
 @pytest.mark.parametrize("text, any_case, found", [
     ("Visit Camille-Durand.fr", True, ["Camille-Durand.fr"]),
     ("Visit Camille-Durand.fr", False, []),
@@ -352,3 +495,119 @@ def test_address_pieces_round3(text, zone, streets, postcodes):
 ])
 def test_mixed_case_domains_in_the_zone_and_letters(text, any_case, found):
     assert sorted(set(A._domains(text, any_case))) == found
+
+
+@pytest.mark.parametrize("sidebar", [
+    [("Address", {}), ("• Kerkstraat 5", {}), ("• Calle Mayor 5", {}), ("• Hauptstraße 12", {})],
+    [("Avery Finch", {}), ("Kerkstraat 5", {"list": True}), ("Hauptstraße 12", {"list": True}),
+     ("Calle Mayor 5, Madrid", {"list": True})],
+    [("Home address", {}), ("Kerkstraat 5", {"list": True}), ("Office", {}), ("• Hauptstraße 12", {})],
+    [("Postal", {}), ("Led Zeppelin Straße 4? no", {}), ("Lyon Office", {}),
+     ("Opened Monday to Friday", {}), ("Hauptstraße 12", {})],
+    [("Visitor Information", {}), ("Opened Monday to Friday", {}), ("Hauptstraße 12", {})],
+    [("Lyon Office", {}), ("Opened Monday to Friday", {}), ("SKILLS", {}), ("Calle Nueva 31", {})],
+])
+def test_contact_sidebar_keeps_addresses_after_labels(sidebar):
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE"] + ["Managed 15000 customers"] * 7:
+        source.add(text, column=1)
+    source.add("CONTACT", column=2)
+    for text, options in sidebar:
+        source.add(text, column=2, **options)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    for street in ("Kerkstraat 5", "Calle Mayor 5", "Hauptstraße 12"):
+        if any(street in text for text, _ in sidebar):
+            assert street not in payload["lines"]
+            assert street in " ".join(mapping.values())
+    if any(text == "SKILLS" for text, _ in sidebar):
+        assert local["roles"]["sections"][-1]["type"] == "skills"
+        assert "Calle Nueva 31" in payload["lines"]
+    assert "Managed 15000 customers" in payload["lines"]
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_untitled_docx_keeps_page_headers_beyond_the_top_fallback(kind):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for _ in range(8):
+        source.add("Did things for 15000 customers")
+    source.add("Hauptstraße 12, Berlin", source="header")
+    source.add("Kerkstraat 5", source="header")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    assert {10, 11} <= A.contact_zone(extracted, local)
+    assert {"Hauptstraße 12", "Kerkstraat 5"} <= set(mapping.values())
+    assert "Hauptstraße" not in payload["lines"]
+    assert "Kerkstraat" not in payload["lines"]
+    assert "Did things for 15000 customers" in payload["lines"]
+
+
+@pytest.mark.parametrize("zone", [False, True])
+@pytest.mark.parametrize("line, postcode", [
+    ("1971 AB IJmuiden", "1971 AB"),
+    ("2042 AB Zandvoort", "2042 AB"),
+    ("1941 AB Beverwijk", "1941 AB"),
+    ("2061 AB Bloemendaal", "2061 AB"),
+    ("1901 AB Castricum", "1901 AB"),
+    ("Office: 2042 AB Zandvoort", "2042 AB"),
+    ("2042 PR Zandvoort", "2042 PR"),
+    ("1921 AB Akersloot", "1921 AB"),
+    ("1976 AB IJmuiden", "1976 AB"),
+    ("2071 AB Santpoort-Noord", "2071 AB"),
+    ("2511 AB 's-Gravenhage", "2511 AB"),
+    ("2018 IT Strategy", None),
+    ("Since 2019 AB Testing at Acme", None),
+])
+def test_dutch_address_postcodes_survive_year_disambiguation(line, postcode, zone):
+    _, spans = A.address_pieces(line, zone)
+    assert [line[a:b] for a, b in spans] == ([postcode] if postcode else [])
+
+
+@pytest.mark.parametrize("recipient_align", ["left", "right"])
+def test_letter_sender_and_recipient_are_withheld_without_greeting_or_subject(recipient_align):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for i in range(8):
+        source.add("sender%d@example.org" % i)
+    source.add("12 rue des Lilas", align="left")
+    source.add("Nordvik Pumps", align=recipient_align)
+    source.add("Calle Mayor 5, Madrid", align=recipient_align)
+    source.add("I am writing to apply for the advertised role.")
+    source.add("Opened 3 stores on Calle Nueva.")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, "letter", "en")
+    payload, mapping = A.build_payload(extracted, local, "letter", "en")
+    assert not local["roles"]["greeting"] and not local["roles"]["subject"]
+    assert {10, 11, 12} <= A.contact_zone(extracted, local)
+    assert local["roles"]["recipient"] == [11, 12]
+    assert "Calle Mayor 5" in mapping.values()
+    assert "Calle Mayor 5" not in payload["lines"]
+    assert "Opened 3 stores on Calle Nueva." in payload["lines"]
+
+
+@pytest.mark.parametrize("language, greeting, closing", [
+    ("en", "Dear Hiring Team,", "Yours sincerely,"),
+    ("fr", "Madame, Monsieur,", "Cordialement,"),
+    ("en", None, "Yours sincerely,"),
+])
+def test_letter_sender_street_is_withheld_after_closing(language, greeting, closing):
+    source = X._Lines()
+    if greeting:
+        source.add(greeting)
+    for _ in range(9):
+        source.add("I bring ten years of service work to the team.")
+    source.add("I opened 3 stores on Calle Mayor.")
+    source.add(closing)
+    source.add("Avery Finch")
+    source.add("Hauptstraße 12")
+    source.add("10115 Berlin")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, "letter", language)
+    payload, mapping = A.build_payload(extracted, local, "letter", language)
+    assert source.items[-2]["n"] in A.contact_zone(extracted, local)
+    assert "Hauptstraße 12" in mapping.values()
+    assert "Hauptstraße 12" not in payload["lines"]
+    assert "I opened 3 stores on Calle Mayor." in payload["lines"]

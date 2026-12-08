@@ -30,7 +30,7 @@ from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import content as model
-from . import letter_content
+from . import letter_content, withholding
 from .job_ads import guess_language
 
 TO_SORT_TITLE = {"en": "To sort", "fr": "À classer"}
@@ -109,7 +109,8 @@ _TITLES = {
                   "passions", "activities", "interets"),
     "references": ("references", "referees"),
     "contact": ("contact", "contacts", "coordonnees", "personal details", "informations personnelles",
-                "details", "personal information", "contact details"),
+                "details", "personal information", "contact details", "kontakt", "kontaktdaten",
+                "contatti", "contacto", "contato", "contactgegevens"),
 }
 _TITLE_TYPE = {title: kind for kind, titles in _TITLES.items() for title in titles}
 _KEYWORDS = (
@@ -774,6 +775,44 @@ def _stands_alone(res: _Result, n: int) -> bool:
     return True
 
 
+_BODY_ACTION = re.compile(
+    r"^(?:(?:i|we)\s+)?(?:built|created|delivered|designed|developed|grew|implemented|increased|led|managed|moved|"
+    r"opened|organised|organized|planned|ran|reduced|shipped|worked)\s", re.IGNORECASE,
+)
+_CONTACT_LABEL = re.compile(
+    r"\b(?:address|adresse|home|office|postal|postcode|phone|telephone|email|e-mail|mail|tel|mobile|"
+    r"domicile|bureau|anschrift|direccion|indirizzo|adres|telefono|telefon|wohnort|"
+    r"handy|website|site web|codice postale|codigo postal)\b",
+)
+_CONTACT_POSTCODE = re.compile(r"^(?:(?:[A-Z]{1,2}-)?\d{4,5}(?:[- ]\d{4})?|\d{4} ?[A-Z]{2})(?=\s+|$)")
+_EXPLICIT_URL = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
+def _contact_block_detail(text: str) -> bool:
+    if (withholding._EMAIL_RE.search(text) or withholding._PHONE_RE.search(text)
+            or _EXPLICIT_URL.search(text) or _CONTACT_POSTCODE.match(text)):
+        return True
+    street = withholding.import_street_like(text, in_contact_zone=True)
+    if _BODY_ACTION.match(text):
+        # A figure or a street mentioned in a work bullet is weak address evidence.
+        return street and bool(re.search(r"\b\d+[A-Za-z]?(?:[,?.]|\s*$)", text))
+    return street or strong_contact(text)
+
+
+def _plain_heading_after_contact(res: _Result, n: int, following: int, name: str) -> bool:
+    """A plain heading followed by a bullet or a work description can end a Contact block."""
+    line, next_line = res.lines[n], res.lines[following]
+    if line.get("column") != next_line.get("column") or not (
+            _is_bullet(next_line) or _BODY_ACTION.match(res.text(following))):
+        return False
+    text = res.text(n).rstrip(" :")
+    label = plain(text)
+    return bool(text and text[0].isupper() and label != name and not _CONTACT_LABEL.search(label)
+                and len(text.split()) <= 6
+                and re.fullmatch(r"[\w][\w\s'’&-]*", text) and not _digits(text)
+                and not (_contact_block_detail(text) or _is_bullet(line)))
+
+
 _JOB_WORDS = re.compile(
     r"\b(?:manager|engineer|analyst|developer|consultant|director|designer|sales|marketing|product|data|"
     r"senior|junior|lead|head|officer|specialist|student|intern|assistant|executive|president|founder|"
@@ -830,6 +869,26 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
             headings[n] = None
     known = next((res.order.index(n) for n in res.order if headings[n] not in (None, "custom")), len(res.order))
     name = _find_name(res, body_size, known)
+    name_text = plain(res.text(name)) if name is not None else ""
+    # Look ahead to the next recognised heading in each column before inferring an
+    # unstyled heading. A contact detail anywhere in that run keeps the block open.
+    detail_ahead: Dict[Any, bool] = {}
+    still_contact = set()
+    for n in reversed(res.order):
+        column = res.lines[n].get("column")
+        if headings[n]:
+            detail_ahead[column] = False
+        else:
+            if detail_ahead.get(column):
+                still_contact.add(n)
+            elif _contact_block_detail(res.text(n)):
+                detail_ahead[column] = True
+    current = None
+    for n, following in zip(res.order, res.order[1:]):
+        if (current == "contact" and headings[n] is None and n not in still_contact
+                and _plain_heading_after_contact(res, n, following, name_text)):
+            headings[n] = "custom"
+        current = headings[n] or current
     reserved = set()
     if name is not None:
         headings[name] = None
@@ -1070,12 +1129,22 @@ def parse_letter(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool =
     taken = {n for n in (date, subject, greeting, closing) if n is not None}
     top = [n for n in order[: top_end if g_at is not None else 0] if n not in taken]
     if g_at is None:
-        # No greeting: the top is the sender block only; the rest is the body.
+        # Without a greeting, look for a short recipient name followed by address details
+        # immediately after the sender's details.
         top = []
         i = 0
-        while i < len(order) and order[i] not in taken and (i == 0 or strong_contact(texts[order[i]]) or address_like(texts[order[i]])):
+        while i < c_at and order[i] not in taken and (
+                i == 0 or strong_contact(texts[order[i]]) or address_like(texts[order[i]])):
             top.append(order[i])
             i += 1
+        if (len(top) >= 2 and i + 1 < c_at and order[i] not in taken
+                and name_like(texts[order[i]]) and not _BODY_ACTION.match(texts[order[i]])
+                and order[i + 1] not in taken and _contact_block_detail(texts[order[i + 1]])):
+            top.append(order[i])
+            i += 1
+            while i < c_at and order[i] not in taken and _contact_block_detail(texts[order[i]]):
+                top.append(order[i])
+                i += 1
     # Sender: the first line (a name), then the contact lines that follow it.
     if top:
         roles["sender"].append(top[0])
@@ -1087,7 +1156,7 @@ def parse_letter(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool =
             roles["sender"].append(rest[k])
             k += 1
         roles["recipient"] = rest[k:]
-    body_start = (g_at + 1) if g_at is not None else len(roles["sender"])
+    body_start = (g_at + 1) if g_at is not None else len(top)
     body = [n for n in order[body_start:c_at] if n not in taken]
     after = [n for n in order[c_at + 1:]] if closing is not None else []
     if after:

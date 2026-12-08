@@ -2050,29 +2050,6 @@ class Api:
 
     @_endpoint()
     @_spotter_errors
-    def spotter_letter(self, offer_id: Any, from_resume_id: Any = None) -> Dict[str, Any]:
-        """A new cover letter for the offer: the recipient's company and the subject come from
-        the offer, the sender from the résumé when one is given. The letter is written later."""
-        profile_id = self._profile_id()
-        offer = job_spotter.get(self._conn, profile_id, offer_id, with_text=False)
-        language = offer["language"] if offer["language"] in content_model.LANGUAGES else self._language()
-        sender = None
-        if from_resume_id not in (None, ""):
-            source = documents.get(self._conn, profile_id, from_resume_id)  # not_found: another profile's
-            if source["kind"] != "resume":
-                raise ApiError("bad_request", "Choose a résumé to take the header from")
-            sender = source["content"]["header"]
-        letter = job_spotter.letter_from_offer(offer, letter_content.new_letter(language, sender))
-        title = " · ".join(p for p in (offer["company"], offer["title"]) if p) or letter["subject"]
-        created = documents.create(
-            self._conn, profile_id, "letter", title[: documents.MAX_TITLE_LENGTH], language, letter,
-            company=offer["company"], role=offer["title"],
-        )
-        activity.log(self._conn, profile_id, "document_created", created["id"], {"title": created["title"]})
-        return created
-
-    @_endpoint()
-    @_spotter_errors
     def spotter_mark_applied(self, offer_id: Any) -> Dict[str, Any]:
         """Applied: the linked application is marked sent; ``needs_form`` when there is none."""
         profile_id = self._profile_id()

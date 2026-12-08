@@ -231,32 +231,37 @@ _NOT_DOMAINS = {"asp.net", "vb.net", "ado.net", "ext.net", "socket.io"}  # tech 
 # a letter only (labels of 2 characters or more, so "e.g" or "U.S" never match).
 _DOMAIN_ANY = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9][A-Za-z0-9-]+\.)+%s(?![\w@/-])" % _TLD, re.IGNORECASE)
 
-# Streets: withholding.py's words, and the usual German, Spanish, Italian, Dutch and French ones it
-# does not know (with "Via" only capitalised: "via LinkedIn" is no street).
-_MORE_STREETS = re.compile(
-    r"(?<!\w)(?:calle|avenida|paseo|plaza|carrer|viale|piazza|corso|vicolo|straat|laan|plein|gracht|gasse|platz"
-    r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
-    r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
-_VIA = re.compile(r"(?<!\w)Via(?!\w)")
-# A postcode token: 4 or 5 digits, with a country prefix ("CH-1003", "F-75011") or not; a US
-# ZIP+4 ("94105-1234"); a Dutch postcode before its town ("1012 AB Amsterdam", never one that
-# starts with a year: "2019 AB Testing"). A year 1900 to
-# 2099 written alone is not one.
+# Bare years are excluded below. A Dutch postcode can start with one, so recognise its
+# two letters first and keep the common prose phrase "AB Testing" out of that branch.
 _POSTCODE = re.compile(
-    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?(?:\d{5}-\d{4}|(?!19|20)\d{4} ?[A-Z]{2}(?=\s+[A-ZÀ-Ý])|\d{4,5})(?![\w.,%/-])")
+    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?"
+    r"(?:\d{5}-\d{4}|(?P<dutch>\d{4} ?(?!AB\s+(?i:testing)\b)[A-Z]{2})(?=\s+(?:[A-ZÀ-Ý]|['’]s-)|\s*$)"
+    r"|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
-_PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
+_DUTCH_PROSE_CODES = frozenset("AG AI BI BV EU FC HR IT NL QA SA UK US".split())
+_DUTCH_TOWNS = frozenset({
+    "alkmaar", "almere", "amersfoort", "amsterdam", "apeldoorn", "arnhem", "assen", "breda",
+    "delft", "den bosch", "den haag", "deventer", "dordrecht", "eindhoven", "enschede", "gouda",
+    "groningen", "haarlem", "heerlen", "hilversum", "leeuwarden", "leiden", "lelystad", "maastricht",
+    "middelburg", "nijmegen", "rotterdam", "sittard", "the hague", "tilburg", "utrecht", "venlo",
+    "zaandam", "zoetermeer", "zwolle",
+    # Towns in the 19xx and 20xx postcode districts of Noord-Holland.
+    "akersloot", "bentveld", "beverwijk", "bloemendaal", "castricum", "driehuis", "driehuis nh",
+    "egmond", "egmond aan den hoef", "egmond aan zee", "egmond-binnen", "haarlemmerliede", "heemskerk",
+    "heemstede", "ijmuiden", "limmen", "overveen", "santpoort", "santpoort-noord", "santpoort-zuid",
+    "spaarndam", "spaarndam-west", "uitgeest", "velsen", "velsen-noord", "velsen-zuid", "velserbroek",
+    "wijk aan zee", "zandvoort",
+})
+_PLACE_WORD = re.compile(
+    r"^(?:['’]s-)?(?:(?:IJ|[A-ZÀ-Ý])[a-zà-ÿ'’]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*"
+    r"|de|du|des|la|le|les|sur|en|am|im|upon|on|aan|den)$")
 _CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
 _US_STATES = set(
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK "
     "OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
 _ROW_SPLIT = re.compile(r"\s*[|•·;,]\s*|:\s+")
-_ZONE_LINES = 8  # the contact zone of a résumé ends after this many lines at the latest
+_ZONE_LINES = 8  # maximum number of lines in the fallback zone at the top
 _ZONE_END = re.compile(r"^sections\.[^.]+\.(?:title$|entries\.[^.]+\.(?:bullets\.|dates))")
-
-
-def _street_word(text: str) -> bool:
-    return withholding._street_like(text) or bool(_MORE_STREETS.search(text) or _VIA.search(text))
 
 
 def _year(token: str) -> bool:
@@ -298,7 +303,7 @@ def _zone_sign(text: str, segment: str, match: "re.Match[str]", has_contact: boo
     address on its line: a town beside it ("Lausanne 1003", "1003 LAUSANNE"), a street word, an
     email, a phone or a web address, or the number alone in one cell of a row ("Lyon, 69002",
     "69002 | Lyon"). "10000 hours of flight" or "Managed 15000 customers" are not."""
-    if has_contact or _street_word(text) or _postcode_shape(segment, match):
+    if has_contact or withholding.import_street_like(text) or _postcode_shape(segment, match):
         return True
     cells = [c for c in _ROW_SPLIT.split(text) if c.strip()]
     return len(cells) >= 2 and segment.strip() == match.group(0)
@@ -307,17 +312,17 @@ def _zone_sign(text: str, segment: str, match: "re.Match[str]", has_contact: boo
 def _street(segment: str) -> str:
     """Outside the contact zone: the street of a segment that starts with its house number ("4
     Chemin du Moulin 69002 Lyon" gives "4 Chemin du Moulin", "221B Baker Street"), or ""."""
-    if not (_street_word(segment) and any(c.isdigit() for c in segment)):
+    if not (withholding.import_street_like(segment) and any(c.isdigit() for c in segment)):
         return ""
     street = re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", segment.strip())[0]
-    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and _street_word(street) else ""
+    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and withholding.import_street_like(street) else ""
 
 
 def _zone_street(piece: str) -> str:
     """In the contact zone: a piece that names a street, wherever its number stands ("rue des
     Lilas", "Calle Mayor 5", "Hauptstraße 12", "Résidence Les Pins", "bât. B"), without a
     postcode and town that follow it."""
-    if not _street_word(piece):
+    if not withholding.import_street_like(piece, in_contact_zone=True):
         return ""
     return re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", piece.strip())[0].strip()
 
@@ -357,9 +362,20 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                 token = match.group(0)
                 if _year(token):
                     continue
+                dutch = match.group("dutch")
+                if dutch and _year(dutch[:4]):
+                    town = segment[match.end():].strip()
+                    needs_known_town = not in_contact_zone or dutch[-2:] in _DUTCH_PROSE_CODES
+                    if town and needs_known_town and not (
+                            has_contact or withholding.import_street_like(text) or town.casefold() in _DUTCH_TOWNS):
+                        continue
                 if in_contact_zone:
-                    keep = _zone_sign(text, segment, match, has_contact)
+                    keep = (dutch and not segment[match.end():].strip()) or _zone_sign(text, segment, match, has_contact)
                 else:
+                    if dutch:
+                        town = segment[match.end():].split()
+                        if not (_place(town) or _caps_town(town)):
+                            continue
                     keep = any(named) or _postcode_shape(segment, match)
                 if keep:
                     spans.append((seg_at + match.start(), seg_at + match.end()))
@@ -384,19 +400,33 @@ def _domains(text: str, any_case: bool = False) -> List[str]:
 
 
 def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
-    """The lines of the contact zone. A letter: its sender and recipient lines, and the lines
-    above the greeting (at most the first 8; the first 8 without a greeting). A résumé: the lines at the top, up to the first
-    section title, bullet or dated entry, and at most 8."""
+    """Include page headers and footers, structured contact blocks and up to 8 lines at the top."""
     order = [line["n"] for line in extracted["lines"]]
+    margins = {line["n"] for line in extracted["lines"] if line.get("source") in ("header", "footer")}
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
     if local.get("kind") == "letter":
-        zone = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
-        return zone | set(top)
+        contacts = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
+        closing = set(local.get("roles", {}).get("closing", []))
+        after = next((i + 1 for i in range(len(order) - 1, -1, -1)
+                      if order[i] in closing or "closing" in paths[order[i]]), len(order))
+        return set(top) | margins | contacts | set(order[after:])
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
-    return set(order[: min(end, _ZONE_LINES)])
+    zone = set(order[: min(end, _ZONE_LINES)]) | margins
+    zone.update(n for n in order if any(p.startswith("header.") for p in paths[n]))
+    roles = local.get("roles", {})
+    contact_titles = set(roles.get("contact_titles", []))
+    section_titles = {section["title"] for section in roles.get("sections", []) if section["title"] is not None}
+    in_contact = False
+    for line in extracted["lines"]:
+        n = line["n"]
+        if n in contact_titles or n in section_titles:
+            in_contact = n in contact_titles
+        if in_contact:
+            zone.add(n)
+    return zone
 
 
 class _Held:

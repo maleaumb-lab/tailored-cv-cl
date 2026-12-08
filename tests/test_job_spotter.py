@@ -444,22 +444,6 @@ def test_deleting_an_application_unlinks_the_offer(conn, pid):
     assert job_spotter.get(conn, pid, offer["id"])["application_id"] is None
 
 
-def test_letter_from_offer_fills_company_and_subject():
-    from tailored import letter_content
-
-    offer = {"company": "Nordvik Pumps", "title": "Field Service Engineer"}
-    en = job_spotter.letter_from_offer(offer, letter_content.new_letter("en"))
-    assert en["recipient"]["lines"][1]["text"] == "Nordvik Pumps"
-    assert en["subject"] == "Application for the position of Field Service Engineer"
-    fr = job_spotter.letter_from_offer(offer, letter_content.new_letter("fr"))
-    assert fr["subject"].endswith("candidature au poste de Field Service Engineer")
-    assert letter_content.validate(fr) == []
-    blank = letter_content.new_letter("en")
-    untouched = job_spotter.letter_from_offer({"company": None, "title": None}, letter_content.new_letter("en"))
-    assert untouched["subject"] == blank["subject"]
-    assert [l["text"] for l in untouched["recipient"]["lines"]] == [l["text"] for l in blank["recipient"]["lines"]]
-
-
 # ---------- the AI score ----------
 
 

@@ -639,6 +639,25 @@ def test_a_letter_input_of_the_wrong_type_is_a_bad_request(conn, setup, key, val
     ("St Albans, UK", "St Albans"),
     ("Courbevoie, La Défense", "Courbevoie"),
     ("3 place Bellecour, 69002 Lyon", "Lyon"),
+    ("Place Bellecour, Lyon", "Lyon"),
+    ("Bd Voltaire, Paris", "Paris"),
+    ("PO Box 12, Dublin 2", "Dublin"),
+    ("Bât. B, 12 rue X, Lyon", "Lyon"),
+    ("Via Roma, Milano", "Milano"),
+    ("Rua Augusta", ""),
+    ("Carrer Major", ""),
+    ("Chaussée de Waterloo", ""),
+    ("Ch. des Vignes", ""),
+    ("Rte de Genève", ""),
+    ("Hauptstraße, Berlin", "Berlin"),
+    ("Kerkstraat", ""),
+    ("Postfach 12", ""),
+    ("Case postale 12", ""),
+    ("Boîte postale 4", ""),
+    ("POBox 12", ""),
+    ("Rua Augusta, Lisboa", "Lisboa"),
+    ("POBox 12, Dublin", "Dublin"),
+    ("Cours-la-Ville", "Cours-la-Ville"),
     ("Appartement 4, 12 rue des Lilas, 69003 Lyon Cedex", "Lyon"),
     ("1201 Genève, Suisse", "Genève"),
     ("12 rue des Lilas", ""),
@@ -690,6 +709,67 @@ def test_facts_about_the_employer_are_not_checked():
     assert truth("Your team speaks German, and Nordvik Pumps uses SAP.") == []
     # Two clauses: the ad's 10 is the employer's; the six is the user's, and no source holds it.
     assert truth("Your ad asks for 10 years of experience; I bring six.") == [("number", "6")]
+
+
+@pytest.mark.parametrize("sentence", [
+    "I read that your company opened a new site in 2024.",
+    "I know that Nordvik Pumps was founded in 1952.",
+    "Je sais que votre entreprise utilise Oracle.",
+    "J’ai lu que votre équipe a ouvert un site en 2024.",
+    "J’ai lu que l’entreprise utilise Oracle.",
+])
+def test_reported_employer_facts_are_not_candidate_claims(sentence):
+    assert truth(sentence) == []
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team needs SAP skills, which I bring to the role.",
+    "I read that your team needs SAP skills, which I bring to the role.",
+    "Votre équipe recherche des compétences SAP, que j’apporte à ce poste.",
+    "Your team uses SAP, which I know well.",
+    "Your team needs SAP skills which I bring.",
+    "Your team needs SAP skills, and I bring them.",
+    "Your team of 12 uses SAP, which I know well.",
+])
+def test_candidate_skill_claim_can_refer_back_to_the_job_requirement(sentence):
+    assert truth(sentence) == [("from_ad", "SAP")]
+
+
+def test_a_candidate_can_claim_a_language_qualification_by_reference():
+    assert truth("I know that you need a German speaker; I am one.") == [("from_ad", "German")]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team uses SAP, which I hope to learn.",
+    "Your team needs SAP skills, and I bring a different perspective.",
+    "Your team uses SAP, which I have read about.",
+    "I know that your team uses SAP; I am one of your applicants.",
+])
+def test_candidate_references_without_a_skill_claim_do_not_flag_the_employer_skill(sentence):
+    assert truth(sentence) == []
+
+
+def test_reporting_an_employer_fact_does_not_hide_a_separate_candidate_claim():
+    assert truth("I read that your team opened a site in 2024, and I bring SAP skills.") == [("from_ad", "SAP")]
+    assert truth("I know that my Oracle certification would help your team.") == [
+        ("fact", "certification"), ("name", "Oracle"),
+    ]
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("I know that your team uses SAP and I have led SAP rollouts.", ["SAP"]),
+    ("I know that your team uses SAP and I led 12 SAP rollouts.", ["12", "SAP"]),
+    ("I read that your team uses Salesforce and that I would fit with my 10 years of SAP.", ["10", "SAP"]),
+    ("Je sais que votre équipe utilise SAP et j'ai dirigé dix déploiements SAP.", ["10", "SAP"]),
+    ("J'ai lu que votre équipe utilise SAP et que je maîtrise SAP.", ["SAP"]),
+    ("As an SAP expert, I know that your team uses SAP.", ["SAP"]),
+    ("I know that the company I founded used SAP for 10 years.", ["10", "SAP"]),
+    ("I know that the team I led at Calvane Pumps used SAP.", ["SAP"]),
+    ("I know that the company opened a new site in 2024.", ["2024"]),
+    ("I know that, at Nordvik Pumps, you lead a team of 12 and I managed 40 people.", ["40"]),
+])
+def test_reported_facts_only_exempt_the_employer_clause(sentence, expected):
+    assert sorted(text for _, text in truth(sentence)) == expected
 
 
 def test_ordinary_words_starting_a_sentence_are_not_names():
@@ -960,3 +1040,29 @@ def test_the_resume_choice_checks_exactly_what_it_always_did(conn):
     answer["sections"][0]["entries"][0]["text"] = frozen["summary_text"]
     done = tailoring.complete(conn, pid, record["id"], {"resume": answer, "gaps": [], "changes": []})
     assert [{k: c[k] for k in sorted(c)} for c in done["checks"]] == frozen["checks"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team uses SAP and Salesforce, which I know well.",
+    "Your team needs SAP and Salesforce skills, which I bring.",
+    "Votre équipe recherche des compétences SAP et Salesforce, que j'apporte.",
+])
+def test_candidate_reference_checks_each_named_skill(sentence):
+    assert truth(sentence) == [("from_ad", "SAP"), ("from_ad", "Salesforce")]
+
+
+@pytest.mark.parametrize("sentence", [
+    "I know that you need SAP and I bring it.",
+    "You need SAP and I bring it.",
+    "You need SAP and I bring that.",
+    "You need SAP, and I bring this to the role.",
+    "Vous recherchez des compétences SAP et je l'apporte.",
+    "Je sais que vous recherchez des compétences SAP et je l’apporte.",
+])
+def test_candidate_can_claim_a_skill_with_a_direct_object_pronoun(sentence):
+    assert truth(sentence) == [("from_ad", "SAP")]
+
+
+def test_bringing_something_else_does_not_claim_the_employers_skill():
+    assert truth("You need SAP, and I bring that perspective.") == []
+    assert truth("I read that Nordvik Pumps was founded in 1952.") == []

@@ -469,9 +469,14 @@ _STREET_WORDS = frozenset({
     "etage", "street", "road", "lane", "drive", "terrace", "crescent", "highway", "avenida", "strasse", "straße",
     "flat", "apt", "apartment", "suite", "unit", "floor", "building", "bp", "cs",
 })
-# ...and short or ambiguous ones only in a part that also holds a number ("12 Main St", but
-# "St Albans"; "3 place Bellecour", but "Place Vendôme" is no town either way: it is dropped too
-# when a number is there).
+# Address prefixes that can introduce an unnumbered street or a building.
+_ADDRESS_PREFIXES = frozenset({
+    "place", "bd", "av", "ave", "bât", "bat", "cours", "calle", "piazza", "via",
+    "rua", "carrer", "chaussée", "chaussee", "ch", "rte",
+})
+_PO_BOX = re.compile(r"^(?:p\.?\s*o\.?\s*box|postfach|(?:case|bo[iî]te)\s+postale)\b", re.IGNORECASE)
+_COMPOUND_STREET = re.compile(r"\b\w+(?:straße|strasse|straat)\b", re.IGNORECASE)
+# Ambiguous street words still require a number ("12 Main St", but "St Albans").
 _STREET_WORDS_NUMBERED = frozenset({
     "st", "rd", "ln", "dr", "ave", "av", "bd", "ct", "way", "court", "close", "place", "square", "cours", "weg",
     "platz", "via", "calle", "piazza",
@@ -491,6 +496,10 @@ _NOT_TOWN_WORDS = frozenset({"cedex"})
 def _street_like(part: str) -> bool:
     words = [w.strip(".").casefold() for w in part.split()]
     if any(w in _STREET_WORDS for w in words) or _HOUSE_NUMBER.match(part.strip()):
+        return True
+    if len(words) > 1 and words[0] in _ADDRESS_PREFIXES:
+        return True
+    if _PO_BOX.match(part) or _COMPOUND_STREET.search(part):
         return True
     return any(c.isdigit() for c in part) and any(w in _STREET_WORDS_NUMBERED for w in words)
 
@@ -688,6 +697,24 @@ SECOND_PERSON = frozenset({"you", "your", "yours", "vous", "votre", "vos"})
 _CLAUSE_SPLIT = re.compile(r"\s*;\s*|:\s+|\s+[—–]\s+")
 _LOWER_WORD = re.compile(r"(?<![\w'’])[a-zà-ÿœæ][\w'’-]*")
 _COMMA_SPLIT = re.compile(r",\s+")
+_REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j['’]ai lu que)\s+", re.IGNORECASE)
+_REPORTED_EMPLOYER = re.compile(r"^(?:l entreprise|la societe|l equipe)\b")
+_FIRST_PERSON_MARKER = re.compile(r"\b(?:%s)\b" % "|".join(sorted(FIRST_PERSON)), re.IGNORECASE)
+_BEFORE_CANDIDATE = re.compile(r"\s+(?:(?:and|et)(?:\s+(?:that|que))?|which|que)\s*$", re.IGNORECASE)
+_INLINE_QUALIFICATION = re.compile(
+    r"\s+(?=(?:which i|and i bring (?:them|it|that|this)|et je l['’]apporte)\b)", re.IGNORECASE,
+)
+_CLAIMED_QUALIFICATION = re.compile(
+    r"^(?:which i (?:bring|offer|possess|know well|have(?:$| (?:used|worked with)))"
+    r"|(?:and )?i bring (?:them|it|(?:that|this)(?=$| to\b))"
+    r"|(?:et )?je l apporte|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
+)
+_SKILL_SUFFIX = re.compile(r"\s+(?:skills?|experience|expertise)$", re.IGNORECASE)
+_SKILL_CONTEXT = re.compile(
+    r"\b(?:uses?|needs?|requires?|utilise|recherche|compétences|skills in)\s+$", re.IGNORECASE,
+)
+_SKILL_JOIN = re.compile(r"\s+(?:and|et)\s+$", re.IGNORECASE)
+_REQUESTED_SPEAKER = re.compile(r"\byou (?:need|seek) (?:a|an) (\w+) speaker\s*$", re.IGNORECASE)
 _CAPITAL_WORD = re.compile(r"(?<![\w'’])[A-ZÀ-ÖØ-Þ][\w'’-]*")
 # Level words a letter's prose uses beside the résumé check's ("je parle couramment"); for the
 # letter's check only, so a résumé's check is exactly what it always was.
@@ -741,22 +768,79 @@ def _owner(segment: str, employer_keys: Sequence[str]) -> Optional[str]:
     return min(at, key=at.get) if at else None
 
 
+def _reported_parts(segment: str, employer_keys: Sequence[str]) -> Tuple[str, str]:
+    """Split an employer report from any candidate claim that follows it."""
+    reported = _REPORTED_FACT.match(segment)
+    if not reported:
+        return "", segment
+    body = segment[reported.end():]
+    candidate = _FIRST_PERSON_MARKER.search(body)
+    employer = _owner(body, employer_keys) == "employer"
+    if not employer and not _REPORTED_EMPLOYER.match(" ".join(_words(body))):
+        return "", segment
+    if candidate is None:
+        return segment, ""
+    head = body[:candidate.start()]
+    connector = _BEFORE_CANDIDATE.search(head)
+    if not employer and connector is None:
+        return "", segment  # e.g. "l'équipe que j'ai dirigée"
+    boundary = connector.start() if connector else candidate.start()
+    claim = connector.end() if connector and head[connector.start():].strip().lower() not in ("which", "que") else boundary
+    return segment[:reported.end() + boundary].rstrip(), body[claim:].lstrip()
+
+
+def _named_qualifications(segment: str) -> List[str]:
+    """Find the named skills at the end of the employer's requirement."""
+    target = _SKILL_SUFFIX.sub("", segment.rstrip(" .!?"))
+    skills = []
+    for name in reversed(list(truth_check.names(target, LETTER_OPENERS))):
+        if not target.endswith(name):
+            break
+        skills.append(name)
+        prefix = target[:-len(name)]
+        if _SKILL_CONTEXT.search(prefix):
+            return skills[::-1]
+        connector = _SKILL_JOIN.search(prefix)
+        if connector is None:
+            break
+        target = prefix[:connector.start()]
+    return []
+
+
 def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) -> List[Tuple[str, bool]]:
     """(text, about the employer) for the parts of a clause read on their own. A clause is one
     part, about the employer when it names the employer or the role or says your/vous/votre,
     except when it also speaks of the user (I, my, je...): it is then cut at its commas, each
     part going by the first of these markers in it, and a part without any (a fragment such as
     "As a German speaker" or "Founded in 1952") going by the first part that has one."""
-    words = set(_words(clause))
-    folded = " ".join(_words(clause))
+    word_list = _words(clause)
+    words = set(word_list)
+    folded = " ".join(word_list)
     names_employer = any(re.search(r"(?<!\w)%s(?!\w)" % re.escape(k), folded) for k in employer_keys)
     about_employer = speaks_to_reader or bool(words & SECOND_PERSON) or names_employer
-    if speaks_to_reader or not about_employer or not words & FIRST_PERSON:
+    if speaks_to_reader or not words & FIRST_PERSON:
         return [(clause, about_employer)]
-    segments = [p for p in _COMMA_SPLIT.split(clause) if p.strip()]
-    owners = [_owner(p, employer_keys) for p in segments]
-    main = next((o for o in owners if o), "employer")
-    return [(p, (o or main) == "employer") for p, o in zip(segments, owners)]
+    parts = []
+    for segment in _COMMA_SPLIT.split(clause):
+        report, claim = _reported_parts(segment.strip(), employer_keys)
+        if report:
+            parts.append((report, "employer", True))
+        for part in _INLINE_QUALIFICATION.split(claim):
+            if part:
+                parts.append((part, _owner(part, employer_keys), False))
+    if not about_employer and not any(owner == "employer" for _, owner, _ in parts):
+        return [(clause, False)]
+    main = next((owner for _, owner, reported in parts if owner and not reported), "user")
+    units = []
+    for i, (segment, owner, reported) in enumerate(parts):
+        about_employer = (owner or main) == "employer"
+        if reported:
+            continue
+        if not about_employer and i and (parts[i - 1][1] or main) == "employer":
+            if _CLAIMED_QUALIFICATION.match(" ".join(_words(segment))):
+                units.extend((skill, False) for skill in _named_qualifications(parts[i - 1][0]))
+        units.append((segment, about_employer))
+    return units
 
 
 def letter_checks(
@@ -859,6 +943,7 @@ def letter_checks(
         for sentence in sentences(field):
             if len(out) >= MAX_CHECKS:
                 break
+            previous = ""
             for clause in clauses(sentence):
                 plain = truth_check.strip_markup(clause)
                 word_list = _words(plain)
@@ -866,6 +951,10 @@ def letter_checks(
                 units = _units(plain, path in ("greeting", "closing"), employer_keys)
                 for text, about_employer in units:
                     check_unit(path, sentence, text, about_employer)
+                if folded == "i am one":
+                    speaker = _REQUESTED_SPEAKER.search(previous)
+                    if speaker and truth_check.fold(speaker[1]) in truth_check.LANGUAGES:
+                        check_unit(path, sentence, speaker[1], False)
                 # A language named in a clause that speaks of the user anywhere ("Votre équipe a
                 # besoin de l'allemand, que je parle couramment") is the user's to prove.
                 if not all(about for _, about in units):
@@ -877,6 +966,7 @@ def letter_checks(
                 if voice_re is not None:
                     for match in voice_re.finditer(folded):
                         add(path, shown_voice[match.group(0)], "other_letter", sentence)
+                previous = plain
             plain_sentence = truth_check.strip_markup(sentence)
             sentence_words = _words(plain_sentence)
             if len(sentence_words) >= COPY_MIN_WORDS and copied(sentence_words):

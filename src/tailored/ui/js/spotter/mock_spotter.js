@@ -394,21 +394,6 @@ export function installSpotterMock(api, env) {
       offer.job_ad_id = added.data.id;
       return ok({ job_ad_id: added.data.id });
     },
-    async spotter_letter(id, resumeId) {
-      if (needProfile()) return needProfile();
-      const offer = own(id);
-      if (!offer) return fail('not_found');
-      const language = offer.language || 'en';
-      const title = [offer.company, offer.title].filter(Boolean).join(' · ') || 'Cover letter';
-      const made = await api.document_create('letter', title, language, resumeId || null);
-      if (!made.ok) return made;
-      const doc = ownDocument(made.data.id);
-      if (doc && doc.content && doc.content.recipient) {
-        if (offer.company && doc.content.recipient.lines[1]) doc.content.recipient.lines[1].text = offer.company;
-        if (offer.title) doc.content.subject = doc.content.subject.replace(/\[[^\]]*\]/, offer.title);
-      }
-      return made;
-    },
     spotter_mark_applied(id) {
       if (needProfile()) return needProfile();
       const offer = own(id);

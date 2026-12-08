@@ -1,5 +1,5 @@
-"""Api for Job Spotter: envelopes, profiles, paste and files, stages, targets, links to job ads,
-letters and applications, the AI score in copy-paste mode, events. Invented data only."""
+"""Api for Job Spotter: envelopes, profiles, paste and files, stages, targets, links to job ads
+and applications, the AI score in copy-paste mode, events. Invented data only."""
 from __future__ import annotations
 
 import base64
@@ -69,7 +69,7 @@ SPOTTER_METHODS = (
     ("spotter_update", ("x", {})), ("spotter_set_stage", ("x", "new")), ("spotter_set_preference", ("x", "none")),
     ("spotter_archive", (["x"],)), ("spotter_delete", (["x"],)), ("spotter_set_targets", ({},)),
     ("spotter_suggest_targets", ("x",)), ("spotter_set_view", ("table",)), ("spotter_tailor", ("x",)),
-    ("spotter_letter", ("x",)), ("spotter_mark_applied", ("x",)), ("spotter_link_application", ("x", "y")),
+    ("spotter_mark_applied", ("x",)), ("spotter_link_application", ("x", "y")),
     ("spotter_open_link", ("x",)), ("spotter_ai_prepare", (["x"],)), ("spotter_ai_apply", ("x",)),
 )
 
@@ -77,6 +77,10 @@ SPOTTER_METHODS = (
 @pytest.mark.parametrize("name, args", SPOTTER_METHODS)
 def test_every_method_needs_a_profile(api, name, args):
     assert err(getattr(api, name)(*args))["code"] == "no_profile"
+
+
+def test_spotter_does_not_expose_the_blank_letter_endpoint(api):
+    assert not hasattr(api, "spotter_letter")
 
 
 def test_new_error_codes_have_messages():
@@ -167,21 +171,13 @@ def test_update_targets_suggest_and_view(api):
     assert ok(api.spotter_overview())["settings"]["view"] == "cards"
 
 
-def test_tailor_letter_and_applied(api):
-    profile, resume = open_new(api)
+def test_tailor_and_applied(api):
+    profile, _ = open_new(api)
     offer = ok(api.spotter_add_text(EN_OFFER))["added"][0]
     first = ok(api.spotter_tailor(offer["id"]))["job_ad_id"]
     assert ok(api.spotter_tailor(offer["id"]))["job_ad_id"] == first
     assert ok(api.job_ad_get(first))["company"] == "Nordvik Pumps"
     assert len(events(api, profile["id"], "job_ad_added")) == 1
-
-    letter = ok(api.spotter_letter(offer["id"], resume["id"]))
-    full = ok(api.document_get(letter["id"]))
-    assert full["kind"] == "letter" and full["company"] == "Nordvik Pumps"
-    assert full["content"]["recipient"]["lines"][1]["text"] == "Nordvik Pumps"
-    assert full["content"]["subject"].endswith("Field Service Engineer")
-    assert full["content"]["sender"]["name"] == "Camille Durand"
-    assert err(api.spotter_letter(offer["id"], "nope"))["code"] == "not_found"
 
     result = ok(api.spotter_mark_applied(offer["id"]))
     assert result["needs_form"] is True and result["offer"]["stage"] == "applied"
@@ -261,5 +257,5 @@ def test_the_other_profile_cannot_reach_offers(api):
     open_new(api, "Alex")
     assert ok(api.spotter_list())["offers"] == []
     for name, args in (("spotter_get", (offer["id"],)), ("spotter_tailor", (offer["id"],)),
-                       ("spotter_letter", (offer["id"],)), ("spotter_mark_applied", (offer["id"],))):
+                       ("spotter_mark_applied", (offer["id"],))):
         assert err(getattr(api, name)(*args))["code"] == "not_found", name
