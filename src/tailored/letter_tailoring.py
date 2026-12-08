@@ -393,7 +393,8 @@ def read_letter(
     if len(raw_lines) > MAX_RECIPIENT_ANSWER_LINES:
         errors.append(_err(
             "letter.recipient_lines",
-            "at most %d lines (%d given)" % (MAX_RECIPIENT_LINES, len(raw_lines)),
+            "too many lines (%d given): give at most %d, the recipient lines of the job ad"
+            % (len(raw_lines), MAX_RECIPIENT_LINES),
         ))
         raw_lines = []
     for i, item in enumerate(raw_lines):
@@ -461,40 +462,64 @@ def long_date(day: date, language: str) -> str:
     return "%d %s %d" % (day.day, _MONTHS["en"][day.month - 1], day.year)
 
 
+# Words that name a street (or a flat, a building) wherever they are...
 _STREET_WORDS = frozenset({
-    "rue", "avenue", "av", "ave", "boulevard", "bd", "blvd", "impasse", "chemin", "allée", "allee", "place",
-    "quai", "route", "cours", "passage", "square", "sentier", "lieu-dit", "résidence", "residence", "bâtiment",
-    "batiment", "street", "st", "road", "rd", "lane", "ln", "drive", "dr", "way", "court", "ct", "terrace",
-    "close", "crescent", "highway", "strasse", "straße", "weg", "platz", "via", "calle", "piazza",
+    "rue", "avenue", "boulevard", "blvd", "impasse", "chemin", "allée", "allee", "quai", "route", "passage",
+    "sentier", "lieu-dit", "résidence", "residence", "bâtiment", "batiment", "appartement", "appt", "étage",
+    "etage", "street", "road", "lane", "drive", "terrace", "crescent", "highway", "avenida", "strasse", "straße",
+    "flat", "apt", "apartment", "suite", "unit", "floor", "building", "bp", "cs",
+})
+# ...and short or ambiguous ones only in a part that also holds a number ("12 Main St", but
+# "St Albans"; "3 place Bellecour", but "Place Vendôme" is no town either way: it is dropped too
+# when a number is there).
+_STREET_WORDS_NUMBERED = frozenset({
+    "st", "rd", "ln", "dr", "ave", "av", "bd", "ct", "way", "court", "close", "place", "square", "cours", "weg",
+    "platz", "via", "calle", "piazza",
 })
 _COUNTRIES = frozenset({
     "france", "suisse", "switzerland", "schweiz", "belgique", "belgium", "luxembourg", "allemagne", "germany",
     "deutschland", "espagne", "spain", "españa", "italie", "italy", "italia", "portugal", "royaume-uni",
     "united kingdom", "uk", "england", "angleterre", "ireland", "irlande", "pays-bas", "netherlands", "sweden",
     "suède", "suede", "norway", "norvège", "denmark", "danemark", "austria", "autriche", "monaco", "canada",
-    "usa", "united states", "états-unis", "etats-unis", "maroc", "morocco", "tunisie", "algérie", "sénégal",
+    "usa", "us", "united states", "états-unis", "etats-unis", "maroc", "morocco", "tunisie", "algérie",
+    "sénégal",
 })
-_HOUSE_NUMBER = re.compile(r"^\d{1,3}(?:\s?(?:bis|ter|[a-z]))?\b", re.IGNORECASE)
+_HOUSE_NUMBER = re.compile(r"^\d{1,3}(?:\s?(?:bis|ter|[a-z]))?\s+\S", re.IGNORECASE)
+_NOT_TOWN_WORDS = frozenset({"cedex"})
 
 
 def _street_like(part: str) -> bool:
     words = [w.strip(".").casefold() for w in part.split()]
-    return any(w in _STREET_WORDS for w in words) or bool(_HOUSE_NUMBER.match(part.strip()))
+    if any(w in _STREET_WORDS for w in words) or _HOUSE_NUMBER.match(part.strip()):
+        return True
+    return any(c.isdigit() for c in part) and any(w in _STREET_WORDS_NUMBERED for w in words)
+
+
+def _town_of(part: str) -> str:
+    """The part without its postcode and its cedex: "69003 Lyon" -> "Lyon"; "" when it is only a
+    postcode, or a state or county code ("NY 10001", "IL")."""
+    words = [w for w in part.split() if not any(c.isdigit() for c in w) and w.casefold() not in _NOT_TOWN_WORDS]
+    if not words or all(len(w) <= 2 and w.isupper() for w in words):
+        return ""
+    town = " ".join(words).strip(" ,.;")
+    return "" if town.casefold() in _COUNTRIES else town
 
 
 def sender_city(sender: Dict[str, Any]) -> str:
-    """The town of the sender's "city" contact: the last comma-separated part that is neither
-    street-like nor a country, without its postcode ("12 rue des Lilas, 69003 Lyon" -> "Lyon",
-    "Lyon, France" -> "Lyon"); "" when nothing usable remains."""
+    """The town of the sender's "city" contact: its comma-separated parts without the street
+    ones, the state or county codes, the postcodes and the countries; of those left, the first
+    ("12 rue des Lilas, 69003 Lyon" -> "Lyon", "New York, NY 10001" -> "New York", "12 Main St,
+    Springfield, IL 62701, USA" -> "Springfield", "Courbevoie, La Défense" -> "Courbevoie");
+    "" when nothing usable remains (the place line is then the date alone)."""
     for contact in sender.get("contacts", []):
         if contact.get("type") != "city":
             continue
         label = str(contact.get("label") or "")
-        for part in reversed([p.strip() for p in label.split(",") if p.strip()]):
-            if _street_like(part) or part.casefold() in _COUNTRIES:
+        for part in (p.strip() for p in label.split(",")):
+            if not part or _street_like(part) or part.casefold() in _COUNTRIES:
                 continue
-            town = " ".join(w for w in part.split() if not any(c.isdigit() for c in w)).strip()
-            if town and town.casefold() not in _COUNTRIES:
+            town = _town_of(part)
+            if town:
                 return town[: letter_content.MAX_TITLE]
         return ""
     return ""
@@ -662,6 +687,11 @@ def _short(sentence: str, limit: int = 240) -> str:
 SECOND_PERSON = frozenset({"you", "your", "yours", "vous", "votre", "vos"})
 _CLAUSE_SPLIT = re.compile(r"\s*;\s*|:\s+|\s+[—–]\s+")
 _LOWER_WORD = re.compile(r"(?<![\w'’])[a-zà-ÿœæ][\w'’-]*")
+_COMMA_SPLIT = re.compile(r",\s+")
+_CAPITAL_WORD = re.compile(r"(?<![\w'’])[A-ZÀ-ÖØ-Þ][\w'’-]*")
+# Level words a letter's prose uses beside the résumé check's ("je parle couramment"); for the
+# letter's check only, so a résumé's check is exactly what it always was.
+LETTER_LEVELS = frozenset({"couramment", "fluently", "maitrise", "scolaire", "operationnel", "operational"})
 MAX_CHECKS = 40  # facts to check of one letter, at most (recipient lines left out come on top)
 
 
@@ -677,6 +707,56 @@ def _ordinary_words(texts: Sequence[str]) -> set:
     for text in texts:
         out.update(truth_check.fold(m.group(0)) for m in _LOWER_WORD.finditer(truth_check.strip_markup(text or "")))
     return out
+
+
+def _capitals_mid_sentence(texts: Sequence[str]) -> frozenset:
+    """Words written with a capital somewhere other than the start of a sentence or a line
+    ("at Nordvik", "uses SAP"): those are names; one capitalised only where a sentence starts
+    ("Revenue growth is key.") may be an ordinary word."""
+    out = set()
+    for text in texts:
+        plain = truth_check.strip_markup(text or "")
+        for match in _CAPITAL_WORD.finditer(plain):
+            before = plain[: match.start()].rstrip(" \t*\"'“«(")
+            if before and before[-1] not in ".!?:;\n•–—":
+                out.add(truth_check.fold(match.group(0)))
+    return frozenset(out)
+
+
+def _owner(segment: str, employer_keys: Sequence[str]) -> Optional[str]:
+    """Who a part of a sentence speaks of, by the first marker in it: "user" (I, my, je...),
+    "employer" (your, vous, the company or the role), or None (a fragment)."""
+    folded = " ".join(_words(segment))
+    at: Dict[str, int] = {}
+    for i, word in enumerate(folded.split()):
+        if word in FIRST_PERSON and "user" not in at:
+            at["user"] = i
+        if word in SECOND_PERSON and "employer" not in at:
+            at["employer"] = i
+    for key in employer_keys:
+        match = re.search(r"(?<!\w)%s(?!\w)" % re.escape(key), folded)
+        if match:
+            index = len(folded[: match.start()].split())
+            at["employer"] = min(at.get("employer", index), index)
+    return min(at, key=at.get) if at else None
+
+
+def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) -> List[Tuple[str, bool]]:
+    """(text, about the employer) for the parts of a clause read on their own. A clause is one
+    part, about the employer when it names the employer or the role or says your/vous/votre,
+    except when it also speaks of the user (I, my, je...): it is then cut at its commas, each
+    part going by the first of these markers in it, and a part without any (a fragment such as
+    "As a German speaker" or "Founded in 1952") going by the first part that has one."""
+    words = set(_words(clause))
+    folded = " ".join(_words(clause))
+    names_employer = any(re.search(r"(?<!\w)%s(?!\w)" % re.escape(k), folded) for k in employer_keys)
+    about_employer = speaks_to_reader or bool(words & SECOND_PERSON) or names_employer
+    if speaks_to_reader or not about_employer or not words & FIRST_PERSON:
+        return [(clause, about_employer)]
+    segments = [p for p in _COMMA_SPLIT.split(clause) if p.strip()]
+    owners = [_owner(p, employer_keys) for p in segments]
+    main = next((o for o in owners if o), "employer")
+    return [(p, (o or main) == "employer") for p, o in zip(segments, owners)]
 
 
 def letter_checks(
@@ -717,6 +797,7 @@ def letter_checks(
     user = truth_check.Sources(user_sources)
     ad = truth_check.Sources([ad_text] + list(employer))
     ordinary = _ordinary_words(list(user_sources) + [ad_text] + [text for _, text in fields])
+    named_mid = _capitals_mid_sentence(list(user_sources) + [ad_text] + [text for _, text in fields])
 
     def add(path: str, text: str, kind: str, sentence: str) -> None:
         key = (path, _norm(text) or text.casefold())
@@ -739,6 +820,39 @@ def letter_checks(
                 return True
         return False
 
+    def check_unit(path: str, sentence: str, text_part: str, about_employer: bool) -> None:
+        word_list = _words(text_part)
+        first = word_list[0] if word_list else ""
+        items = truth_check.check_fields([(path, text_part, text_part)], user, LETTER_OPENERS, LETTER_LEVELS)
+        in_ad = truth_check.check_fields([(path, text_part, text_part)], ad, LETTER_OPENERS, LETTER_LEVELS)
+        not_in_ad = {_norm(i["text"]) for i in in_ad}  # whatever the kind it was found as
+        for item in items:
+            text, kind = item["text"], item["kind"]
+            if kind == "name":
+                text = cleaned(text)
+                if not text or user.has_phrase(text):
+                    continue
+                key = _norm(text)
+                held_by_ad = ad.has_phrase(text)
+                if key == first and " " not in key and not text.isupper() and (
+                    key in ordinary or (held_by_ad and key not in named_mid)
+                ):
+                    # "Revenue grew...", "Ten years...": the sentence's capital, not a name's
+                    # (also when the ad writes it with a capital only where a sentence starts)
+                    continue
+            else:
+                key = _norm(text)
+                held_by_ad = key not in not_in_ad
+            if from_voice(key):
+                add(path, text, "other_letter", sentence)
+                continue
+            if held_by_ad:
+                if about_employer or any(key and key in e for e in employer_keys):
+                    continue
+                add(path, text, "from_ad", sentence)
+                continue
+            add(path, text, kind, sentence)
+
     for path, field in fields:
         if len(out) >= MAX_CHECKS:
             break  # full: the rest would not be shown
@@ -748,40 +862,14 @@ def letter_checks(
             for clause in clauses(sentence):
                 plain = truth_check.strip_markup(clause)
                 word_list = _words(plain)
-                words = set(word_list)
                 folded = " ".join(word_list)
-                # The greeting and the closing speak to the reader ("Dear Mr Berg").
-                about_employer = path in ("greeting", "closing") or bool(words & SECOND_PERSON) or any(
-                    re.search(r"(?<!\w)%s(?!\w)" % re.escape(k), folded) for k in employer_keys
-                )
-                first = word_list[0] if word_list else ""
-                items = truth_check.check_fields([(path, clause, clause)], user, LETTER_OPENERS)
-                in_ad = truth_check.check_fields([(path, clause, clause)], ad, LETTER_OPENERS)
-                not_in_ad = {_norm(i["text"]) for i in in_ad}  # whatever the kind it was found as
-                for item in items:
-                    text, kind = item["text"], item["kind"]
-                    if kind == "name":
-                        text = cleaned(text)
-                        if not text or user.has_phrase(text):
-                            continue
-                        key = _norm(text)
-                        if key == first and " " not in key and key in ordinary and not text.isupper():
-                            continue  # "Revenue grew...", "Ten years...": the sentence's capital
-                        held_by_ad = ad.has_phrase(text)
-                    else:
-                        key = _norm(text)
-                        held_by_ad = key not in not_in_ad
-                    if from_voice(key):
-                        add(path, text, "other_letter", sentence)
-                        continue
-                    if held_by_ad:
-                        if about_employer or any(key and key in e for e in employer_keys):
-                            continue
-                        add(path, text, "from_ad", sentence)
-                        continue
-                    add(path, text, kind, sentence)
-                if not about_employer:
-                    for word in sorted(words & truth_check.LANGUAGES):
+                units = _units(plain, path in ("greeting", "closing"), employer_keys)
+                for text, about_employer in units:
+                    check_unit(path, sentence, text, about_employer)
+                # A language named in a clause that speaks of the user anywhere ("Votre équipe a
+                # besoin de l'allemand, que je parle couramment") is the user's to prove.
+                if not all(about for _, about in units):
+                    for word in sorted(set(word_list) & truth_check.LANGUAGES):
                         if word in user.words:
                             continue
                         match = re.search(r"(?i)(?<!\w)%s(?!\w)" % re.escape(word), plain)

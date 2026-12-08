@@ -1369,10 +1369,8 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
     finished tailoring returns it unchanged (no second document). The record returned has
     "made": the parts saved by this call ([] when it was already finished).
 
-    The answer is read and checked (the slow part) without db.LOCK: the row is read under it
-    before, and read again under it before anything is written. A tailoring finished in the
-    meantime is returned unchanged; one whose request changed in the meantime is refused
-    (not_pending), as its answer is no longer the one asked for."""
+    Everything, the check included, runs under db.LOCK (re-entrant): two completions of one
+    tailoring, or a new request made during one, run one after the other."""
     with db.LOCK:
         row = _fetch(conn, profile_id, tailoring_id)
         if row["status"] == "done":
@@ -1384,26 +1382,17 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
             ad: Optional[Dict[str, Any]] = job_ads.get(conn, profile_id, row["job_ad_id"])
         except JobAdError:
             ad = None
-    resume_only = choice_of(_loads(row["inputs_json"], {})) == "resume"
-    if not resume_only and ad is None:
-        raise TailoringError("not_found", "Job ad not found")
-    # Without the lock: nothing below reads or writes the database until the next "with".
-    if resume_only:
+        resume_only = choice_of(_loads(row["inputs_json"], {})) == "resume"
+        if not resume_only:
+            if ad is None:
+                raise TailoringError("not_found", "Job ad not found")
+            read = _read_parts(row, stored, answer, ad)
+            return _complete_parts(conn, profile_id, row, stored, ad, read)  # a cover letter, or both
         literals = sent_literals(stored.get("payload"), stored["mapping"])
         try:
             part: Any = _resume_part(stored, answer, literals)
         except TailoringError as exc:
             part = exc
-    else:
-        read = _read_parts(row, stored, answer, ad or {})
-    with db.LOCK:  # re-entrant: two completions of one tailoring write one after the other
-        now = _fetch(conn, profile_id, tailoring_id)
-        if now["status"] == "done":
-            return dict(_record(conn, now), made=[])
-        if now["request_json"] != row["request_json"] or now["inputs_json"] != row["inputs_json"]:
-            raise TailoringError("not_pending", "This answer is for an older request")
-        if not resume_only:
-            return _complete_parts(conn, profile_id, now, stored, ad or {}, read)  # a cover letter, or both
         if isinstance(part, TailoringError):
             conn.execute(
                 "UPDATE tailorings SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND profile_id = ?",

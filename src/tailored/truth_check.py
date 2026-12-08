@@ -47,8 +47,6 @@ _LEVELS = {
     "natif", "native", "maternelle", "intermediate", "intermediaire", "beginner", "debutant",
     "advanced", "avance", "professional", "professionnel", "proficiency", "notions", "basic",
     "conversational", "elementary", "upper",
-    # the usual French and English level words of a letter's prose too
-    "couramment", "fluently", "maitrise", "scolaire", "operationnel", "operational",
 }
 _CONNECTORS = {"of", "de", "du", "des", "la", "le", "for", "&", "y", "di", "van", "von", "der"}
 _NOT_NAMES = {"I"}  # capitalised, but never a fact
@@ -255,7 +253,8 @@ def _names(text: str, openers: frozenset = frozenset()) -> Iterator[str]:
 
 
 def check_fields(
-    fields: Iterable[Tuple[str, str, str]], sources: Any, openers: frozenset = frozenset()
+    fields: Iterable[Tuple[str, str, str]], sources: Any, openers: frozenset = frozenset(),
+    extra_levels: frozenset = frozenset(),
 ) -> List[Dict[str, str]]:
     """Facts of the tailored text that the sources do not hold, each with where it is.
 
@@ -270,7 +269,8 @@ def check_fields(
     - a claim built only from words that are in the sources is not caught.
     A placeholder the AI altered is added by ``complete`` (kind "placeholder").
     ``sources``: the texts, or a ``Sources`` already built from them (the letter's check calls
-    this once per clause and builds its sources once)."""
+    this once per clause and builds its sources once). ``extra_levels``: more language level
+    words (the letter's prose: "couramment"); the résumé's check passes none."""
     src = sources if isinstance(sources, _Sources) else _Sources(sources)
     out: List[Dict[str, str]] = []
     seen = set()
@@ -300,7 +300,7 @@ def check_fields(
         spoken = words & _LANGUAGES
         if len(spoken) == 1:
             language = next(iter(spoken))
-            for level in sorted(words & _LEVELS):
+            for level in sorted(words & (_LEVELS | extra_levels)):
                 if not src.has_pair(language, level):
                     match = re.search(r"(?i)\b%s\b" % re.escape(level), unicodedata.normalize("NFKD", text))
                     flag(path, match.group(0) if match else level, "language", text)

@@ -333,16 +333,22 @@ export function installTailorMock(api, env) {
     return copy(MOCK_LETTERS[language === 'fr' ? 'fr' : 'en']);
   }
 
-  // As sender_city in Python: the last comma part that is not a street or a country, without
-  // its postcode ("12 rue des Lilas, 69003 Lyon" is "Lyon"); "" when nothing usable remains.
-  const STREET = /^(rue|avenue|av|boulevard|bd|impasse|chemin|allée|place|quai|route|cours|passage|street|st|road|rd|lane|drive|way|court|close)$/i;
-  const COUNTRIES = ['france', 'suisse', 'switzerland', 'belgique', 'belgium', 'luxembourg', 'germany', 'spain', 'italy', 'united kingdom', 'uk'];
+  // As sender_city in Python: the first comma part that is not a street, a state code, a
+  // postcode or a country, without its postcode ("12 rue des Lilas, 69003 Lyon" is "Lyon",
+  // "New York, NY 10001" is "New York"); "" when nothing usable remains.
+  const STREET = /^(rue|avenue|boulevard|impasse|chemin|allée|quai|route|passage|street|road|lane|drive|flat|apt|appartement|suite)$/i;
+  const STREET_NUMBERED = /^(st|rd|dr|ave|av|bd|way|court|close|place|square|cours)$/i;
+  const COUNTRIES = ['france', 'suisse', 'switzerland', 'belgique', 'belgium', 'luxembourg', 'germany', 'spain', 'italy', 'united kingdom', 'uk', 'usa', 'us'];
   function townOf(label) {
-    const parts = String(label || '').split(',').map((part) => part.trim()).filter(Boolean).reverse();
-    for (const part of parts) {
-      const words = part.split(/\s+/);
-      if (words.some((w) => STREET.test(w.replace(/\.$/, ''))) || /^\d{1,3}\b/.test(part) || COUNTRIES.includes(part.toLowerCase())) continue;
-      return words.filter((w) => !/\d/.test(w)).join(' ');
+    for (const part of String(label || '').split(',').map((p) => p.trim()).filter(Boolean)) {
+      const words = part.split(/\s+/).map((w) => w.replace(/\.$/, ''));
+      const street = words.some((w) => STREET.test(w)) || /^\d{1,3}(\s?(bis|ter|[a-z]))?\s+\S/i.test(part)
+        || (/\d/.test(part) && words.some((w) => STREET_NUMBERED.test(w)));
+      if (street || COUNTRIES.includes(part.toLowerCase())) continue;
+      const kept = words.filter((w) => !/\d/.test(w) && w.toLowerCase() !== 'cedex');
+      if (!kept.length || kept.every((w) => w.length <= 2 && w === w.toUpperCase())) continue;
+      const town = kept.join(' ');
+      if (!COUNTRIES.includes(town.toLowerCase())) return town;
     }
     return '';
   }

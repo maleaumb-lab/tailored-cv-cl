@@ -288,11 +288,6 @@ function build(root, data, ctx, me, live) {
   }
 
   // ----- actions -----
-  function resumeForLetter() {
-    if (settings.resume_id && resumes.some((d) => d.id === settings.resume_id)) return settings.resume_id;
-    return resumes.length ? resumes[0].id : null;
-  }
-
   async function markApplied(offer) {
     const result = await call('spotter_mark_applied', offer.id);
     changed(result.offer);
@@ -319,8 +314,10 @@ function build(root, data, ctx, me, live) {
       const { job_ad_id: jobAdId } = await call('spotter_tailor', offer.id);
       ctx.go('tailor', { jobAdId });
     } else if (name === 'letter') {
-      const letter = await call('spotter_letter', offer.id, resumeForLetter());
-      ctx.go('letter_editor', { documentId: letter.id });
+      // Write a cover letter for this offer: the Tailor screen on "Cover letter", for the job
+      // ad made from the offer (as Tailor my résumé does)
+      const { job_ad_id: jobAdId } = await call('spotter_tailor', offer.id);
+      ctx.go('tailor', { jobAdId, choice: 'letter' });
     } else if (name === 'applied') {
       await markApplied(offer);
     } else if (name === 'stage') {

@@ -621,6 +621,13 @@ def test_a_letter_input_of_the_wrong_type_is_a_bad_request(conn, setup, key, val
     ("Lyon, France", "Lyon"),
     ("75011 Paris", "Paris"),
     ("Saint-Étienne", "Saint-Étienne"),
+    ("New York, NY 10001", "New York"),
+    ("12 Main St, Springfield, IL 62701, USA", "Springfield"),
+    ("St Albans, UK", "St Albans"),
+    ("Courbevoie, La Défense", "Courbevoie"),
+    ("3 place Bellecour, 69002 Lyon", "Lyon"),
+    ("Appartement 4, 12 rue des Lilas, 69003 Lyon Cedex", "Lyon"),
+    ("1201 Genève, Suisse", "Genève"),
     ("12 rue des Lilas", ""),
     ("69003", ""),
 ])
@@ -649,7 +656,12 @@ def truth(paragraph):
 
 
 @pytest.mark.parametrize("sentence, expected", [
-    ("German speaker, SAP expert, ten years in the trade.", [("from_ad", "10"), ("from_ad", "German"), ("from_ad", "SAP")]),
+    # "German" opens a sentence in the ad too: a language to check rather than a name
+    ("German speaker, SAP expert, ten years in the trade.", [("from_ad", "10"), ("from_ad", "SAP"), ("language_name", "German")]),
+    # a clause speaking of both the user and the employer: read part by part
+    ("As a German speaker with ten years in sales, I fit your team.", [("from_ad", "10"), ("from_ad", "German")]),
+    ("Nordvik Pumps needs someone with SAP, and SAP is what I know best.", [("from_ad", "SAP")]),
+    ("Votre équipe a besoin de l'allemand, que je parle couramment.", [("language_name", "allemand")]),
     ("Managed a team of 12 at Calvane Pumps.", [("from_ad", "12")]),
     ("Fluent in German and certified in Salesforce.", [("fact", "certified"), ("from_ad", "German"), ("from_ad", "Salesforce"), ("language", "Fluent")]),
     ("Je parle allemand.", [("language_name", "allemand")]),
@@ -670,6 +682,13 @@ def test_facts_about_the_employer_are_not_checked():
 def test_ordinary_words_starting_a_sentence_are_not_names():
     assert truth("Revenue grew by a third. Ten years later I still love export.") == [("from_ad", "10")]
     assert truth("Revenue grew by a third at Calvane Pumps.") == []
+    # also when the ad writes it with a capital where its sentences start, and nowhere else
+    content = {"subject": "", "greeting": "Dear Hiring Team,", "closing": "Yours sincerely,",
+               "paragraphs": [{"id": "p1", "text": "Revenue grew by a third at Calvane Pumps."}]}
+    user = ["Camille Durand. Export sales at Calvane Pumps since 2019."]
+    assert letter_tailoring.letter_checks(content, user, TRUTH_AD + " Revenue growth is key.", TRUTH_EMPLOYER, {"names": [], "sentences": []}) == []
+    # a name found nowhere is still one, first word or not
+    assert truth("Oracle migrations are my strength.") == [("name", "Oracle")]
 
 
 def test_a_numbered_list_is_refused_like_bullets():
@@ -699,7 +718,9 @@ def test_a_link_the_ai_made_up_is_removed_and_reported(conn, setup):
 def test_recipient_lines_are_bounded():
     many = dict(GOOD_LETTER, recipient_lines=["Nordvik Pumps"] + ["Line %d" % i for i in range(100000)])
     errors = errors_of(many)
-    assert errors == ["letter.recipient_lines: at most 6 lines (100001 given)"]
+    assert errors == ["letter.recipient_lines: too many lines (100001 given): give at most 6, the recipient lines of the job ad"]
+    thirteen = dict(GOOD_LETTER, recipient_lines=["Nordvik Pumps"] * 13)
+    assert errors_of(thirteen) == ["letter.recipient_lines: too many lines (13 given): give at most 6, the recipient lines of the job ad"]
     twelve = dict(GOOD_LETTER, recipient_lines=["Nordvik Pumps"] * 6 + ["Invented %d" % i for i in range(6)])
     out = read(twelve)
     assert len(out["recipient_lines"]) == 6 and len(out["recipient_dropped"]) == 6
@@ -777,39 +798,6 @@ def test_the_worst_case_answer_is_checked_quickly(conn, setup):
     took = time.perf_counter() - began
     assert len(checks) == letter_tailoring.MAX_CHECKS
     assert took < 2.0, took
-
-
-def test_the_answer_is_read_without_the_lock(conn, setup, monkeypatch):
-    s = setup
-    record, request = start(conn, s, "both")
-    from tailored import db
-
-    held = []
-    real = letter_tailoring.letter_checks
-
-    def spy(*args, **kwargs):
-        held.append(db.LOCK._is_owned())
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(letter_tailoring, "letter_checks", spy)
-    done = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"]))
-    assert done["status"] == "done" and held == [False]
-
-
-def test_an_answer_for_a_request_changed_meanwhile_is_refused(conn, setup, monkeypatch):
-    s = setup
-    record, request = start(conn, s, "letter")
-    real = letter_tailoring.letter_checks
-
-    def meanwhile(*args, **kwargs):
-        conn.execute("UPDATE tailorings SET request_json = NULL, status = 'draft' WHERE id = ?", (record["id"],))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(letter_tailoring, "letter_checks", meanwhile)
-    with pytest.raises(TailoringError) as exc:
-        tailoring.complete(conn, s["pid"], record["id"], {"letter": GOOD_LETTER})
-    assert exc.value.code == "not_pending"
-    assert len(documents.list_all(conn, s["pid"], "letter")) == 3  # nothing saved
 
 
 def test_a_version_8_database_with_a_waiting_tailoring_migrates_and_completes(data_dir, monkeypatch):
@@ -936,3 +924,26 @@ def test_download_my_data_carries_the_tailored_letter_and_the_offers(conn, setup
     assert documents.get(conn, other, back[0]["id"])["content"]["paragraphs"] == made["content"]["paragraphs"]
     assert job_spotter.settings(conn, other)["targets"]["titles"] == ["export sales manager"]
     assert len(job_spotter.list_offers(conn, other)) == 1
+
+
+def test_the_resume_choice_checks_exactly_what_it_always_did(conn):
+    """The facts to check of a tailor_resume completion, compared with those captured from the
+    code before letters (commit 03458e6) for the same invented résumé, ad and answer: the
+    letter's extra level words ("couramment", "opérationnel") do not reach the résumé's check."""
+    frozen = json.loads((Path(__file__).resolve().parent / "fixtures" / "resume_checks_03458e6.json").read_text(encoding="utf-8"))
+    pid = profiles.create(conn, "Camille")["id"]
+    resume = documents.create(conn, pid, "resume", "Sample résumé", "en", sample())
+    ad = job_ads.add(conn, pid, frozen["ad"])
+    record = tailoring.start(conn, pid, ad["id"], resume["id"], frozen["inputs"])
+    request = tailoring.prepare(conn, pid, record["id"])
+    answer = json.loads(request["payload"]["resume"])
+    bullets = [b for s in answer["sections"] for e in s.get("entries", []) for b in e.get("bullets", [])]
+    for bullet, text in zip(bullets, frozen["rewrites"]):
+        bullet["text"] = text
+    for section in answer["sections"]:
+        if section["type"] == "languages":
+            section["entries"][1]["text"] = "Parlé couramment, opérationnel (C1)"
+            section["entries"][2]["text"] = "Fluently, conversational (B2)"
+    answer["sections"][0]["entries"][0]["text"] = frozen["summary_text"]
+    done = tailoring.complete(conn, pid, record["id"], {"resume": answer, "gaps": [], "changes": []})
+    assert [{k: c[k] for k in sorted(c)} for c in done["checks"]] == frozen["checks"]

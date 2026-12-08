@@ -133,7 +133,8 @@ paste them or give it a file.
 - **Table** or **Cards**, filters by stage, score and text. Each offer has a sheet with its fields, its original
   text, a note, its stage (New, Shortlisted, Applied, Interview, Offer, Rejected, Archived), and the buttons
   **Tailor my résumé for this offer**, **Write a cover letter**, **Mark as applied** and **Open the offer**.
-  An offer becomes Applied on its own when its application is marked as sent in Analytics.
+  **Write a cover letter** opens the Tailor screen on **Cover letter** for that offer. An offer becomes Applied
+  on its own when its application is marked as sent in Analytics.
 - Deleting an offer keeps the job ads, résumés, letters and applications made from it. **Download my data**
   and **Import** carry your offers and targets.
 
@@ -324,7 +325,8 @@ va jamais en ligne pour cette partie** : les offres n'arrivent que si vous les c
 - **Tableau** ou **Cartes**, filtres par étape, note et texte. Chaque offre a une fiche avec ses champs, son texte
   d'origine, une remarque, son étape (Nouvelle, Retenue, Postulée, Entretien, Proposition, Refusée, Archivée) et
   les boutons **Adapter mon CV à cette offre**, **Écrire une lettre de motivation**, **Marquer comme postulée** et
-  **Ouvrir l'offre**. Une offre passe d'elle-même à Postulée quand sa candidature est marquée comme envoyée dans
+  **Ouvrir l'offre**. **Écrire une lettre de motivation** ouvre l'écran Adapter sur **Lettre de motivation** pour
+  cette offre. Une offre passe d'elle-même à Postulée quand sa candidature est marquée comme envoyée dans
   Statistiques.
 - Supprimer une offre conserve les annonces, CV, lettres et candidatures créés à partir d'elle. **Télécharger mes
   données** et **Importer** emportent vos offres et vos cibles.

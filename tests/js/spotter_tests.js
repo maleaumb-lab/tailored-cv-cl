@@ -462,6 +462,33 @@ test('opening an offer shows the sheet; Escape closes it', async () => {
   }
 });
 
+test('Write a cover letter opens Tailor on "Cover letter" for the offer\'s job ad', async () => {
+  reset();
+  const list = indexOffers([offer(1)]);
+  handlers.spotter_overview = () => overview(list);
+  handlers.spotter_get = (id) => okEnv({ ...list.find((o) => o.id === id), description: 'Text' });
+  handlers.spotter_tailor = () => okEnv({ job_ad_id: 'ad7' });
+  const host = document.createElement('div');
+  host.style.cssText = 'position:absolute; left:-3000px; top:0; width:1180px; height:800px';
+  document.body.append(host);
+  viewCount += 1;
+  const went = [];
+  host.append(renderSpotter({ state: { active: { id: `p${viewCount}`, name: 'Test' } }, go: (...args) => went.push(args), setAi: () => {} }));
+  try {
+    await until(() => host.querySelector('.sp-body'), 'the view');
+    host.querySelector('tr[data-id="o1"] .sp-open').click();
+    await until(() => host.querySelector('[data-action="letter"]'), 'the sheet');
+    host.querySelector('[data-action="letter"]').click();
+    await until(() => went.length, 'the Tailor screen');
+    assertEqual(went[0], ['tailor', { jobAdId: 'ad7', choice: 'letter' }]);
+    assertEqual(calls.filter((c) => c[0] === 'spotter_tailor').map((c) => c[1]), [['o1']]);
+    assert(!calls.some((c) => c[0] === 'spotter_letter'), 'no blank letter is made');
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
 // ---------- fix round 1 ----------
 
 test('the list comes in pages: every page is asked for, an offer met twice is kept once', async () => {

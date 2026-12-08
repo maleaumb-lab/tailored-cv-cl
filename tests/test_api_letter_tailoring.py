@@ -161,3 +161,88 @@ def test_resume_choice_is_unchanged_through_the_api(api):
     assert request["task"] == "tailor_resume" and request["prompt"].startswith("You tailor")
     assert "ai.sent.letters_not_sent" not in [i["label_key"] for i in request["sent"]]
     assert letter_tailoring.LETTER_PART not in request["prompt"]
+
+
+# ---------- two calls at once (the whole completion holds db.LOCK) ----------
+
+
+def _slow_check(monkeypatch, seconds=0.3):
+    real = letter_tailoring.letter_checks
+
+    def slow(*args, **kwargs):
+        time.sleep(seconds)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(letter_tailoring, "letter_checks", slow)
+
+
+def _at_once(*calls, gap=0.05):
+    import threading
+
+    results = [None] * len(calls)
+
+    def run(i, fn):
+        results[i] = fn()
+
+    threads = []
+    for i, fn in enumerate(calls):
+        thread = threading.Thread(target=run, args=(i, fn))
+        thread.start()
+        threads.append(thread)
+        time.sleep(gap)
+    for thread in threads:
+        thread.join(30)
+    return results
+
+
+def _activity(api, kind):
+    return [e for e in ok(api.activity_list(None, 1))["events"] if e["kind"] == kind]
+
+
+def test_two_completions_of_a_partial_both_make_one_resume(api, monkeypatch):
+    _, base = open_new(api)
+    ad, record, request = start_both(api, base)
+    body = {"resume": json.loads(payload_of(api, request)["resume"]), "letter": dict(GOOD_LETTER, paragraphs=["One."])}
+    ok(api.ai_submit_answer(request["proposal_id"], pasted(body)))
+    _slow_check(monkeypatch)
+    first, second = _at_once(
+        lambda: api.tailoring_complete(record["id"], request["proposal_id"]),
+        lambda: api.tailoring_complete(record["id"], request["proposal_id"]),
+    )
+    assert ok(first)["parts"] == {"resume": "done", "letter": "pending"}
+    assert err(second)["code"] == "not_pending"  # the answer was used: never "internal"
+    assert len(ok(api.documents_list("resume"))) == 2  # the base and one tailored résumé
+    assert len(_activity(api, "resume_tailored")) == 1
+
+
+def test_ask_again_during_a_completion_waits_for_it(api, monkeypatch):
+    _, base = open_new(api)
+    ad, record, request = start_both(api, base)
+    body = {"resume": json.loads(payload_of(api, request)["resume"]), "letter": GOOD_LETTER}
+    ok(api.ai_submit_answer(request["proposal_id"], pasted(body)))
+    _slow_check(monkeypatch)
+    done, again = _at_once(
+        lambda: api.tailoring_complete(record["id"], request["proposal_id"]),
+        lambda: api.tailoring_prepare(record["id"]),
+    )
+    assert ok(done)["status"] == "done"
+    assert err(again)["code"] == "not_pending"  # nothing left to ask for
+    assert len(_activity(api, "resume_tailored")) == 1 and len(_activity(api, "letter_tailored")) == 1
+    assert api._conn.execute("SELECT COUNT(*) FROM proposals WHERE status = 'pending'").fetchone()[0] == 0
+
+
+def test_two_completions_of_a_valid_both_make_one_of_each(api, monkeypatch):
+    _, base = open_new(api)
+    ad, record, request = start_both(api, base)
+    body = {"resume": json.loads(payload_of(api, request)["resume"]), "letter": GOOD_LETTER}
+    ok(api.ai_submit_answer(request["proposal_id"], pasted(body)))
+    _slow_check(monkeypatch)
+    first, second = _at_once(
+        lambda: api.tailoring_complete(record["id"], request["proposal_id"]),
+        lambda: api.tailoring_complete(record["id"], request["proposal_id"]),
+    )
+    one, two = ok(first), ok(second)  # the second returns the finished record, as a résumé always did
+    assert (one["result_document_id"], one["letter_document_id"]) == (two["result_document_id"], two["letter_document_id"])
+    assert len(ok(api.documents_list("resume"))) == 2 and len(ok(api.documents_list("letter"))) == 1
+    assert len(_activity(api, "resume_tailored")) == 1 and len(_activity(api, "letter_tailored")) == 1
+    assert api._conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0] == 1
