@@ -281,3 +281,62 @@ def test_your_data_styles_never_reach_the_resume_page():
             if len(parts) == 1 and set(re.findall(r"\.([A-Za-z][\w-]*)", last)) & doc_classes:
                 leaks.append(selector.strip())
     assert leaks == []
+
+
+# ---------- Analytics ----------
+
+ANALYTICS_JS = UI / "js" / "analytics"
+
+
+def test_the_analytics_modules_and_styles_are_in_place():
+    for name in ("analytics.js", "calendar.js", "application_form.js", "mark_sent.js", "mock_analytics.js"):
+        assert (ANALYTICS_JS / name).is_file(), name
+        assert ANALYTICS_JS / name in JS_FILES, name
+    index = (UI / "index.html").read_text(encoding="utf-8")
+    assert '<link rel="stylesheet" href="css/analytics.css">' in index
+    main = (UI / "js" / "main.js").read_text(encoding="utf-8")
+    assert "renderAnalytics" in main and "view === 'analytics'" in main
+
+
+def test_analytics_keys_built_at_run_time_exist(en, fr):
+    from tailored import applications
+
+    families = {
+        "analytics.status.%s": applications.STATUSES,
+        "analytics.measure.%s": ("documents", "applications"),
+        "analytics.cell.%s": ("documents_zero", "documents_one", "documents_many",
+                              "applications_zero", "applications_one", "applications_many"),
+        "analytics.calendar.%s": ("empty_documents", "empty_applications", "total_documents_one",
+                                  "total_documents_many", "total_applications_one", "total_applications_many"),
+        "analytics.day.%s": ("none_documents", "none_applications", "action.created", "action.tailored",
+                             "action.exported"),
+        "analytics.outcomes.%s": ("reply", "interview", "offer", "rejected", "no_answer"),
+        "analytics.languages.%s": ("en", "fr", "other"),
+        "analytics.form.%s": ("company", "role", "industry", "language", "resume", "letter", "status", "sent_on"),
+        "analytics.totals.%s": ("week", "month", "all_time", "documents"),
+    }
+    missing = [
+        pattern % value
+        for pattern, values in families.items()
+        for value in values
+        if pattern % value not in en or pattern % value not in fr
+    ]
+    assert missing == []
+
+
+def test_analytics_french_labels(fr):
+    assert fr["analytics.totals.all_time"] == "Candidatures envoyées"
+    assert fr["analytics.top_industries"] == "Secteurs" and fr["analytics.top_roles"] == "Postes"
+    assert fr["analytics.outcomes.reply_rate"] == "Taux de réponse"
+
+
+def test_the_calendar_ramp_is_one_green_ramp_of_five_steps_in_both_themes():
+    css = (UI / "css" / "analytics.css").read_text(encoding="utf-8")
+    light = re.search(r":root\s*\{([^}]*)\}", css).group(1)
+    dark = re.search(r":root\[data-theme=\"dark\"\]\s*\{([^}]*)\}", css).group(1)
+    for block in (light, dark):
+        steps = re.findall(r"--cal-(\d):\s*(#[0-9A-Fa-f]{6})", block)
+        assert [s for s, _ in steps] == ["0", "1", "2", "3", "4"]
+    # charts are drawn through DOM APIs only
+    for path in ANALYTICS_JS.glob("*.js"):
+        assert "innerHTML" not in path.read_text(encoding="utf-8"), path.name

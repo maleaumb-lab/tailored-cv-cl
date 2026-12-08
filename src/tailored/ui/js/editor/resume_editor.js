@@ -25,6 +25,7 @@ import { createPage } from './page.js';
 import { createPanel } from './sections_panel.js';
 import { createEditorState } from './state.js';
 import { addTailoringNotice } from '../tailor/facts_notice.js'; // Tailor a résumé to a job ad
+import { applicationTool } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 
 const TOAST_MS = 3800;
 const SAVED_FLASH_MS = 2600;
@@ -473,7 +474,7 @@ function mount(ctx, root) {
     h('div', { class: 'ed-group' }, undoButton, redoButton),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.template') }), templatePicker),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.zoom') }), zoomPicker),
-    h('div', { class: 'ed-group ed-group-end' }, tailorButton, panelToggle));
+    h('div', { class: 'ed-group ed-group-end' }, applicationTool(s.doc, { ...ctx, notify: (text) => showText(text) }), tailorButton, panelToggle)); // Analytics: Mark as sent
 
   // ---- body ----
   const notices = h('div', { class: 'ed-notices', 'aria-live': 'polite' });
@@ -486,7 +487,10 @@ function mount(ctx, root) {
 
   let toastTimer = null;
   function showToast(key, vars) {
-    toast.textContent = t(key, vars);
+    showText(t(key, vars));
+  }
+  function showText(text) {
+    toast.textContent = text;
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {

@@ -25,6 +25,7 @@
 
 import { installYourDataMock } from './data/mock_your_data.js';
 import { installTailorMock } from './tailor/mock_tailor.js'; // Tailor a résumé to a job ad
+import { installAnalyticsMock } from './analytics/mock_analytics.js'; // Analytics
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
 const READY_TIMEOUT_MS = 30000;
@@ -745,6 +746,8 @@ function createMock() {
   installYourDataMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
   // Tailor a résumé to a job ad (its options: tailor/mock_tailor.js)
   installTailorMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
+  // Analytics: applications and figures (its option: analytics/mock_analytics.js)
+  installAnalyticsMock(api, { db, params, ok, fail, now, uid, copy, needProfile, addDocument });
 
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};

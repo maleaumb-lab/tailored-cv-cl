@@ -40,6 +40,9 @@ from . import job_ads, tailoring
 from .job_ads import JobAdError
 from .tailoring import TailoringError
 
+from . import analytics, applications  # Analytics
+from .applications import ApplicationError
+
 log = logging.getLogger(__name__)
 
 LANGUAGES = ("en", "fr")
@@ -52,6 +55,8 @@ EXTERNAL_TARGETS = {
     "chatgpt": "https://chatgpt.com/",
     "claude_code_install": "https://code.claude.com/docs/en/setup",
 }
+
+MAX_PAGE = 5000  # the most applications one applications_list call returns
 
 # Every code an envelope can carry; the UI has an "error.<code>" message for each.
 ERROR_CODES = (
@@ -117,6 +122,8 @@ ERROR_CODES = (
     # they use, such as not_found, bad_type, too_big, empty_text, bad_answer, are listed above)
     "no_text",
     "unreadable",
+    # Analytics: applications.ApplicationError (its not_found is listed above)
+    "invalid",
 )
 
 
@@ -1325,3 +1332,87 @@ class Api:
         tailoring.discard(self._conn, self._profile_id(), tailoring_id)
 
     del _tailor_errors  # a decorator for the methods above, not a method of the bridge
+
+    # ---------- Analytics (analytics.py, applications.py) ----------
+    # One application per job applied to. Figures are computed for the active profile, with
+    # today's date and the Mac's time zone.
+
+    def _application_errors(fn: Callable) -> Callable:  # type: ignore[misc]  # a decorator, class-body only
+        @functools.wraps(fn)
+        def wrapper(self: "Api", *args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(self, *args, **kwargs)
+            except ApplicationError as exc:
+                raise ApiError(exc.code, str(exc), {"field": exc.field} if exc.code == "invalid" else None)
+
+        return wrapper
+
+    @staticmethod
+    def _application_fields(fields: Any) -> Dict[str, Any]:
+        if not isinstance(fields, dict) or not all(isinstance(k, str) for k in fields):
+            raise ApiError("bad_request", "The fields must be an object")
+        return dict(fields)
+
+    @_endpoint()
+    def analytics(self) -> Dict[str, Any]:
+        return analytics.compute(self._conn, self._profile_id(), date.today())
+
+    @_endpoint()
+    def analytics_day(self, date_iso: Any, measure: Any) -> List[Dict[str, Any]]:
+        profile_id = self._profile_id()
+        if measure not in analytics.MEASURES:
+            raise ApiError("bad_request", "Unknown measure")
+        try:
+            day = date.fromisoformat(date_iso) if isinstance(date_iso, str) and len(date_iso) == 10 else None
+        except ValueError:
+            day = None
+        if day is None:
+            raise ApiError("bad_request", "The day must be a date such as 2026-12-08")
+        return analytics.day(self._conn, profile_id, day, measure)
+
+    @_endpoint()
+    @_application_errors
+    def application_create(self, fields: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        return applications.create(self._conn, profile_id, **self._application_fields(fields))
+
+    @_endpoint()
+    @_application_errors
+    def application_update(self, application_id: Any, fields: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        return applications.update(self._conn, profile_id, application_id, **self._application_fields(fields))
+
+    @_endpoint()
+    @_application_errors
+    def application_set_status(self, application_id: Any, status: Any) -> Dict[str, Any]:
+        return applications.set_status(self._conn, self._profile_id(), application_id, status)
+
+    @_endpoint()
+    def applications_list(self, limit: Any = 200, offset: Any = 0) -> Dict[str, Any]:
+        """One page of the applications (drafts first, then the latest sent) and the total, so
+        the view can reach every one of them."""
+        profile_id = self._profile_id()
+        for value, low in ((limit, 1), (offset, 0)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < low:
+                raise ApiError("bad_request", "The page must be given as whole numbers")
+        if limit > MAX_PAGE:
+            raise ApiError("bad_request", "A page can hold at most %d applications" % MAX_PAGE)
+        return {
+            "items": applications.list_all(self._conn, profile_id, limit, offset),
+            "total": applications.count(self._conn, profile_id),
+        }
+
+    @_endpoint()
+    @_application_errors
+    def application_delete(self, application_id: Any) -> None:
+        applications.delete(self._conn, self._profile_id(), application_id)
+
+    @_endpoint()
+    def application_suggestions(self) -> Dict[str, List[str]]:
+        return applications.suggestions(self._conn, self._profile_id())
+
+    @_endpoint()
+    def application_for_document(self, document_id: Any) -> Optional[Dict[str, Any]]:
+        return applications.for_document(self._conn, self._profile_id(), document_id)
+
+    del _application_errors  # a decorator for the methods above, not a method of the bridge

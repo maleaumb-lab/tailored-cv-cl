@@ -32,6 +32,7 @@ from . import content as content_model
 from . import db, documents, job_ads, notes
 from .documents import DocumentError
 from .job_ads import JobAdError
+from . import applications  # Analytics: a finished tailoring makes the job ad's application
 
 # ---------------------------------------------------------------------------
 # The request: one place for the instructions, with the version stored on every record.
@@ -1405,6 +1406,8 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
         except BaseException:
             documents.delete(conn, profile_id, doc["id"])  # never a document without its record
             raise
+        # Analytics: the job ad's application, a draft (never fails the tailoring)
+        applications.record_tailoring(conn, profile_id, ad, doc["id"])
         return get(conn, profile_id, tailoring_id)
 
 
