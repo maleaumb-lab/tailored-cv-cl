@@ -19,6 +19,7 @@ const MAX_ERRORS_SHOWN = 6;
 function taskTitle(task) {
   if (task === 'ping') return t('ai.task.ping');
   if (task === 'label_notes') return t('ai.task.label_notes');
+  if (task === 'tailor_resume') return t('ai.task.tailor_resume');
   return t('ai.task.other');
 }
 
@@ -91,7 +92,10 @@ function copyButton({ label, getText, onFail, onDone }) {
 }
 
 // options: { task, payload, onResult(value, proposalId) }. Returns { close() }.
-export function openAiPanel({ task, payload, onResult }) {
+// Tailor a résumé: `prepare` (a function returning the promise of an already prepared request,
+// the shape ai_prepare returns) replaces ai_prepare; `sizeHint` shows the request's size before
+// it is copied.
+export function openAiPanel({ task, payload, onResult, prepare, sizeHint }) {
   const appRoot = document.getElementById('app');
   const returnFocus = document.activeElement;
   let prepared = null; // { proposal_id, prompt, sent, mode }
@@ -163,7 +167,7 @@ export function openAiPanel({ task, payload, onResult }) {
         'li',
         { class: 'sent-item' },
         h('span', { class: 'sent-label', text: t(item.label_key) }),
-        h('span', { class: 'sent-size', text: charCount(Number(item.chars) || 0) })
+        item.chars === null ? null : h('span', { class: 'sent-size', text: charCount(Number(item.chars) || 0) })
       )
     );
     items.push(h('li', { class: 'sent-item is-quiet' }, h('span', { class: 'sent-label', text: t('ai.sent.instructions') })));
@@ -399,11 +403,14 @@ export function openAiPanel({ task, payload, onResult }) {
       if (!closed) finish(result.value);
     });
 
+    const length = String(prepared.prompt || '').length;
+    const rounded = length < 1000 ? length : Math.round(length / 100) * 100;
     steps = [
       step(
         1,
         t('ai.paste.step1'),
         t('ai.paste.step1_hint'),
+        sizeHint ? h('p', { class: 'step-hint step-size', text: t(length > 30000 ? 'ai.paste.size_long' : 'ai.paste.size', { size: formatNumber(rounded) }) }) : null,
         h('div', { class: 'step-actions' }, copyRequest.button, copyRequest.live),
         copyError,
         requestText
@@ -454,7 +461,7 @@ export function openAiPanel({ task, payload, onResult }) {
   document.body.append(backdrop);
   title.focus({ preventScroll: true });
 
-  call('ai_prepare', task, payload).then(
+  (prepare ? prepare() : call('ai_prepare', task, payload)).then(
     (data) => {
       if (closed) return;
       prepared = data;

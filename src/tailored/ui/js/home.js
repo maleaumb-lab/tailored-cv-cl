@@ -7,6 +7,7 @@ import { errorText, language, t } from './i18n.js';
 import { openAiPanel } from './ai_panel.js';
 import { createProgress, watchTask } from './progress.js';
 import { sourceZones } from './home_sources.js';
+import { jobAdCard } from './tailor/job_ad_card.js'; // Tailor a résumé to a job ad
 
 const CONNECT_POLL_MS = 3000;
 const CONNECT_POLL_FOR_MS = 120000;
@@ -44,6 +45,7 @@ export function renderHome(ctx) {
       'div',
       { class: 'home-body', id: 'home-body' },
       state.ai.mode === 'none' ? banner(ctx) : null,
+      ctx.go ? jobAdCard(ctx) : null, // the main action once the profile has a résumé
       documents(),
       aiCard(ctx),
       state.interrupted && state.interrupted.length ? interrupted(ctx) : null

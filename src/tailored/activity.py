@@ -31,6 +31,9 @@ KINDS = (
     "data_imported",
     "source_added",
     "source_deleted",
+    # Tailor a résumé to a job ad
+    "job_ad_added",
+    "resume_tailored",
 )
 PAGE_SIZE = 100
 

@@ -15,6 +15,7 @@ const KINDS = [
   'profile_opened', 'document_created', 'document_saved', 'document_exported', 'document_deleted',
   'ai_request', 'notes_added', 'notes_captured', 'data_exported', 'data_imported',
   'source_added', 'source_deleted',
+  'job_ad_added', 'resume_tailored', // Tailor a résumé to a job ad
 ];
 const CATEGORIES = ['generic', 'specific', 'industry'];
 const MAX_INPUT = 30000;
@@ -486,7 +487,7 @@ function exportItem(item) {
 // ---------- tab 3: app log ----------
 
 function taskLabel(task) {
-  return task === 'ping' || task === 'label_notes' ? t(`ai.task.${task}`) : t('ai.task.other');
+  return task === 'ping' || task === 'label_notes' || task === 'tailor_resume' ? t(`ai.task.${task}`) : t('ai.task.other');
 }
 
 function eventText(event) {
@@ -523,6 +524,13 @@ function eventText(event) {
         notes: count(Number(d.notes_added) || 0, 'data.count.note'),
         documents: count(Number(d.documents_added) || 0, 'data.count.resume'),
       });
+    // Tailor a résumé to a job ad
+    case 'job_ad_added':
+      return t('data.log.job_ad_added', {
+        name: [d.company, d.role].filter(Boolean).join(' · ') || d.file || t('data.log.job_ad_unnamed'),
+      });
+    case 'resume_tailored':
+      return t('data.log.resume_tailored', { title: d.title || t('data.log.untitled') });
     default:
       return t('data.log.profile_opened');
   }

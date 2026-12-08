@@ -1,0 +1,313 @@
+/* Tailor a résumé to a job ad: Home's card, the three-step screen, the editor's facts notice.
+   The library look (app.css tokens): deep green actions, cream and ivory, oak serif titles.
+   Copper marks the one main item (the Home card's top line, the current step); gold only thin
+   lines (the facts to check). */
+
+/* ---------- Home: the card ---------- */
+
+.tailor-home:empty { display: none; }
+.tailor-home { display: flex; flex-direction: column; gap: 20px; }
+
+.tailor-card {
+  position: relative;
+  padding: 26px 28px 24px;
+  overflow: hidden;
+}
+.tailor-card::before { /* the one copper line of Home */
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 28px;
+  right: 28px;
+  height: 2px;
+  background: var(--copper);
+  border-radius: 0 0 2px 2px;
+}
+.tailor-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+.tailor-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.tailor-card-icon svg.icon { width: 22px; height: 22px; }
+.tailor-card-intro { min-width: 0; }
+.tailor-card-title {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--title);
+}
+.tailor-card-lead {
+  margin-top: 4px;
+  max-width: 60ch;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+/* The paste box, "Choose a file" and the drop area (Home and the screen's first step). */
+.dropzone.tailor-drop {
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 12px;
+  min-height: 0;
+  padding: 14px;
+  text-align: left;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.dropzone.tailor-drop:hover { border-color: var(--border-strong); }
+.dropzone.tailor-drop:focus-within { border-color: var(--accent); }
+.dropzone.tailor-drop.is-over { border-style: solid; border-color: var(--copper); background: var(--copper-soft); }
+.dropzone.tailor-drop:active { transform: none; }
+.dropzone.tailor-drop.is-busy { opacity: 0.75; }
+.tailor-paste {
+  min-height: 132px;
+  font-size: var(--fs);
+  background: var(--surface);
+}
+.tailor-drop-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.tailor-drop-hint { color: var(--ink-2); font-size: var(--fs-sm); }
+.tailor-drop-gap, .tailor-gap { flex: 1; }
+.tailor-drop-status:empty { display: none; }
+.tailor-drop-status { color: var(--ink-2); font-size: var(--fs-sm); }
+.tailor-drop .field-error { margin-top: 0; }
+
+.tailor-noai {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+.tailor-noai p { flex: 1 1 320px; color: var(--ink); }
+
+.tailor-need {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-card);
+  color: var(--ink-2);
+}
+.tailor-need-icon { display: inline-flex; color: var(--accent-ink); }
+.tailor-need-text { flex: 1; }
+
+/* the tailorings still open */
+.tailor-open .section-title { margin-bottom: 8px; }
+.tailor-open-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.tailor-open-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 10px 18px;
+}
+.tailor-open-row + .tailor-open-row { border-top: 1px solid var(--border); }
+.tailor-open-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.tailor-open-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tailor-open-status { font-size: var(--fs-sm); color: var(--ink-2); }
+.tailor-open-status.is-failed { color: var(--error-ink); }
+
+/* ---------- the screen ---------- */
+
+.view-tailor .view-head { margin-bottom: 18px; }
+.tailor-steps {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+.tailor-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px 8px 8px;
+  border-radius: var(--radius);
+  color: var(--ink-2);
+}
+.tailor-step + .tailor-step { position: relative; }
+.tailor-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+.tailor-step-number svg.icon { width: 15px; height: 15px; stroke-width: 2.2; }
+.tailor-step.is-current { color: var(--ink); background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.tailor-step.is-current .tailor-step-number { /* the step to do now: the screen's copper item */
+  color: var(--copper-ink);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--copper);
+}
+.tailor-step.is-done .tailor-step-number { background: var(--accent); color: var(--on-accent); }
+.tailor-step-label { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.tailor-loading, .tailor-working { display: flex; justify-content: center; padding: 36px 0; }
+
+.tailor-panel { padding: 24px 28px; }
+.tailor-panel-title {
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--title);
+}
+.tailor-panel-title:focus { outline: none; }
+.tailor-panel-lead { margin-top: 4px; color: var(--ink-2); line-height: 1.45; }
+.tailor-panel > .dropzone, .tailor-panel > .tailor-form { margin-top: 18px; }
+
+.tailor-form { display: flex; flex-direction: column; gap: 16px; }
+.tailor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+}
+.tailor-field { min-width: 0; }
+.tailor-field .field-error { margin-top: 4px; }
+.tailor-hint { margin-top: 4px; font-size: var(--fs-sm); color: var(--ink-2); }
+.tailor-ad-text { min-height: 220px; font-size: var(--fs); }
+.tailor-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 16px; }
+.tailor-inputs .tailor-field:last-child { grid-column: 1 / -1; }
+.tailor-input { min-height: 56px; }
+.view-tailor select.field { appearance: auto; }
+
+.tailor-topics { margin: 0; padding: 0; border: 0; min-width: 0; }
+.tailor-topics .edit-label { padding: 0; }
+.tailor-topic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 6px 12px;
+  margin-top: 8px;
+}
+.tailor-topic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.tailor-topic:hover { background: var(--hover); }
+.tailor-topic input { accent-color: var(--accent); }
+.tailor-topic-name { flex: 1; }
+.tailor-topic-count { font-size: var(--fs-sm); color: var(--ink-3); }
+.tailor-topic.is-empty { opacity: 0.55; cursor: default; }
+
+.tailor-notice { align-items: flex-start; }
+.tailor-notice .notice-icon { color: var(--accent-ink); }
+.tailor-notice.is-error .notice-icon { color: var(--error-ink); }
+.tailor-notice-body { flex: 1; min-width: 0; line-height: 1.45; }
+.tailor-notice-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.tailor-problem:empty, .tailor-language:empty { display: none; }
+.tailor-problem-list { margin: 6px 0 0 18px; font-size: var(--fs-sm); color: var(--ink-2); }
+
+.tailor-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* ---------- the result ---------- */
+
+.tailor-result { display: flex; flex-direction: column; gap: 16px; }
+.tailor-done-head { display: flex; align-items: center; gap: 16px; }
+.tailor-done-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--success);
+}
+.tailor-done-icon svg.icon { width: 20px; height: 20px; stroke-width: 2.2; }
+.tailor-done-text { flex: 1; min-width: 0; }
+
+.tailor-block {
+  padding: 18px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.tailor-block-title { font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.tailor-block-lead { margin-top: 4px; color: var(--ink-2); line-height: 1.45; }
+.tailor-checks.has-checks { border-left: 3px solid var(--gold); }
+.tailor-check-list, .tailor-lines, .tailor-gaps {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+.tailor-check-list { padding-left: 0; list-style: none; }
+.tailor-check { padding: 8px 0; }
+.tailor-check + .tailor-check { border-top: 1px solid var(--border); }
+.tailor-check-fact { display: block; font-weight: 500; }
+.tailor-check-snippet { display: block; margin-top: 2px; font-size: var(--fs-sm); color: var(--ink-2); }
+.tailor-lines li + li, .tailor-gaps li + li { margin-top: 4px; }
+
+.tailor-details {
+  padding: 12px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.tailor-details summary { cursor: pointer; font-weight: 600; color: var(--ink); }
+.tailor-details .tailor-lines { color: var(--ink-2); }
+
+/* ---------- the editor: the tool row's entry, and the facts to check ---------- */
+
+.ed-tool.ed-tailor { color: var(--accent-ink); }
+@media (max-width: 1040px) { /* the other tools lose their labels first; this one keeps it */
+  .ed-tool.ed-tailor .ed-tool-label { display: inline; }
+}
+
+.tailor-facts { align-items: flex-start; border-left: 3px solid var(--gold); background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.tailor-facts .notice-icon { color: var(--gold); margin-top: 2px; }
+.tailor-facts-title { font-weight: 600; }
+.tailor-facts-lead { margin-top: 2px; font-size: var(--fs-sm); color: var(--ink-2); }
+.tailor-facts-list { margin: 6px 0 0; padding: 0; list-style: none; max-height: 168px; overflow-y: auto; }
+.tailor-facts-item { display: flex; align-items: center; gap: 10px; padding: 4px 0; }
+.tailor-facts-item + .tailor-facts-item { border-top: 1px solid var(--border); }
+.tailor-facts-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.tailor-facts-fact { font-weight: 500; }
+.tailor-facts-snippet { font-size: var(--fs-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tailor-flash { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 2px; }
+
+@media (max-width: 760px) {
+  .tailor-grid, .tailor-inputs { grid-template-columns: 1fr; }
+  .tailor-steps { flex-direction: column; }
+}

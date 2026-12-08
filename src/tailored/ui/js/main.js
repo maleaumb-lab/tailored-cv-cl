@@ -11,6 +11,7 @@ import { renderSettings } from './settings.js';
 import { showSplash } from './splash.js';
 import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from './editor/resume_editor.js';
 import { renderYourData } from './data/your_data.js';
+import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a résumé to a job ad
 
 const t = i18n.t;
 
@@ -66,13 +67,17 @@ window.addEventListener('drop', (event) => {
 // The router hands each view the parameters another view passed to router.go(view, params),
 // for example {documentId} from Your Data's "Open in editor".
 function renderView(view, params) {
+  const go = (target, targetParams) => router.go(target, targetParams);
+  if (view !== 'tailor') leaveTailor();
   if (view === 'resume_editor') {
     leaveHome();
-    return renderResumeEditor({ state, params: params || {}, setParams: (next) => router.setParams(next) });
+    return renderResumeEditor({ state, params: params || {}, setParams: (next) => router.setParams(next), go });
   }
   leaveResumeEditor();
-  if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });
+  if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh(), go });
   leaveHome();
+  // Tailor a résumé to a job ad (from Home's card, Home's "Continue" or the editor's toolbar)
+  if (view === 'tailor') return renderTailor({ state, params: params || {}, go, setAi });
   if (view === 'settings') {
     return renderSettings({ state, setLanguage, setTheme, setSplash, setAi });
   }

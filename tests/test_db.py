@@ -11,11 +11,12 @@ from tailored import db, paths
 LATEST = max(int(f.name[:3]) for f in db.MIGRATIONS_DIR.glob("*.sql"))
 
 
-def test_latest_migration_is_at_least_005():
+def test_latest_migration_is_at_least_006():
     # A fixed floor, so a lost migration file cannot make every version check pass quietly.
-    assert LATEST >= 5
+    # 004 stays unused: the owner's database was already at 5 when job ads came (006).
+    assert LATEST >= 6
     names = {f.name[:3] for f in db.MIGRATIONS_DIR.glob("*.sql")}
-    assert {"001", "002", "003", "005"} <= names
+    assert {"001", "002", "003", "005", "006"} <= names and "004" not in names
 
 
 def _tables(conn):

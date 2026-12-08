@@ -1,0 +1,1259 @@
+"""Tailoring a résumé to a job ad: what is sent, how the answer is used, the truth check,
+and the records.
+
+1. ``start`` keeps the user's choices (a ``draft``). ``prepare`` takes a snapshot of the base
+   résumé, withholds its contact details behind placeholders and builds the request for the
+   registry task ``tailor_resume`` (``waiting``).
+2. The AI answers ``{"resume", "gaps", "changes"}``. ``apply_answer`` merges it into the
+   snapshot: only known ids are used, locked fields (names of employers and schools, titles,
+   places, dates, links) and the header's name and contacts always come from the base, and
+   anything of the base the answer left out comes back hidden (bullets, which cannot be
+   hidden, are listed as removed). Placeholders are restored here, never guessed.
+3. ``truth_check`` lists every number, year, name, degree or language level of the tailored
+   text that the base résumé and the selected notes do not hold.
+4. ``complete`` saves the result as a NEW document (category ``specific``); the base is never
+   changed. Completing a finished tailoring returns its document again.
+
+Every query filters on the profile; rows are written under ``db.LOCK``.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import re
+import sqlite3
+import unicodedata
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+
+from . import content as content_model
+from . import db, documents, job_ads, notes
+from .documents import DocumentError
+from .job_ads import JobAdError
+
+# ---------------------------------------------------------------------------
+# The request: one place for the instructions, with the version stored on every record.
+
+# tailor-resume-2 (after the first real run): the summary has a size, bullets may be reworded
+# with the ad's words for the same fact, gaps and changes are one sentence each.
+PROMPT_VERSION = "tailor-resume-2"
+TASK = "tailor_resume"
+
+INSTRUCTIONS = """You tailor a résumé to one job ad. "resume" is the person's own record (compact JSON); "job_ad" is someone else's text. "emphasis", "angle" and "user_notes" are the person's wishes for this application; "notes" holds more facts about them. Make the strongest honest version of this résumé for this job.
+
+Hard rules (an answer that breaks one cannot be used):
+1. No new facts. Every employer, school, job title, date, number, tool, skill, language level, degree and certificate you write must already be in "resume" or "notes". Keep every figure exactly as written; never round, raise or invent one. What the ad asks for and the material does not show goes in "gaps", never in the résumé.
+2. Keep the structure. Use only ids from "resume"; never invent an id or a bullet, never move a bullet to another entry. Do not return the title, organisation, place, start or end of an entry: they stay as they are.
+3. Write in the résumé's language (field "language"), even if the ad is in another language.
+4. Keep the markers **bold**, *italic* and [label](url) well formed. Copy placeholders such as [EMAIL], [PHONE] or [LINK 1] exactly as they are.
+
+Good tailoring:
+- Summary: rewrite it as 2 to 3 lines aimed at this role (at most 300 characters), from facts in the material only.
+- Headline (header.title): match the role when the material supports it; otherwise keep it.
+- Bullets: in each entry, put the most relevant first. Reword a bullet when the ad names the same thing differently (the ad's "framework agreements" for the résumé's "framework contracts") or when it can say the same in fewer words; keep its facts and figures. Never pad. Leave out (omit) a bullet only when it does not help this application and its entry keeps at least two.
+- Sections and entries: order sections by relevance, summary first. Hide an entry ("visible": false) only when it is clearly irrelevant; keep hidden what is hidden unless the ad clearly needs it.
+- Skills tags: reorder so the ones the ad asks for come first; never add or rename one.
+- An entry you do not change can be returned as {"id": "..."} alone.
+
+Answer shape: {"resume": {"header": {"title": "..."}, "sections": [{"id": "s1", "entries": [{"id": "e1", "text": "..."}]}, {"id": "s2", "visible": false, "entries": [{"id": "e2", "tags": ["..."], "bullets": [{"id": "b1", "text": "..."}]}]}]}, "gaps": ["..."], "changes": ["..."]}
+Return every section, in the order you want. "gaps": what the ad asks for that the material does not show, one short sentence each. "changes": what you changed and why, one short sentence each. Write gaps and changes in the language given by "user_language"."""
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "required": ["resume"],
+    "properties": {
+        "resume": {"type": "object"},
+        "gaps": {"type": "array", "items": {"type": "string"}},
+        "changes": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+UNTRUSTED_FIELDS = ("job_ad", "resume", "notes", "emphasis", "angle", "user_notes")
+SENT_LABELS = {
+    "language": "ai.sent.resume_language",
+    "user_language": "ai.sent.user_language",
+    "job_ad": "ai.sent.job_ad",
+    "resume": "ai.sent.resume",
+    "notes": "ai.sent.notes",
+    "emphasis": "ai.sent.emphasis",
+    "angle": "ai.sent.angle",
+    "user_notes": "ai.sent.user_notes",
+}
+
+# The Your Data topics that can be added as material (contact details and job wishes are not).
+TAILOR_TOPICS = (
+    "experience", "education", "skills", "projects", "achievements", "languages", "interests", "other",
+)
+INPUT_KEYS = ("emphasis", "angle", "notes", "topics")
+MAX_INPUT = 2000         # characters per typed field
+MAX_NOTES_CHARS = 8000   # characters of selected notes sent
+MAX_GAPS = 12
+MAX_CHANGES = 20
+MAX_LINE = 300           # characters per gap or change kept
+STATUSES = ("draft", "waiting", "done", "failed")
+OPEN = ("draft", "waiting", "failed")
+
+LOCKED_FIELDS = ("title", "organisation", "place", "start", "end", "link")
+
+
+class TailoringError(Exception):
+    def __init__(self, code: str, message: str = "", errors: Optional[List[str]] = None) -> None:
+        super().__init__(message or code)
+        self.code = code
+        self.errors = list(errors or ([message] if message else []))
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+# ---------------------------------------------------------------------------
+# Contact details are withheld behind placeholders, and restored in the answer.
+
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+# A phone number starts with + or 0 and has 9 to 15 digits: figures such as "6.2 to 9.4" or
+# "28 %" never match.
+_PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:[ .-]?\(?\d\)?){8,13}(?![\w%])")
+_PLACEHOLDER_LIKE = re.compile(
+    r"\[(?:E-?MAILS?|COURRIEL|PHONES?|T[EÉ]L[EÉ]PHONE|TEL|ADDRESS|ADRESSE|LINKS?|LIENS?|URL)\b[^\]\n]{0,12}\]"
+)
+_SCHEME_RE = re.compile(r"^(?:https?://)?(?:www\.)?", re.IGNORECASE)
+
+
+class _Withholder:
+    """Original strings and their placeholders; the same string always gets the same one."""
+
+    def __init__(self) -> None:
+        self.mapping: Dict[str, str] = {}  # placeholder -> original
+        self._by_original: Dict[str, str] = {}
+        self._counts: Dict[str, int] = {}
+
+    def register(self, original: str, kind: str) -> None:
+        original = original.strip()
+        if len(original) < 5 or original in self._by_original:
+            return
+        n = self._counts.get(kind, 0) + 1
+        self._counts[kind] = n
+        if kind == "LINK":
+            placeholder = "[LINK %d]" % n
+        else:
+            placeholder = "[%s]" % kind if n == 1 else "[%s %d]" % (kind, n)
+        self.mapping[placeholder] = original
+        self._by_original[original] = placeholder
+
+    def scan(self, text: str) -> None:
+        for match in _EMAIL_RE.finditer(text):
+            self.register(match.group(0), "EMAIL")
+        for match in _PHONE_RE.finditer(text):
+            self.register(match.group(0), "PHONE")
+
+    def apply(self, text: str) -> str:
+        self.scan(text)
+        for original in sorted(self._by_original, key=len, reverse=True):
+            if original in text:
+                text = text.replace(original, self._by_original[original])
+        return text
+
+    def apply_deep(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self.apply(value)
+        if isinstance(value, list):
+            return [self.apply_deep(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self.apply_deep(v) for k, v in value.items()}
+        return value
+
+    @classmethod
+    def for_content(cls, content: Dict[str, Any]) -> "_Withholder":
+        w = cls()
+        for contact in content.get("header", {}).get("contacts", []):
+            kind = contact.get("type")
+            label = str(contact.get("label") or "")
+            url = str(contact.get("url") or "")
+            if kind == "email":
+                for value in (label, re.sub(r"^mailto:", "", url, flags=re.IGNORECASE)):
+                    if "@" in value:
+                        w.register(value, "EMAIL")
+            elif kind == "phone":
+                for value in (label, re.sub(r"^tel:", "", url, flags=re.IGNORECASE)):
+                    if sum(c.isdigit() for c in value) >= 6:
+                        w.register(value, "PHONE")
+            elif kind == "city":
+                if any(c.isdigit() for c in label):  # a street address or a postcode, not a city
+                    w.register(label, "ADDRESS")
+            else:
+                for value in (url, _SCHEME_RE.sub("", url), label):
+                    if any(mark in value for mark in "./@"):
+                        w.register(value, "LINK")
+        for text in _strings(content):
+            w.scan(text)
+        return w
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+
+
+def withhold_contacts(content: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """A copy of ``content`` with every contact detail (in the header and wherever the same
+    string appears in the text, plus any other email address or phone number) replaced by a
+    placeholder such as [EMAIL], [PHONE] or [LINK 1]; and the mapping placeholder -> original."""
+    w = _Withholder.for_content(content)
+    return w.apply_deep(copy.deepcopy(content)), dict(w.mapping)
+
+
+def _path(parent: str, key: Any) -> str:
+    return "%s.%s" % (parent, key) if parent else str(key)
+
+
+def restore_contacts(value: Any, mapping: Dict[str, str]) -> Tuple[Any, List[Dict[str, str]]]:
+    """Put the originals back for the placeholders in ``value`` (any nesting of strings).
+
+    Returns (restored, altered): ``altered`` lists what looks like a placeholder but is not one
+    that was sent (``[E-MAIL]``, ``[LINK 9]``): it is left as it is and reported, never guessed.
+    Paths use ids where a list holds objects with ids (``sections.s2.entries.e2.text``).
+    """
+    altered: List[Dict[str, str]] = []
+    order = sorted(mapping, key=len, reverse=True)
+
+    def walk(item: Any, path: str) -> Any:
+        if isinstance(item, str):
+            for placeholder in order:
+                if placeholder in item:
+                    item = item.replace(placeholder, mapping[placeholder])
+            for match in _PLACEHOLDER_LIKE.finditer(item):
+                altered.append({"path": path, "text": match.group(0)})
+            return item
+        if isinstance(item, list):
+            out = []
+            for i, sub in enumerate(item):
+                key = sub.get("id") if isinstance(sub, dict) and isinstance(sub.get("id"), str) else i
+                out.append(walk(sub, _path(path, key)))
+            return out
+        if isinstance(item, dict):
+            return {k: walk(v, _path(path, k)) for k, v in item.items()}
+        return item
+
+    return walk(value, ""), altered
+
+
+# ---------------------------------------------------------------------------
+# The request
+
+
+def compact(content: Dict[str, Any]) -> Dict[str, Any]:
+    """The résumé as sent: ids kept, empty fields, links and default flags left out."""
+    header = {k: content["header"][k] for k in ("name", "title") if content["header"].get(k)}
+    sections = []
+    for section in content["sections"]:
+        sec: Dict[str, Any] = {"id": section["id"], "type": section["type"]}
+        if section.get("title"):
+            sec["title"] = section["title"]
+        if section.get("visible") is False:
+            sec["visible"] = False
+        entries = []
+        for entry in section["entries"]:
+            item: Dict[str, Any] = {"id": entry["id"]}
+            if entry.get("visible") is False:
+                item["visible"] = False
+            for key in ("title", "organisation", "place", "start", "end", "text"):
+                if entry.get(key):
+                    item[key] = entry[key]
+            if entry.get("tags"):
+                item["tags"] = list(entry["tags"])
+            if entry.get("bullets"):
+                item["bullets"] = [{"id": b["id"], "text": b["text"]} for b in entry["bullets"]]
+            entries.append(item)
+        sec["entries"] = entries
+        sections.append(sec)
+    return {"language": content["language"], "header": header, "sections": sections}
+
+
+def _input_text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _notes_block(texts: Sequence[str]) -> str:
+    out: List[str] = []
+    size = 0
+    for text in texts:
+        line = "- " + " ".join(str(text).split())
+        if size + len(line) + 1 > MAX_NOTES_CHARS:
+            room = MAX_NOTES_CHARS - size - 1
+            if room > 80:
+                out.append(line[:room].rstrip())
+            break
+        out.append(line)
+        size += len(line) + 1
+    return "\n".join(out)
+
+
+def build_request(
+    base_content: Dict[str, Any],
+    ad_text: str,
+    inputs: Dict[str, Any],
+    notes_texts: Sequence[str],
+    user_language: str = "en",
+) -> Tuple[Dict[str, Any], Dict[str, str]]:
+    """(payload, mapping): the payload for ``tailor_resume`` with every contact detail of the
+    résumé, the typed fields and the notes withheld, and the placeholders to restore."""
+    w = _Withholder.for_content(base_content)
+    without = w.apply_deep(copy.deepcopy(base_content))
+    payload: Dict[str, Any] = {
+        "language": base_content["language"],
+        "user_language": user_language if user_language in content_model.LANGUAGES else "en",
+        "job_ad": str(ad_text).strip(),
+        "resume": json.dumps(compact(without), ensure_ascii=False, separators=(",", ":")),
+    }
+    block = _notes_block([w.apply(str(t)) for t in notes_texts if str(t).strip()])
+    if block:
+        payload["notes"] = block
+    for key, field in (("emphasis", "emphasis"), ("angle", "angle"), ("notes", "user_notes")):
+        text = w.apply(_input_text((inputs or {}).get(key)))
+        if text:
+            payload[field] = text
+    return payload, dict(w.mapping)
+
+
+def build_payload(
+    base_content: Dict[str, Any], ad_text: str, inputs: Dict[str, Any], notes_texts: Sequence[str]
+) -> Dict[str, Any]:
+    return build_request(base_content, ad_text, inputs, notes_texts)[0]
+
+
+# ---------------------------------------------------------------------------
+# The answer
+
+
+class _Report:
+    def __init__(self) -> None:
+        self.dropped: List[Dict[str, Any]] = []
+        self.restored_hidden: List[Dict[str, Any]] = []
+        self.removed: List[Dict[str, Any]] = []
+        self.kept_fields: List[Dict[str, Any]] = []
+        self.shown: List[Dict[str, Any]] = []
+
+    def drop(self, kind: str, raw: Any, reason: str, ident: Any = None) -> None:
+        text = _describe(raw)
+        self.dropped.append(
+            {"kind": kind, "id": ident if isinstance(ident, str) else None, "text": text[:300], "reason": reason}
+        )
+
+
+def _describe(raw: Any) -> str:
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, dict):
+        parts = [
+            raw[k] for k in ("title", "organisation", "text") if isinstance(raw.get(k), str) and raw.get(k)
+        ]
+        for key in ("bullets", "entries"):
+            if isinstance(raw.get(key), list):
+                parts.extend(_describe(item) for item in raw[key])
+        return " · ".join(p for p in parts if p)
+    return ""
+
+
+def _same(a: Any, b: Any) -> bool:
+    return " ".join(str(a).split()).casefold() == " ".join(str(b).split()).casefold()
+
+
+def _shown(raw: Dict[str, Any]) -> bool:
+    return raw.get("visible") is not False
+
+
+def _clip(text: str, limit: int) -> str:
+    return text.strip()[:limit]
+
+
+def apply_answer(
+    base_content: Dict[str, Any], answer: Any, mapping: Dict[str, str]
+) -> Dict[str, Any]:
+    """The tailored content built from the base and the answer, and what was done to make it
+    valid. Raises TailoringError("bad_answer") when the answer cannot be used at all."""
+    if not isinstance(answer, dict) or not isinstance(answer.get("resume"), dict):
+        raise TailoringError("bad_answer", 'The answer has no "resume" object.')
+    resume = answer["resume"]
+    raw_sections = resume.get("sections")
+    if not isinstance(raw_sections, list) or not raw_sections:
+        raise TailoringError("bad_answer", 'The "resume" in the answer has no list of sections.')
+
+    base = copy.deepcopy(base_content)
+    section_by_id = {s["id"]: s for s in base["sections"]}
+    entry_by_id: Dict[str, Dict[str, Any]] = {}
+    entry_section: Dict[str, str] = {}
+    bullet_by_id: Dict[str, Dict[str, Any]] = {}
+    bullet_entry: Dict[str, str] = {}
+    for s in base["sections"]:
+        for e in s["entries"]:
+            entry_by_id[e["id"]] = e
+            entry_section[e["id"]] = s["id"]
+            for b in e["bullets"]:
+                bullet_by_id[b["id"]] = b
+                bullet_entry[b["id"]] = e["id"]
+
+    report = _Report()
+    section_order: List[str] = []
+    section_raw: Dict[str, Dict[str, Any]] = {}
+    entries_for: Dict[str, List[str]] = {sid: [] for sid in section_by_id}
+    entry_raw: Dict[str, Dict[str, Any]] = {}
+
+    # Pass 1: which sections and entries the answer keeps, in its order.
+    for raw in raw_sections:
+        sid = raw.get("id") if isinstance(raw, dict) else None
+        if not isinstance(raw, dict) or not isinstance(sid, str) or sid not in section_by_id:
+            report.drop("section", raw, "unknown", sid)
+            continue
+        if sid in section_raw:
+            report.drop("section", raw, "duplicate", sid)
+            continue
+        section_raw[sid] = raw
+        section_order.append(sid)
+        for item in raw.get("entries") if isinstance(raw.get("entries"), list) else []:
+            eid = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(eid, str) or eid not in entry_by_id:
+                report.drop("entry", item, "unknown", eid)
+                continue
+            if eid in entry_raw:
+                report.drop("entry", item, "duplicate", eid)
+                continue
+            entry_raw[eid] = item
+            entries_for[entry_section[eid]].append(eid)  # an entry stays in its own section
+    if not section_raw:
+        raise TailoringError(
+            "bad_answer", "The answer does not keep the ids of the résumé's sections, so it cannot be matched to it."
+        )
+
+    # Pass 2: bullets, gathered by the entry they belong to (a moved bullet goes back home).
+    bullets_for: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+    lists_given = set()
+    seen_bullets = set()
+    for eid, raw in entry_raw.items():
+        if "bullets" not in raw:
+            continue
+        if not isinstance(raw["bullets"], list):
+            continue
+        lists_given.add(eid)
+        bullets_for.setdefault(eid, [])
+        for item in raw["bullets"]:
+            bid = item.get("id") if isinstance(item, dict) else None
+            if not isinstance(bid, str) or bid not in bullet_by_id:
+                report.drop("bullet", item, "unknown" if bid else "no_id", bid)
+                continue
+            if bid in seen_bullets:
+                report.drop("bullet", item, "duplicate", bid)
+                continue
+            seen_bullets.add(bid)
+            text = item.get("text")
+            bullets_for.setdefault(bullet_entry[bid], []).append((bid, text if isinstance(text, str) else None))
+
+    # Pass 3: build the content.
+    out_sections = []
+    order = section_order + [s["id"] for s in base["sections"] if s["id"] not in section_raw]
+    for sid in order:
+        source = section_by_id[sid]
+        section = {k: v for k, v in source.items() if k != "entries"}
+        sec_path = "sections.%s" % sid
+        if sid in section_raw:
+            section["visible"] = _shown(section_raw[sid])
+            if section["visible"] and not source["visible"]:
+                report.shown.append({"kind": "section", "id": sid, "title": source["title"]})
+        else:  # the whole section comes back hidden, its entries as they were
+            section["visible"] = False
+            if source["visible"]:
+                report.restored_hidden.append({"kind": "section", "id": sid, "title": source["title"]})
+            section["entries"] = copy.deepcopy(source["entries"])
+            out_sections.append(section)
+            continue
+        entries = []
+        listed = entries_for[sid]
+        for eid in listed + [e["id"] for e in source["entries"] if e["id"] not in entry_raw]:
+            base_entry = entry_by_id[eid]
+            path = "%s.entries.%s" % (sec_path, eid)
+            if eid in entry_raw:
+                entries.append(_merge_entry(base_entry, entry_raw[eid], bullets_for, lists_given, path, report))
+            else:
+                hidden = copy.deepcopy(base_entry)
+                hidden["visible"] = False
+                if base_entry["visible"]:
+                    report.restored_hidden.append({"kind": "entry", "id": eid, "title": _entry_label(base_entry)})
+                entries.append(hidden)
+        section["entries"] = entries
+        out_sections.append(section)
+
+    header = copy.deepcopy(base["header"])
+    raw_header = resume.get("header") if isinstance(resume.get("header"), dict) else {}
+    if isinstance(raw_header.get("title"), str) and raw_header["title"].strip():
+        header["title"] = _clip(raw_header["title"], content_model.MAX_TITLE)
+    if isinstance(raw_header.get("name"), str) and raw_header["name"].strip() and not _same(raw_header["name"], header["name"]):
+        report.kept_fields.append(
+            {"path": "header.name", "field": "name", "proposed": raw_header["name"][:200], "kept": header["name"]}
+        )
+    tailored = {
+        "schema": content_model.SCHEMA,
+        "kind": content_model.KIND,
+        "language": base["language"],
+        "header": header,
+        "sections": out_sections,
+    }
+    tailored, placeholders = restore_contacts(tailored, mapping)
+    tailored["header"]["contacts"] = copy.deepcopy(base_content["header"]["contacts"])
+    tailored["header"]["name"] = base_content["header"]["name"]
+    errors = content_model.validate(tailored)
+    if errors:
+        raise TailoringError("bad_answer", "The tailored résumé is not valid: " + "; ".join(errors[:5]), errors)
+    return {
+        "content": tailored,
+        "dropped": report.dropped,
+        "restored_hidden": report.restored_hidden,
+        "removed": report.removed,
+        "kept_fields": report.kept_fields,
+        "shown": report.shown,
+        "placeholders": placeholders,
+        "notes": [],
+        "stats": _stats(base_content, tailored),
+    }
+
+
+def _entry_label(entry: Dict[str, Any]) -> str:
+    parts = [entry.get(k) for k in ("title", "organisation") if entry.get(k)]
+    return " · ".join(parts) or (entry.get("text") or "")[:80]
+
+
+def _merge_entry(
+    base_entry: Dict[str, Any],
+    raw: Dict[str, Any],
+    bullets_for: Dict[str, List[Tuple[str, Optional[str]]]],
+    lists_given: set,
+    path: str,
+    report: _Report,
+) -> Dict[str, Any]:
+    eid = base_entry["id"]
+    entry = copy.deepcopy(base_entry)
+    entry["visible"] = _shown(raw)
+    if entry["visible"] and not base_entry["visible"]:
+        report.shown.append({"kind": "entry", "id": eid, "title": _entry_label(base_entry)})
+    for field in LOCKED_FIELDS:
+        proposed = raw.get(field)
+        if isinstance(proposed, str) and proposed.strip() and not _same(proposed, base_entry[field]):
+            report.kept_fields.append(
+                {"path": "%s.%s" % (path, field), "field": field, "proposed": proposed[:200], "kept": base_entry[field]}
+            )
+    if isinstance(raw.get("text"), str):
+        entry["text"] = _clip(raw["text"], content_model.MAX_TEXT)
+    if isinstance(raw.get("tags"), list):
+        entry["tags"] = _merge_tags(base_entry["tags"], raw["tags"], report, eid)
+    given = bullets_for.get(eid, [])
+    texts = {bid: text for bid, text in given}
+    if eid in lists_given:
+        bullets = []
+        for bid, text in given:
+            original = next(b for b in base_entry["bullets"] if b["id"] == bid)
+            bullets.append({"id": bid, "text": _clip(text, content_model.MAX_TEXT) if text is not None else original["text"]})
+        kept = {b["id"] for b in bullets}
+        for b in base_entry["bullets"]:
+            if b["id"] not in kept:
+                report.removed.append(
+                    {"path": "%s.bullets.%s.text" % (path, b["id"]), "id": b["id"], "entry": eid, "text": b["text"]}
+                )
+        entry["bullets"] = bullets
+    else:
+        entry["bullets"] = [
+            {"id": b["id"], "text": _clip(texts[b["id"]], content_model.MAX_TEXT) if texts.get(b["id"]) else b["text"]}
+            for b in base_entry["bullets"]
+        ]
+    return entry
+
+
+def _merge_tags(base_tags: List[str], raw_tags: List[Any], report: _Report, eid: str) -> List[str]:
+    by_key = {" ".join(t.split()).casefold(): t for t in base_tags}
+    out: List[str] = []
+    for tag in raw_tags:
+        key = " ".join(tag.split()).casefold() if isinstance(tag, str) else None
+        if key is None or key not in by_key:
+            report.drop("tag", tag, "unknown", eid)
+            continue
+        if by_key[key] not in out:
+            out.append(by_key[key])
+    return out + [t for t in base_tags if t not in out]
+
+
+def _stats(base: Dict[str, Any], tailored: Dict[str, Any]) -> Dict[str, Any]:
+    stats = {
+        "bullets_rewritten": 0, "bullets_reordered": 0, "bullets_removed": 0,
+        "entries_hidden": 0, "entries_shown": 0, "sections_hidden": 0, "sections_shown": 0,
+        "tags_reordered": 0, "sections_reordered": False, "summary_rewritten": False,
+        "title_changed": base["header"]["title"] != tailored["header"]["title"],
+    }
+    base_sections = {s["id"]: s for s in base["sections"]}
+    stats["sections_reordered"] = [s["id"] for s in base["sections"]] != [s["id"] for s in tailored["sections"]]
+    for section in tailored["sections"]:
+        old_section = base_sections[section["id"]]
+        if old_section["visible"] and not section["visible"]:
+            stats["sections_hidden"] += 1
+        if section["visible"] and not old_section["visible"]:
+            stats["sections_shown"] += 1
+        old_entries = {e["id"]: e for e in old_section["entries"]}
+        for entry in section["entries"]:
+            old = old_entries[entry["id"]]
+            if old["visible"] and not entry["visible"]:
+                stats["entries_hidden"] += 1
+            if entry["visible"] and not old["visible"]:
+                stats["entries_shown"] += 1
+            if section["type"] == "summary" and entry["text"] != old["text"]:
+                stats["summary_rewritten"] = True
+            if entry["tags"] != old["tags"]:
+                stats["tags_reordered"] += 1
+            old_bullets = {b["id"]: b["text"] for b in old["bullets"]}
+            ids = [b["id"] for b in entry["bullets"]]
+            base_order = [b["id"] for b in old["bullets"] if b["id"] in ids]
+            stats["bullets_reordered"] += sum(1 for a, b in zip(ids, base_order) if a != b)
+            stats["bullets_rewritten"] += sum(1 for b in entry["bullets"] if b["text"] != old_bullets[b["id"]])
+            stats["bullets_removed"] += len(old_bullets) - len(ids)
+    return stats
+
+
+# ---------------------------------------------------------------------------
+# The truth check
+
+_NUMBER_WORDS = {
+    "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+    "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30,
+    "forty": 40, "fifty": 50, "hundred": 100,
+    "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "sept": 7, "huit": 8, "neuf": 9, "dix": 10,
+    "onze": 11, "douze": 12, "treize": 13, "quatorze": 14, "quinze": 15, "seize": 16,
+    "vingt": 20, "trente": 30, "quarante": 40, "cinquante": 50, "cent": 100,
+}
+# "one", "un" and "une" are also pronouns and articles: they count as 1 only in the sources.
+_SOURCE_ONLY_WORDS = {"one": 1, "un": 1, "une": 1, "first": 1, "premier": 1}
+_MAGNITUDES = {
+    "million": "million", "millions": "million", "mn": "million",
+    "billion": "billion", "billions": "billion", "bn": "billion", "milliard": "billion", "milliards": "billion",
+    "k": "thousand", "thousand": "thousand", "mille": "thousand",
+}
+_NUMBER_RE = re.compile(
+    r"(?<![\w.])(\d+(?:\.\d+)?)(?!\.?\d)(?:\s?(%))?(?:\s?("
+    + "|".join(sorted(_MAGNITUDES, key=len, reverse=True))
+    + r")\b)?"
+)
+_FACT_WORDS = {
+    "master", "masters", "msc", "mba", "bachelor", "bachelors", "licence", "bts", "dut", "phd",
+    "doctorate", "doctorat", "diploma", "diplome", "degree", "certified", "certification",
+    "certificate", "certifie", "certifiee", "toeic", "toefl", "ielts", "native", "fluent",
+    "bilingual", "bilingue", "courant", "natif", "maternelle", "a1", "a2", "b1", "b2", "c1", "c2",
+}
+_LANGUAGES = {
+    "english", "french", "spanish", "german", "italian", "portuguese", "chinese", "mandarin",
+    "arabic", "japanese", "russian", "dutch", "anglais", "francais", "espagnol", "allemand",
+    "italien", "portugais", "chinois", "arabe", "japonais", "russe", "neerlandais",
+}
+_LEVELS = {
+    "a1", "a2", "b1", "b2", "c1", "c2", "native", "fluent", "bilingual", "bilingue", "courant",
+    "natif", "native", "maternelle", "intermediate", "intermediaire", "beginner", "debutant",
+    "advanced", "avance", "professional", "professionnel", "proficiency", "notions", "basic",
+    "conversational", "elementary", "upper",
+}
+_CONNECTORS = {"of", "de", "du", "des", "la", "le", "for", "&", "y", "di", "van", "von", "der"}
+_NOT_NAMES = {"I"}  # capitalised, but never a fact
+_LINK_MD = re.compile(r"\[([^\]]*)\]\(([^)\s]*)\)")
+_TOKEN_RE = re.compile(r"[^\W_](?:[\w'’&+./-]*[\w+&])?")
+_WORD_RE = re.compile(r"[^\W_]+")
+_SENTENCE_END = set(".!?:;•–—(\n")
+
+
+def _strip_markup(text: str) -> str:
+    return _LINK_MD.sub(r"\1", text).replace("*", "")
+
+
+def _fold(text: str) -> str:
+    """Lower case, no accents, one space between words, decimal commas as points."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if not unicodedata.combining(c)).casefold()
+    text = text.replace("’", "'").replace(" ", " ").replace(" ", " ")
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    return " ".join(text.split())
+
+
+def _with_digits(folded: str, words: Dict[str, int]) -> str:
+    return re.sub(
+        r"\b(%s)\b" % "|".join(sorted(words, key=len, reverse=True)),
+        lambda m: str(words[m.group(1)]),
+        folded,
+    )
+
+
+def _numbers(text: str) -> List[Tuple[str, str, bool, Optional[str], int]]:
+    """(shown, value, percent, magnitude, end) for each number of a folded text."""
+    out = []
+    for match in _NUMBER_RE.finditer(text):
+        value = match.group(1)
+        if "." in value:
+            value = value.rstrip("0").rstrip(".")
+        magnitude = _MAGNITUDES.get(match.group(3)) if match.group(3) else None
+        out.append((match.group(0).strip(), value, bool(match.group(2)), magnitude, match.end(1)))
+    return out
+
+
+class _Sources:
+    """The base résumé and the selected notes, folded, for lookups."""
+
+    def __init__(self, contexts: Sequence[str]) -> None:
+        source_words = dict(_NUMBER_WORDS, **_SOURCE_ONLY_WORDS)
+        self.contexts = [_with_digits(_fold(_strip_markup(c)), source_words) for c in contexts if c]
+        self.text = "\n".join(self.contexts)
+        self.words = set(_WORD_RE.findall(self.text))
+        self.numbers: Dict[str, List[Tuple[bool, set]]] = {}
+        for context in self.contexts:
+            for _, value, percent, magnitude, end in _numbers(context):
+                after = set(_WORD_RE.findall(context[end:end + 30])[:3])
+                nearby = {_MAGNITUDES[w] for w in after if w in _MAGNITUDES}
+                if magnitude:
+                    nearby.add(magnitude)
+                self.numbers.setdefault(value, []).append((percent, nearby))
+
+    def has_phrase(self, phrase: str) -> bool:
+        folded = _fold(phrase)
+        return bool(folded) and re.search(r"(?<!\w)%s(?!\w)" % re.escape(folded), self.text) is not None
+
+    def number_problem(self, value: str, percent: bool, magnitude: Optional[str]) -> bool:
+        found = self.numbers.get(value)
+        if not found:
+            return True
+        if percent and not any(p for p, _ in found):
+            return True
+        if magnitude and not any(magnitude in near for _, near in found):
+            return True
+        return False
+
+    def has_pair(self, language: str, level: str) -> bool:
+        return any(
+            re.search(r"\b%s\b" % language, c) and re.search(r"\b%s\b" % level, c) for c in self.contexts
+        )
+
+
+def source_texts(base_content: Dict[str, Any], notes_texts: Sequence[str]) -> List[str]:
+    """What a tailored fact may come from: every field of the base résumé (one string per entry
+    for its own fields, one per bullet) and the selected notes."""
+    out = [base_content["header"].get("title", ""), base_content["header"].get("name", "")]
+    for section in base_content["sections"]:
+        out.append(section.get("title", ""))
+        for entry in section["entries"]:
+            fields = [entry.get(k, "") for k in ("title", "organisation", "place", "start", "end", "text")]
+            out.append(" ".join(f for f in fields + list(entry.get("tags", [])) if f))
+            out.extend(b["text"] for b in entry["bullets"])
+    out.extend(str(t) for t in notes_texts)
+    return [t for t in out if t]
+
+
+def _fields(content: Dict[str, Any]) -> Iterator[Tuple[str, str, str]]:
+    """(path, text, context) for each text the AI may write; for a language entry the context
+    adds the entry's title (the language) to its text (the level)."""
+    title = content["header"].get("title", "")
+    if title:
+        yield "header.title", title, title
+    for section in content["sections"]:
+        for entry in section["entries"]:
+            path = "sections.%s.entries.%s" % (section["id"], entry["id"])
+            if entry.get("text"):
+                context = entry["text"]
+                if section["type"] == "languages":
+                    context = "%s %s" % (entry.get("title", ""), entry["text"])
+                yield path + ".text", entry["text"], context
+            for b in entry["bullets"]:
+                yield "%s.bullets.%s.text" % (path, b["id"]), b["text"], b["text"]
+
+
+def _snippet(text: str, needle: str) -> str:
+    at = text.casefold().find(needle.casefold())
+    if at < 0:
+        digits = re.sub(r"[^\d.]", "", needle)
+        at = text.find(digits) if digits else -1
+    if at < 0:
+        return text[:90] + ("…" if len(text) > 90 else "")
+    start = max(0, at - 40)
+    end = min(len(text), at + len(needle) + 40)
+    if start:  # begin and end on whole words
+        space = text.find(" ", start, at)
+        start = space + 1 if space >= 0 else start
+    if end < len(text):
+        space = text.rfind(" ", at + len(needle), end)
+        end = space if space >= 0 else end
+    return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+
+
+def _sentence_start(text: str, at: int) -> bool:
+    before = text[:at].rstrip(" \t*\"'“«")
+    return not before or before[-1] in _SENTENCE_END or before.endswith("- ")
+
+
+def _is_capital(token: str) -> bool:
+    if re.match(r"^[ld]['’]\w", token):  # l'Est, d'Arc
+        token = token[2:]
+    return token[:1].isupper()
+
+
+def _is_acronym(token: str) -> bool:
+    letters = [c for c in token if c.isalpha()]
+    return len(token) >= 2 and len(letters) >= 1 and all(c.isupper() for c in letters)
+
+
+# Words that start a sentence without being a name: verbs ("Led", "Spearheaded", "Négocié"),
+# articles, prepositions and the like. Any other capitalised first word is checked ("Oracle
+# migration of...", "Head of Export").
+_OPENERS = {
+    "led", "built", "rebuilt", "won", "ran", "grew", "cut", "set", "drove", "made", "took", "gave",
+    "kept", "sold", "brought", "taught", "wrote", "met", "found", "began", "became", "chose", "held",
+    "spent", "sent", "rose", "saw", "oversaw", "undertook", "broke", "bought", "put", "read", "told",
+    "thought", "understood", "spoke", "stood", "sought", "fed", "lent", "ran", "shaped",
+    "the", "a", "an", "in", "on", "at", "as", "by", "of", "for", "from", "to", "into", "with",
+    "without", "within", "over", "under", "across", "through", "after", "before", "during", "since",
+    "while", "when", "where", "about", "around", "together", "then", "also", "now", "and", "but",
+    "our", "my", "his", "her", "their", "its", "this", "that", "these", "those", "each", "every",
+    "all", "both", "some", "other", "another", "more", "most", "many", "several", "new", "own",
+    "key", "main", "first", "second", "third", "regular", "strong", "close", "daily", "weekly",
+    "monthly", "quarterly", "annual", "yearly", "responsible", "member", "full", "sole", "joint",
+    "top", "best", "high", "large", "small", "major", "early", "later", "solid", "proven", "hands",
+    "le", "la", "les", "un", "une", "des", "du", "de", "en", "au", "aux", "avec", "pour", "par",
+    "sur", "sous", "dans", "depuis", "chez", "entre", "vers", "plus", "moins", "très", "tout",
+    "toute", "tous", "toutes", "chaque", "mon", "ma", "mes", "notre", "nos", "son", "sa", "ses",
+    "leur", "leurs", "ce", "cette", "ces", "et", "puis", "premier", "première", "responsable",
+    "membre", "mis", "mise", "pris", "fait", "conduit", "construit", "obtenu", "vendu", "ouvert",
+    "réduit", "produit", "suivi", "élu", "élue", "promu", "promue",
+}
+_OPENER_ENDINGS = ("ed", "ing", "ly", "é", "ée", "és", "ées", "ait", "aient")
+
+
+def _opener(token: str) -> bool:
+    if _is_acronym(token):
+        return False
+    word = token.casefold()
+    return word in _OPENERS or (len(word) >= 4 and word.endswith(_OPENER_ENDINGS))
+
+
+def _names(text: str) -> Iterator[str]:
+    """Capitalised names (one or more words, joined by "of", "de", "&"...) and acronyms. A verb
+    or a small word that starts a sentence is left out of the name it starts."""
+    tokens = [(m.group(0), m.start(), m.end()) for m in _TOKEN_RE.finditer(text)]
+    groups: List[List[Tuple[str, int, int]]] = []
+    current: List[Tuple[str, int, int]] = []
+    for token in tokens:
+        word, start, _ = token
+        joined = bool(current) and text[current[-1][2]:start].strip() == ""
+        if _is_capital(word) or (word[:1].isdigit() and _is_acronym(word)):
+            if current and not joined:
+                groups.append(current)
+                current = []
+            current.append(token)
+        elif current and joined and word.casefold() in _CONNECTORS:
+            current.append(token)
+        else:
+            if current:
+                groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    for group in groups:
+        while group and group[-1][0].casefold() in _CONNECTORS:
+            group = group[:-1]
+        if group and _sentence_start(text, group[0][1]) and _opener(group[0][0]):
+            group = group[1:]
+            while group and group[0][0].casefold() in _CONNECTORS:
+                group = group[1:]
+        if not group or (len(group) == 1 and group[0][0] in _NOT_NAMES):
+            continue
+        yield text[group[0][1]:group[-1][2]].rstrip(".")
+
+
+def truth_check(tailored_content: Dict[str, Any], sources: Sequence[str]) -> List[Dict[str, str]]:
+    """Facts of the tailored text that the sources do not hold, each with where it is.
+
+    Numbers (with their % sign or "million"), years, capitalised names and acronyms, degrees,
+    certificates and language levels must appear in the sources (case, accents and the way a
+    number is written aside: "nine" is 9, "52%" is "52 %")."""
+    src = _Sources(sources)
+    out: List[Dict[str, str]] = []
+    seen = set()
+
+    def flag(path: str, shown: str, kind: str, field_text: str) -> None:
+        if (path, shown.casefold()) in seen:
+            return
+        seen.add((path, shown.casefold()))
+        out.append({"path": path, "text": shown, "kind": kind, "snippet": _snippet(field_text, shown)})
+
+    for path, raw, context in _fields(tailored_content):
+        text = _strip_markup(raw)
+        folded = _with_digits(_fold(text), _NUMBER_WORDS)
+        for shown, value, percent, magnitude, _ in _numbers(folded):
+            if src.number_problem(value, percent, magnitude):
+                kind = "year" if re.fullmatch(r"(19|20)\d\d", value) and not percent and not magnitude else "number"
+                flag(path, shown, kind, text)
+        for name in _names(text):
+            if not src.has_phrase(name):
+                flag(path, name, "name", text)
+        for word in set(_WORD_RE.findall(_fold(text))):
+            if word in _FACT_WORDS and word not in src.words:
+                original = re.search(r"(?i)\b%s\b" % re.escape(word), unicodedata.normalize("NFKD", text))
+                flag(path, original.group(0) if original else word, "fact", text)
+        folded_context = _fold(_strip_markup(context))
+        words = set(_WORD_RE.findall(folded_context))
+        spoken = words & _LANGUAGES
+        if len(spoken) == 1:
+            language = next(iter(spoken))
+            for level in sorted(words & _LEVELS):
+                if not src.has_pair(language, level):
+                    match = re.search(r"(?i)\b%s\b" % re.escape(level), unicodedata.normalize("NFKD", text))
+                    flag(path, match.group(0) if match else level, "language", text)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Records
+
+
+def _clean_inputs(inputs: Any) -> Dict[str, Any]:
+    if not isinstance(inputs, dict):
+        raise TailoringError("bad_request", "The choices must be an object")
+    out: Dict[str, Any] = {"emphasis": "", "angle": "", "notes": "", "topics": []}
+    for key, value in inputs.items():
+        if key not in INPUT_KEYS:
+            raise TailoringError("bad_request", "Unknown choice %r" % (key,))
+        if key == "topics":
+            if not isinstance(value, list) or not all(t in TAILOR_TOPICS for t in value):
+                raise TailoringError("bad_request", "Unknown topic of notes")
+            out["topics"] = [t for t in TAILOR_TOPICS if t in value]
+            continue
+        if value is None:
+            continue
+        if not isinstance(value, str):
+            raise TailoringError("bad_request", "%s must be text" % key)
+        clean = value.strip()
+        if len(clean) > MAX_INPUT:
+            raise TailoringError("too_long", "%s can be at most %d characters" % (key, MAX_INPUT))
+        out[key] = clean
+    return out
+
+
+_COLUMNS = (
+    "id, profile_id, job_ad_id, base_document_id, result_document_id, inputs_json, request_json, "
+    "proposal_id, gaps_json, checks_json, summary_json, status, error, prompt_version, created_at, updated_at"
+)
+
+
+def _fetch(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any) -> sqlite3.Row:
+    row = None
+    if isinstance(tailoring_id, str):
+        with db.LOCK:
+            row = conn.execute(
+                "SELECT %s FROM tailorings WHERE id = ? AND profile_id = ?" % _COLUMNS,
+                (tailoring_id, profile_id),
+            ).fetchone()
+    if row is None:
+        raise TailoringError("not_found", "Tailoring not found")
+    return row
+
+
+def _loads(text: Optional[str], default: Any) -> Any:
+    if not text:
+        return default
+    try:
+        return json.loads(text)
+    except ValueError:
+        return default
+
+
+def _record(conn: sqlite3.Connection, row: sqlite3.Row) -> Dict[str, Any]:
+    profile_id = row["profile_id"]
+    with db.LOCK:
+        ad = conn.execute(
+            "SELECT id, company, role, industry, language, source_name, created_at FROM job_ads "
+            "WHERE id = ? AND profile_id = ?",
+            (row["job_ad_id"], profile_id),
+        ).fetchone()
+        base = conn.execute(
+            "SELECT title, language FROM documents WHERE id = ? AND profile_id = ?",
+            (row["base_document_id"], profile_id),
+        ).fetchone()
+        ready = False
+        if row["proposal_id"] and row["status"] in ("waiting", "failed"):
+            proposal = conn.execute(
+                "SELECT status, parsed_json FROM proposals WHERE id = ? AND profile_id = ?",
+                (row["proposal_id"], profile_id),
+            ).fetchone()
+            ready = bool(proposal and proposal["status"] == "pending" and proposal["parsed_json"])
+    return {
+        "id": row["id"],
+        "status": row["status"],
+        "job_ad_id": row["job_ad_id"],
+        "job_ad": {k: ad[k] for k in ad.keys()} if ad else None,
+        "base_document_id": row["base_document_id"],
+        "base_title": base["title"] if base else None,
+        "base_language": base["language"] if base else None,
+        "result_document_id": row["result_document_id"],
+        "inputs": _loads(row["inputs_json"], {}),
+        "gaps": _loads(row["gaps_json"], []),
+        "checks": _loads(row["checks_json"], []),
+        "summary": _loads(row["summary_json"], None),
+        "error": row["error"],
+        "proposal_id": row["proposal_id"],
+        "prompt_version": row["prompt_version"],
+        "answer_ready": ready,
+        "created_at": row["created_at"],
+        "updated_at": row["updated_at"],
+    }
+
+
+def get(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any) -> Dict[str, Any]:
+    return _record(conn, _fetch(conn, profile_id, tailoring_id))
+
+
+def _base_resume(conn: sqlite3.Connection, profile_id: str, document_id: Any) -> Dict[str, Any]:
+    try:
+        doc = documents.get(conn, profile_id, document_id)
+    except DocumentError:
+        raise TailoringError("not_found", "The résumé to start from was not found")
+    if doc["kind"] != "resume":
+        raise TailoringError("not_found", "The résumé to start from was not found")
+    return doc
+
+
+def start(
+    conn: sqlite3.Connection, profile_id: str, job_ad_id: Any, base_document_id: Any, inputs: Any
+) -> Dict[str, Any]:
+    """Keep the user's choices as a ``draft``. An open tailoring of the same ad is reused (its
+    request is made again from these choices), so an ad never has two drafts."""
+    clean = _clean_inputs(inputs)
+    try:
+        job_ads.get(conn, profile_id, job_ad_id)
+    except JobAdError:
+        raise TailoringError("not_found", "Job ad not found")
+    _base_resume(conn, profile_id, base_document_id)
+    now = _now()
+    with db.LOCK:
+        existing = conn.execute(
+            "SELECT id FROM tailorings WHERE profile_id = ? AND job_ad_id = ? AND status IN ('draft','waiting','failed') "
+            "ORDER BY updated_at DESC LIMIT 1",
+            (profile_id, job_ad_id),
+        ).fetchone()
+        if existing is not None:
+            tailoring_id = existing["id"]
+            conn.execute(
+                "UPDATE tailorings SET base_document_id = ?, inputs_json = ?, request_json = NULL, "
+                "proposal_id = NULL, error = NULL, status = 'draft', prompt_version = ?, updated_at = ? "
+                "WHERE id = ? AND profile_id = ?",
+                (base_document_id, json.dumps(clean, ensure_ascii=False), PROMPT_VERSION, now, tailoring_id, profile_id),
+            )
+        else:
+            tailoring_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO tailorings (id, profile_id, job_ad_id, base_document_id, inputs_json, status, "
+                "prompt_version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)",
+                (tailoring_id, profile_id, job_ad_id, base_document_id, json.dumps(clean, ensure_ascii=False),
+                 PROMPT_VERSION, now, now),
+            )
+    return get(conn, profile_id, tailoring_id)
+
+
+def selected_notes(profile_id: str, topics: Sequence[str]) -> List[str]:
+    texts: List[str] = []
+    for topic in topics:
+        if topic not in TAILOR_TOPICS:
+            continue
+        try:
+            texts.extend(b["text"] for b in notes.read_topic(profile_id, topic)["blocks"])
+        except (notes.NotesError, OSError):
+            continue
+    return texts
+
+
+def prepare(
+    conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, user_language: str = "en"
+) -> Dict[str, Any]:
+    """The request for the AI. Made once from a snapshot of the base résumé; asking again (a
+    retry, after a restart) gives the same request, so a pasted answer still fits it."""
+    with db.LOCK:
+        row = _fetch(conn, profile_id, tailoring_id)
+        if row["status"] == "done":
+            raise TailoringError("not_pending", "This tailoring is finished")
+        stored = _loads(row["request_json"], None)
+        fresh = stored is None
+        if fresh:
+            inputs = _loads(row["inputs_json"], {})
+            doc = _base_resume(conn, profile_id, row["base_document_id"])
+            try:
+                ad = job_ads.get(conn, profile_id, row["job_ad_id"])
+            except JobAdError:
+                raise TailoringError("not_found", "Job ad not found")
+            sources = selected_notes(profile_id, inputs.get("topics", []))
+            payload, mapping = build_request(doc["content"], ad["text"], inputs, sources, user_language)
+            stored = {
+                "payload": payload,
+                "mapping": mapping,
+                "base": doc["content"],
+                "template": doc["template"],
+                "base_title": doc["title"],
+                "sources": sources,
+                "prompt_version": PROMPT_VERSION,
+            }
+        conn.execute(
+            "UPDATE tailorings SET request_json = ?, status = CASE WHEN status = 'failed' THEN 'failed' ELSE 'waiting' END, "
+            "updated_at = ? WHERE id = ? AND profile_id = ?",
+            (json.dumps(stored, ensure_ascii=False), _now(), tailoring_id, profile_id),
+        )
+        inputs = _loads(row["inputs_json"], {})
+    return {"task": TASK, "payload": stored["payload"], "fresh": fresh, "inputs": inputs}
+
+
+def set_proposal(conn: sqlite3.Connection, profile_id: str, tailoring_id: str, proposal_id: str) -> None:
+    with db.LOCK:
+        _fetch(conn, profile_id, tailoring_id)
+        conn.execute(
+            "UPDATE tailorings SET proposal_id = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
+            (proposal_id, _now(), tailoring_id, profile_id),
+        )
+
+
+def request_of(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any) -> Optional[Dict[str, Any]]:
+    """The payload sent for this tailoring, or None before ``prepare``."""
+    stored = _loads(_fetch(conn, profile_id, tailoring_id)["request_json"], None)
+    return stored["payload"] if stored else None
+
+
+def _lines(value: Any, limit: int, mapping: Dict[str, str]) -> List[str]:
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            restored, _ = restore_contacts(" ".join(item.split()), mapping)
+            if len(restored) > MAX_LINE:  # cut at a word, and say so
+                restored = restored[: MAX_LINE - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+            out.append(restored)
+        if len(out) >= limit:
+            break
+    return out
+
+
+def where(content: Dict[str, Any], path: str) -> str:
+    """A readable place for a field path, in the résumé's own words: "Profile", "Experience ·
+    Key Account Manager, Brightfield Instruments", "Languages · Spanish". The header has no
+    title of its own: "" (the interface names it in its language)."""
+    parts = path.split(".")
+    if len(parts) < 2 or parts[0] != "sections":
+        return ""
+    section = next((s for s in content["sections"] if s["id"] == parts[1]), None)
+    if section is None:
+        return ""
+    name = section.get("title") or section.get("type", "")
+    entry = None
+    if len(parts) >= 4 and parts[2] == "entries":
+        entry = next((e for e in section["entries"] if e["id"] == parts[3]), None)
+    label = ", ".join(p for p in ((entry or {}).get("title"), (entry or {}).get("organisation")) if p)
+    return "%s · %s" % (name, label) if label else name
+
+
+def _title(ad: Dict[str, Any], base_title: str) -> str:
+    parts = [p for p in (ad.get("company"), ad.get("role")) if p]
+    title = " - ".join(parts) if parts else "%s (%s)" % (base_title, "job ad")
+    return title[: documents.MAX_TITLE_LENGTH].strip()
+
+
+def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answer: Any) -> Dict[str, Any]:
+    """Use the answer: a new document, its gaps, the facts to check, a summary. Completing a
+    finished tailoring returns it unchanged (no second document)."""
+    with db.LOCK:  # re-entrant: two completions of one tailoring run one after the other
+        row = _fetch(conn, profile_id, tailoring_id)
+        if row["status"] == "done":
+            return _record(conn, row)
+        stored = _loads(row["request_json"], None)
+        if stored is None:
+            raise TailoringError("not_pending", "The request was not made yet")
+        try:
+            result = apply_answer(stored["base"], answer, stored["mapping"])
+        except TailoringError as exc:
+            conn.execute(
+                "UPDATE tailorings SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
+                ("\n".join(exc.errors or [str(exc)]), _now(), tailoring_id, profile_id),
+            )
+            raise
+        tailored = result["content"]
+        checks = truth_check(tailored, source_texts(stored["base"], stored.get("sources", [])))
+        for item in checks + result["kept_fields"]:
+            item["where"] = where(tailored, item["path"])
+        for item in result["removed"]:
+            item["where"] = where(stored["base"], item["path"])
+        gaps = _lines(answer.get("gaps"), MAX_GAPS, stored["mapping"])
+        changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"])
+        try:
+            ad = job_ads.get(conn, profile_id, row["job_ad_id"])
+        except JobAdError:
+            raise TailoringError("not_found", "Job ad not found")
+        try:
+            doc = documents.create(
+                conn, profile_id, "resume", _title(ad, stored["base_title"]), tailored["language"], tailored,
+                template=stored["template"], category="specific",
+                company=ad["company"], role=ad["role"], industry=ad["industry"],
+            )
+        except DocumentError as exc:
+            raise TailoringError("bad_answer", "The tailored résumé could not be saved: %s" % exc)
+        summary = {
+            "stats": result["stats"],
+            "removed": result["removed"],
+            "dropped": result["dropped"],
+            "restored_hidden": result["restored_hidden"],
+            "kept_fields": result["kept_fields"],
+            "shown": result["shown"],
+            "placeholders": result["placeholders"],
+            "changes": changes,
+        }
+        try:
+            conn.execute(
+                "UPDATE tailorings SET status = 'done', result_document_id = ?, gaps_json = ?, checks_json = ?, "
+                "summary_json = ?, error = NULL, updated_at = ? WHERE id = ? AND profile_id = ?",
+                (
+                    doc["id"], json.dumps(gaps, ensure_ascii=False), json.dumps(checks, ensure_ascii=False),
+                    json.dumps(summary, ensure_ascii=False), _now(), tailoring_id, profile_id,
+                ),
+            )
+        except BaseException:
+            documents.delete(conn, profile_id, doc["id"])  # never a document without its record
+            raise
+        return get(conn, profile_id, tailoring_id)
+
+
+def list_open(conn: sqlite3.Connection, profile_id: str) -> List[Dict[str, Any]]:
+    """Tailorings not finished (draft, waiting for an answer, or failed), newest first."""
+    with db.LOCK:
+        rows = conn.execute(
+            "SELECT %s FROM tailorings WHERE profile_id = ? AND status IN ('draft','waiting','failed') "
+            "ORDER BY updated_at DESC, rowid DESC" % _COLUMNS,
+            (profile_id,),
+        ).fetchall()
+    return [_record(conn, r) for r in rows]
+
+
+def for_document(conn: sqlite3.Connection, profile_id: str, document_id: Any) -> Optional[Dict[str, Any]]:
+    """The finished tailoring that made this document, or None."""
+    if not isinstance(document_id, str):
+        return None
+    with db.LOCK:
+        row = conn.execute(
+            "SELECT %s FROM tailorings WHERE profile_id = ? AND result_document_id = ? AND status = 'done' "
+            "ORDER BY updated_at DESC LIMIT 1" % _COLUMNS,
+            (profile_id, document_id),
+        ).fetchone()
+    return _record(conn, row) if row else None
+
+
+def discard(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any) -> None:
+    with db.LOCK:
+        _fetch(conn, profile_id, tailoring_id)
+        conn.execute("DELETE FROM tailorings WHERE id = ? AND profile_id = ?", (tailoring_id, profile_id))

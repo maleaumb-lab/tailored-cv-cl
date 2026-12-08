@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
-from .. import notes
+from .. import notes, tailoring
 
 
 @dataclass(frozen=True)
@@ -94,7 +94,21 @@ _LABEL_NOTES = AITask(
     },
 )
 
-TASKS: Dict[str, AITask] = {_PING.name: _PING, _LABEL_NOTES.name: _LABEL_NOTES}
+# ---------- Tailor a résumé to a job ad (the instructions and their version live in tailoring.py) ----------
+
+_TAILOR_RESUME = AITask(
+    name=tailoring.TASK,
+    instructions=tailoring.INSTRUCTIONS,
+    schema=tailoring.ANSWER_SCHEMA,
+    untrusted_fields=tailoring.UNTRUSTED_FIELDS,
+    sent_labels=dict(tailoring.SENT_LABELS),
+)
+
+TASKS: Dict[str, AITask] = {
+    _PING.name: _PING,
+    _LABEL_NOTES.name: _LABEL_NOTES,
+    _TAILOR_RESUME.name: _TAILOR_RESUME,
+}
 
 
 def get(name: str) -> AITask:
