@@ -6,7 +6,7 @@ export const LIMITS = { adText: 20000, field: 120, input: 2000, fileBytes: 10 * 
 export const FILE_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md'];
 export const AD_FIELDS = ['company', 'role', 'industry'];
 export const INPUT_FIELDS = ['emphasis', 'angle', 'notes'];
-export const CHECK_KINDS = ['number', 'year', 'name', 'fact', 'language', 'placeholder'];
+export const CHECK_KINDS = ['number', 'year', 'name', 'fact', 'language', 'placeholder', 'moved_placeholder'];
 
 const length = (value) => Array.from(String(value || '')).length;
 

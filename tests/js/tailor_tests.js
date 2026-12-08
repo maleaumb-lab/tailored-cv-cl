@@ -266,4 +266,14 @@ test('the removal question counts what goes with the ad', () => {
   assert(alone.lead.includes('only the ad is removed'), alone.lead);
 });
 
+test('a line whose rewrite was refused for a moved contact says so and shows the original line', () => {
+  const check = { path: 'sections.s2.entries.e2.bullets.b1.text', text: '[ADDRESS 2]', kind: 'moved_placeholder', snippet: 'Grew export revenue from 6.2 to 9.4 million euros.', where: 'Experience · International Sales Manager' };
+  assert(logic.CHECK_KINDS.includes('moved_placeholder'), 'kind known');
+  const notice = factsNotice({ ...RECORD, checks: [check] }, { onGo() {}, onDismiss() {} });
+  assert(notice.textContent.includes("the AI's rewrite of this line was not used, because it moved your contact details here; your original line was kept"), notice.textContent);
+  assert(notice.textContent.includes('Grew export revenue from 6.2 to 9.4 million euros.'), 'the original line');
+  const view = resultView({ ...RECORD, checks: [check] }, { onOpen() {} });
+  assert(view.querySelector('.tailor-check-fact').textContent.includes(t('tailor.check.kind.moved_placeholder')), 'in the result too');
+});
+
 run();

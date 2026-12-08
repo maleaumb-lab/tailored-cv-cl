@@ -563,8 +563,44 @@ def test_a_placeholder_moved_to_another_field_is_refused_and_reported():
     got = result["content"]["sections"][1]["entries"][0]["bullets"][0]["text"]
     assert got == base["sections"][1]["entries"][0]["bullets"][0]["text"]  # the user's text, as written
     assert "Lilas" not in got
-    assert result["placeholders"] == [{"path": "sections.s2.entries.e2.bullets.b1.text", "text": street}]
+    assert result["placeholders"] == [{"path": "sections.s2.entries.e2.bullets.b1.text", "text": street, "moved": True}]
     assert result["content"]["sections"][0]["entries"][0]["text"] == base["sections"][0]["entries"][0]["text"]
+    # the check line says the rewrite was not used, with the user's original line as its snippet
+    [check] = tailoring.placeholder_checks(result["content"], result["placeholders"])
+    assert check["kind"] == "moved_placeholder" and check["text"] == street
+    assert check["snippet"] == base["sections"][1]["entries"][0]["bullets"][0]["text"][:90] + "…"
+
+
+def test_date_ranges_with_slashes_are_no_phone_numbers():
+    base = sample()
+    bullet = base["sections"][1]["entries"][0]["bullets"][0]
+    ranges = ("Sales lead (01/2019-06/2021)", "Buyer 01/2019–06/2021", "Interim 01/02/2023-05/06/2024",
+              "on 01/02/2023 and 15.03.2024")
+    bullet["text"] += " " + "; ".join(ranges) + ". Call (06/12/34/56/78) or 06–12–34–56–78."
+    payload, mapping = sent(base)
+    for text in ranges:
+        assert text in payload["resume"], text
+    assert "06/12/34/56/78" not in payload["resume"] and "06–12–34–56–78" not in payload["resume"]
+    assert "06/12/34/56/78" in mapping.values()  # without the closing bracket
+    _round_trip(base, payload, mapping)
+
+
+@pytest.mark.parametrize("contacts, text, kept, gone", [
+    ([("city", "St Louis, USA")], "Opened the St Louis office.", ["St Louis"], []),
+    ([("city", "Lyon"), ("other", "Open to any place")], "Open to any place in Europe.", ["Open to any place"], []),
+    ([("city", "75011 Paris"), ("other", "Rue des Lilas")], "Office near rue des Lilas.", [], ["rue des Lilas", "75011"]),
+    ([("city", "12 bd Voltaire, 75011 Paris")], "Office at 12 bd Voltaire, then bd Voltaire.", [], ["Voltaire", "75011"]),
+])
+def test_short_street_words_count_only_beside_a_number(contacts, text, kept, gone):
+    base = sample()
+    _set_contacts(base, *contacts)
+    base["sections"][1]["entries"][0]["bullets"][0]["text"] += " " + text
+    payload, mapping = sent(base)
+    for words in kept:
+        assert words in payload["resume"], words
+    for words in gone:
+        assert words not in payload["resume"], words
+    _round_trip(base, payload, mapping)
 
 
 def test_the_language_and_template_fields_stay_the_base_ones():

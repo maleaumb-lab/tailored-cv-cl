@@ -744,6 +744,7 @@
   "ai.paste.size_long": "This request is about {size} characters long. If the chat refuses it, shorten the ad in the first step and try again.",
 
   "tailor.check.kind.placeholder": "changed contact placeholder: put your contact detail back",
+  "tailor.check.kind.moved_placeholder": "the AI's rewrite of this line was not used, because it moved your contact details here; your original line was kept",
   "tailor.result.repair_line": "Fixed in the answer: {text}",
   "tailor.ads.title": "Saved job ads ({count})",
   "tailor.ads.hint": "Removing an ad also removes its tailorings. The résumés made from it stay.",

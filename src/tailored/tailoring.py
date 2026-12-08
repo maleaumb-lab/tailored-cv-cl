@@ -121,6 +121,19 @@ _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A
 # ".", "-", "/" or an en dash; never a line break or a tab.
 _PHONE_GAP = "[ \u00a0\u202f\u2009./\u2013-]"
 _PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:%s?\(?\d\)?){8,13}(?![\w%%])" % _PHONE_GAP)
+
+
+def _phone_found(match: "re.Match[str]") -> Optional[str]:
+    """The phone number of a ``_PHONE_RE`` match, or None. A closing bracket it did not open is
+    not part of it. With "/" or an en dash, every gap is the same character ("06/12/34/56/78"):
+    a date range ("01/2019-06/2021", "01/02/2023-05/06/2024") is no phone number."""
+    found = match.group(0)
+    if found.endswith(")") and found.count(")") > found.count("("):
+        found = found[:-1]
+    gaps = set(re.findall(_PHONE_GAP, found))
+    if gaps & {"/", "\u2013"} and len(gaps) > 1:
+        return None
+    return found
 # Something the AI may have made of a placeholder: "[E-MAIL]", "[ email ]", "[LINK1]", "[Lien 2]".
 # Not a "[label](url)" link: the closing bracket must not be followed by "(".
 _PLACEHOLDER_LIKE = re.compile(
@@ -150,12 +163,17 @@ _ADDRESS_SPLIT = re.compile(r"[,;\n]+")
 _HOUSE_NUMBER = re.compile(r"^\d+\s*(?:bis|ter|[a-z])?\b[\s,]*", re.IGNORECASE)
 _NUMBER_ONLY = re.compile(r"^\d+\s*(?:bis|ter)?$", re.IGNORECASE)  # "12", "12 bis"
 _APOSTROPHES = "'\u2019"
+# Street words: these name a street wherever they are; the short or ambiguous ones ("St Louis",
+# "any place", "Court") only in a part that also holds a number ("12 bd Voltaire").
 _STREET_WORDS = (
-    "rue", "avenue", "av", "bd", "boulevard", "impasse", "allée", "allee", "chemin", "place",
-    "quai", "cours", "route", "square", "street", "st", "road", "rd", "lane", "ln", "ave",
-    "drive", "dr", "way", "court",
+    "rue", "avenue", "boulevard", "impasse", "allée", "allee", "chemin", "quai", "street", "road",
+    "lane", "drive",
+)
+_STREET_WORDS_NUMBERED = (
+    "st", "rd", "ln", "dr", "av", "bd", "ave", "place", "way", "court", "square", "route", "cours",
 )
 _STREET_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(_STREET_WORDS), re.IGNORECASE)
+_STREET_NUMBERED_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(_STREET_WORDS_NUMBERED), re.IGNORECASE)
 _UK_POSTCODE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}(?![A-Za-z0-9])")
 _DIGIT_RUN = re.compile(r"(?<!\d)\d{4,}(?!\d)")
 
@@ -192,8 +210,11 @@ def _address_pattern(text: str) -> "re.Pattern[str]":
 
 
 def _street_like(text: str) -> bool:
-    """It names a street: a street word ("rue", "avenue", "St", "Road"...) as a whole word."""
-    return bool(_STREET_RE.search(text))
+    """It names a street: a street word ("rue", "avenue", "Road"...) as a whole word, or a short
+    or ambiguous one ("bd", "St", "place") beside a number."""
+    if _STREET_RE.search(text):
+        return True
+    return any(c.isdigit() for c in text) and bool(_STREET_NUMBERED_RE.search(text))
 
 
 def _digit_run(part: str) -> str:
@@ -318,7 +339,9 @@ class _Withholder:
         for match in _EMAIL_RE.finditer(text):
             self.register(match.group(0), "EMAIL")
         for match in _PHONE_RE.finditer(text):
-            self.register(match.group(0), "PHONE")
+            found = _phone_found(match)
+            if found:
+                self.register(found, "PHONE")
 
     def apply(self, text: str) -> str:
         self.scan(text)
@@ -361,7 +384,7 @@ class _Withholder:
             for part in kept:
                 withhold(part)
                 street = _HOUSE_NUMBER.sub("", part).strip()
-                if street != part and _street_like(street) and not any(c.isdigit() for c in street):
+                if street != part and _street_like(part) and not any(c.isdigit() for c in street):
                     withhold(street)
                 withhold(_digit_run(part))
 
@@ -517,7 +540,7 @@ def restore_contacts(
         if isinstance(item, str):
             moved = strays(item, path)
             if moved:  # never written where it was not: the field stays as the user wrote it
-                altered.extend({"path": path, "text": p} for p in moved)
+                altered.extend({"path": path, "text": p, "moved": True} for p in moved)
                 return originals.get(path, item) if originals is not None else item
             for placeholder in order:
                 if placeholder in item:
@@ -1104,6 +1127,22 @@ def _fields(content: Dict[str, Any]) -> Iterator[Tuple[str, str, str]]:
                 yield "%s.bullets.%s.text" % (path, b["id"]), b["text"], b["text"]
 
 
+def placeholder_checks(tailored: Dict[str, Any], placeholders: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The checks for placeholders the AI altered ("placeholder") or moved into a line where
+    the request did not have them ("moved_placeholder": the AI's rewrite of that line was not
+    used, the user's own line was kept, and it is the snippet)."""
+    out = []
+    for problem in placeholders:
+        field = _text_at(tailored, problem["path"])
+        if problem.get("moved"):
+            snippet = field[:90] + ("…" if len(field) > 90 else "") if field else ""
+            out.append({"path": problem["path"], "text": problem["text"], "kind": "moved_placeholder", "snippet": snippet})
+        else:
+            out.append({"path": problem["path"], "text": problem["text"], "kind": "placeholder",
+                        "snippet": _snippet(field, problem["text"]) if field else ""})
+    return out
+
+
 def _snippet(text: str, needle: str) -> str:
     at = text.casefold().find(needle.casefold())
     if at < 0:
@@ -1630,10 +1669,7 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
             raise
         tailored = result["content"]
         checks = truth_check(tailored, source_texts(stored["base"], stored.get("sources", [])))
-        for problem in result["placeholders"]:  # also in the editor's "Facts to check"
-            field = _text_at(tailored, problem["path"])
-            checks.append({"path": problem["path"], "text": problem["text"], "kind": "placeholder",
-                           "snippet": _snippet(field, problem["text"]) if field else ""})
+        checks.extend(placeholder_checks(tailored, result["placeholders"]))  # also in "Facts to check"
         for item in checks + result["kept_fields"]:
             item["where"] = where(tailored, item["path"])
         for item in result["removed"]:

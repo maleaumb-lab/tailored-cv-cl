@@ -14,9 +14,10 @@
 >   résumé (yours stays as it is) with the facts to check and what the ad asks for that your résumé does not show.
 >   Withheld from the AI: your email, phone and links, and your street address and postcode, wherever they are
 >   repeated in your résumé, your notes or the tailoring fields (any other email address or phone number written
->   there too). Sent: city and country names, and the job ad as you pasted it. Known limit: an address written
->   differently from your contact line (an abbreviation such as "r. des Lilas", the street name alone, a
->   district) is not recognised and is sent as written.
+>   there too). Sent: city and country names, and the job ad as you pasted it. Known limits, sent as written: an
+>   address written differently from your contact line (an abbreviation such as "r. des Lilas", the street name
+>   alone, a district); a square or place name without a number ("Place Bellecour"); a 4-digit postcode typed
+>   in an "Other" contact.
 >
 > Still to come: fonts per part of the document, turning a file you bring in into a
 > document you can edit, and the analytics.
@@ -37,9 +38,10 @@
 >   et que votre CV ne montre pas. Non envoyés à l'IA : votre e-mail, votre téléphone et vos liens, ainsi que votre
 >   rue et votre code postal, partout où ils sont repris dans votre CV, vos notes ou les champs de l'adaptation
 >   (de même que toute autre adresse e-mail ou numéro de téléphone écrit à ces endroits). Envoyés : les noms de
->   ville et de pays, et l'annonce telle que vous l'avez collée. Limite connue : une adresse écrite autrement que
->   dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la rue seul, un arrondissement) n'est
->   pas reconnue et part telle qu'écrite.
+>   ville et de pays, et l'annonce telle que vous l'avez collée. Limites connues, envoyées telles qu'écrites :
+>   une adresse écrite autrement que dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la
+>   rue seul, un arrondissement) ; un nom de place ou de square sans numéro (« Place Bellecour ») ; un code
+>   postal à 4 chiffres tapé dans un contact « Autre ».
 >
 > À venir : les polices par partie du document, la transformation d'un fichier apporté en
 > document modifiable, et les statistiques.
