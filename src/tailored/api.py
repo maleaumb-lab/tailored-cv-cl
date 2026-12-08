@@ -46,7 +46,7 @@ from .applications import ApplicationError
 from . import job_spotter, spotter_text  # Job Spotter
 from .job_spotter import SpotterError
 
-log =logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 LANGUAGES = ("en", "fr")
 THEMES = ("light", "dark", "system")
@@ -276,7 +276,9 @@ class Api:
         # task kind -> factory(input) -> fn(report), used by task_retry
         self._task_factories: Dict[str, Callable[[Any], Callable]] = {
             "ai": self._ai_task_fn,
+            "spotter_rescore": self._rescore_task_fn,  # Job Spotter
         }
+        self._spotter_rescores: Dict[str, str] = {}  # Job Spotter: profile id -> last rescore task
 
     def attach_window(self, window: Any) -> None:
         self._window = window
@@ -1474,6 +1476,7 @@ class Api:
         return wrapper
 
     def _offers_added(self, profile_id: str, result: Dict[str, Any], source: str, name: Optional[str] = None) -> Dict[str, Any]:
+        result.pop("added_from", None)
         if result["added"] or result["duplicates"]:
             activity.log(
                 self._conn, profile_id, "offers_added", None,
@@ -1492,19 +1495,22 @@ class Api:
     @_endpoint()
     @_spotter_errors
     def spotter_overview(self) -> Dict[str, Any]:
-        """Everything the Job Spotter view shows first: the offers (best first, without their
-        full text), the settings (targets, résumé compared with, view) and the résumés."""
+        """Everything the Job Spotter view shows first: the first page of offers (best first,
+        without their full text; the other pages come from spotter_list), the settings
+        (targets, résumé compared with, view), the résumés, and the rescore under way if any."""
         profile_id = self._profile_id()
         return {
-            "offers": job_spotter.list_offers(self._conn, profile_id),
+            "page": job_spotter.list_page(self._conn, profile_id, 0),
             "settings": job_spotter.settings(self._conn, profile_id),
             "resumes": documents.list_all(self._conn, profile_id, "resume"),
+            "rescore_task": self._spotter_rescores.get(profile_id),
         }
 
     @_endpoint()
     @_spotter_errors
-    def spotter_list(self) -> List[Dict[str, Any]]:
-        return job_spotter.list_offers(self._conn, self._profile_id())
+    def spotter_list(self, page: Any = 0) -> Dict[str, Any]:
+        """One page of the ranked offers: {"offers", "total", "page", "pages"}."""
+        return job_spotter.list_page(self._conn, self._profile_id(), page)
 
     @_endpoint()
     @_spotter_errors
@@ -1572,15 +1578,17 @@ class Api:
         if not picked:
             raise ApiError("cancelled", "No file was chosen")
         files = []
+        skipped = max(0, len(picked) - 20)
         for item in picked[:20]:
             path = Path(item)
             try:
                 result = self._offers_from_file(profile_id, path, path.name)
                 files.append({"name": path.name, "ok": True, "added": result["added"],
-                              "duplicates": result["duplicates"], "found": result["found"]})
+                              "duplicates": result["duplicates"], "found": result["found"],
+                              "duplicate_titles": result.get("duplicate_titles", [])})
             except (JobAdError, SpotterError) as exc:
                 files.append({"name": path.name, "ok": False, "error": {"code": exc.code, "message": str(exc)}})
-        return {"files": files}
+        return {"files": files, "skipped": skipped}  # more than 20 files: the rest are named as skipped
 
     @_endpoint()
     @_spotter_errors
@@ -1622,10 +1630,33 @@ class Api:
     @_endpoint()
     @_spotter_errors
     def spotter_set_targets(self, targets: Any, resume_id: Any = None) -> Dict[str, Any]:
-        """Save My targets and the résumé to compare with; every offer is scored again."""
+        """Save My targets and the résumé to compare with. Every offer is scored again in a
+        background task (its id comes back as ``task_id``, followed with task_get), a chunk at
+        a time, so the list stays usable meanwhile."""
         profile_id = self._profile_id()
-        saved = job_spotter.set_targets(self._conn, profile_id, targets, resume_id)
-        return {"settings": saved, "offers": job_spotter.list_offers(self._conn, profile_id)}
+        saved = job_spotter.set_targets(self._conn, profile_id, targets, resume_id, rescore=False)
+        return {"settings": saved, "task_id": self._start_rescore(profile_id)}
+
+    def _rescore_task_fn(self, task_input: Any) -> Callable:
+        profile_id = task_input.get("profile_id") if isinstance(task_input, dict) else None
+
+        def run(report: Callable[[str, Optional[float]], None]) -> Dict[str, Any]:
+            if not isinstance(profile_id, str):
+                raise ValueError("bad_request")
+            generation = job_spotter.new_rescore(profile_id)
+            report("scoring", 0.0)
+            done = job_spotter.rescore_all(self._conn, profile_id, report=report, generation=generation)
+            return {"rescored": done}
+
+        return run
+
+    def _start_rescore(self, profile_id: str) -> str:
+        task_input = {"profile_id": profile_id}
+        task_id = self._runner.start(
+            "spotter_rescore", self._rescore_task_fn(task_input), profile_id=profile_id, input=task_input
+        )
+        self._spotter_rescores[profile_id] = task_id
+        return task_id
 
     @_endpoint()
     @_spotter_errors
@@ -1733,7 +1764,7 @@ class Api:
     @_endpoint()
     @_spotter_errors
     def spotter_ai_apply(self, proposal_id: Any) -> Dict[str, Any]:
-        """Keep the AI scores of an answered request; the offers come back ranked again."""
+        """Keep the AI scores of an answered request; the rated offers come back (``offers``)."""
         profile_id = self._profile_id()
         proposal = self._owned_proposal(proposal_id)
         if proposal["profile_id"] != profile_id or proposal["task"] != job_spotter.scoring.TASK:
@@ -1747,7 +1778,7 @@ class Api:
             proposals.decide(self._conn, str(proposal["id"]), "rejected")
             raise
         proposals.decide(self._conn, str(proposal["id"]), "accepted")
-        result["offers"] = job_spotter.list_offers(self._conn, profile_id)
+        result["offers"] = [job_spotter.get(self._conn, profile_id, i, with_text=False) for i in result["rated"]]
         return result
 
     del _spotter_errors  # a decorator for the methods above, not a method of the bridge

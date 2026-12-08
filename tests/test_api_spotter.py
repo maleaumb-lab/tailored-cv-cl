@@ -89,10 +89,10 @@ def test_paste_list_get_and_events(api):
     added = ok(api.spotter_add_text(ALERT))
     assert added["found"] == 3 and len(added["added"]) == 3
     overview = ok(api.spotter_overview())
-    assert len(overview["offers"]) == 3
+    assert len(overview["page"]["offers"]) == 3 and overview["page"]["total"] == 3
     assert overview["settings"]["view"] == "table"
     assert [d["title"] for d in overview["resumes"]] == ["Sample résumé"]
-    offer = ok(api.spotter_get(overview["offers"][0]["id"]))
+    offer = ok(api.spotter_get(overview["page"]["offers"][0]["id"]))
     assert offer["description"]
     again = ok(api.spotter_add_text(ALERT))
     assert again["duplicates"] == 3
@@ -158,7 +158,9 @@ def test_update_targets_suggest_and_view(api):
     assert proposed["titles"] == ["International Sales Manager"]
     saved = ok(api.spotter_set_targets({"titles": ["service engineer"]}, resume["id"]))
     assert saved["settings"]["resume_id"] == resume["id"]
-    assert saved["offers"][0]["quick_score"] > 0
+    assert api._runner.wait(saved["task_id"], 10)
+    assert ok(api.task_get(saved["task_id"]))["status"] == "done"
+    assert ok(api.spotter_list())["offers"][0]["quick_score"] > 0
     assert err(api.spotter_set_targets({"titles": 3}))["code"] == "bad_request"
     assert err(api.spotter_suggest_targets("nope"))["code"] == "not_found"
     assert ok(api.spotter_set_view("cards")) == "cards"
@@ -207,7 +209,7 @@ def test_ai_score_in_copy_paste_mode(api):
     profile, resume = open_new(api)
     ids = [o["id"] for o in ok(api.spotter_add_text(ALERT))["added"]]
     assert err(api.spotter_ai_prepare(ids))["code"] == "no_targets"
-    ok(api.spotter_set_targets({"titles": ["analyst"]}, resume["id"]))
+    api._runner.wait(ok(api.spotter_set_targets({"titles": ["analyst"]}, resume["id"]))["task_id"], 10)
     prepared = ok(api.spotter_ai_prepare(ids))
     assert prepared["task"] == "score_offers" and prepared["mode"] == "copy_paste" and prepared["count"] == 3
     assert "camille.durand@example.com" not in prepared["prompt"]
@@ -245,7 +247,7 @@ def test_the_other_profile_cannot_reach_offers(api):
     open_new(api, "Camille")
     offer = ok(api.spotter_add_text(EN_OFFER))["added"][0]
     open_new(api, "Alex")
-    assert ok(api.spotter_list()) == []
+    assert ok(api.spotter_list())["offers"] == []
     for name, args in (("spotter_get", (offer["id"],)), ("spotter_tailor", (offer["id"],)),
                        ("spotter_letter", (offer["id"],)), ("spotter_mark_applied", (offer["id"],))):
         assert err(getattr(api, name)(*args))["code"] == "not_found", name

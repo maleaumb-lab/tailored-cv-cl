@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 import re
+from collections import defaultdict
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import tailoring
@@ -65,6 +67,7 @@ _SUFFIXES = (
 )
 
 
+@lru_cache(maxsize=200000)
 def stem(word: str) -> str:
     """A rough English and French stem: "managers", "managing", "management" -> "manag"."""
     if len(word) <= 3 or any(c.isdigit() or c in "+#." for c in word):
@@ -226,31 +229,93 @@ def targets_from_resume(content: Optional[Dict[str, Any]], group_names: Sequence
 # ---------- the quick score ----------
 
 
-def _contains(phrase: str, haystack: Set[str]) -> bool:
-    found = phrase_stems(phrase)
-    return bool(found) and found <= haystack
+class Text:
+    """A text ready for target matching: its whole tokens (folded, stemmed, stop words kept, in
+    order, with where each stem occurs), its content stems, and the raw text for the short
+    all-capital targets ("IT", "US") that are matched with their case."""
+
+    __slots__ = ("seq", "where", "stems", "raw")
+
+    def __init__(self, raw: str) -> None:
+        self.raw = raw
+        tokens = _TOKEN.findall(fold(raw))
+        self.seq = [stem(w) for w in tokens]
+        self.where: Dict[str, List[int]] = {}
+        for i, s in enumerate(self.seq):
+            self.where.setdefault(s, []).append(i)
+        self.stems = {stem(w) for w in tokens if w not in _STOP}
 
 
-def _place_hit(place: str, fields: Dict[str, Any], body: Set[str]) -> bool:
-    key = fold(place).strip()
-    if not key:
+@lru_cache(maxsize=4096)
+def _phrase(phrase: str) -> Tuple[str, Tuple[str, ...]]:
+    """("caps", ("IT",)) for a two-letter all-capital target, matched with its case as a whole
+    word; else ("words", stems in order) matched as consecutive whole tokens."""
+    clean = phrase.strip()
+    if re.fullmatch(r"[A-Z]{2}", clean):
+        return "caps", (clean,)
+    return "words", tuple(stem(w) for w in _TOKEN.findall(fold(clean)))
+
+
+def matches(phrase: str, text: Text) -> bool:
+    """Whether the target occurs in the text as whole words, in order (word forms aside:
+    "managers" matches "manager"). "US" never matches "Toulouse", "Java" never "JavaScript"."""
+    kind, parts = _phrase(phrase)
+    if not parts:
         return False
-    for name in ("city", "country"):
-        value = fields.get(name)
-        if isinstance(value, str) and value and (fold(value).strip() == key or key in fold(value)):
+    if kind == "caps":
+        return re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % parts[0], text.raw) is not None
+    n = len(parts)
+    for start in text.where.get(parts[0], ()):
+        if tuple(text.seq[start:start + n]) == parts:
             return True
-    return _contains(place, body)
+    return False
+
+
+def _contains(phrase: str, text: Text) -> bool:
+    return matches(phrase, text)
+
+
+# The obvious other names of a few countries, so "US" also finds "United States".
+_PLACE_ALIASES = (
+    ("US", "USA", "United States", "United States of America", "États-Unis"),
+    ("UK", "United Kingdom", "Royaume-Uni", "Great Britain", "Grande-Bretagne"),
+)
+_ALIAS_OF = {
+    " ".join(_TOKEN.findall(fold(form))): group for group in _PLACE_ALIASES for form in group
+}
+
+
+def _place_forms(place: str) -> Sequence[str]:
+    key = " ".join(_TOKEN.findall(fold(place)))
+    group = _ALIAS_OF.get(key)
+    if group is None:
+        return (place,)
+    # "us" typed in lower case is the country too, matched with its case
+    return group
+
+
+def _place_hit(place: str, fields: Dict[str, Any], body: Text) -> bool:
+    for form in _place_forms(place):
+        for name in ("city", "country"):
+            value = fields.get(name)
+            if isinstance(value, str) and value.strip() and matches(form, Text(value)):
+                return True
+        if matches(form, body):
+            return True
+    return False
 
 
 def quick_score(
     fields: Dict[str, Any], text: str, targets: Dict[str, List[str]], profile: Optional[Dict[str, Any]]
 ) -> Tuple[Optional[int], List[Dict[str, Any]]]:
-    """(score 0..100 or None when there is nothing to compare with, reasons)."""
+    """(score 0..100 or None when there is nothing to compare with, reasons). Every target is
+    matched as whole words (see ``matches``)."""
     if not has_targets(targets) and profile is None:
         return None, [{"key": "no_targets", "points": 0}]
     title = str(fields.get("title") or "")
-    title_stems = stems(title)
-    body = stems(" ".join(str(fields.get(k) or "") for k in ("title", "company", "city", "country", "contract")) + "\n" + text)
+    title_text = Text(title)
+    title_stems = title_text.stems
+    body = Text(" ".join(str(fields.get(k) or "") for k in ("title", "company", "city", "country", "contract")) + "\n" + text)
     reasons: List[Dict[str, Any]] = []
     positive = 0.0
     possible = 0
@@ -262,9 +327,9 @@ def quick_score(
             wanted = phrase_stems(phrase)
             if not wanted:
                 continue
-            if wanted <= title_stems:
+            if matches(phrase, title_text):
                 hit = (TITLE_IN_TITLE, "target_title", phrase)
-            elif wanted <= body:
+            elif matches(phrase, body):
                 hit = (TITLE_IN_TEXT, "target_text", phrase)
             elif title_stems and len(wanted & title_stems) * 2 >= len(wanted):
                 hit = (TITLE_PARTIAL, "target_partial", phrase)
@@ -292,7 +357,7 @@ def quick_score(
             points = min(SKILL_MAX, SKILL_EACH * len(skills))
             positive += points
             reasons.append({"key": "skills", "values": skills[:5], "points": points})
-        offer_words = {w for w in body if len(w) >= 4}
+        offer_words = {w for w in body.stems if len(w) >= 4}
         if offer_words:
             share = len(offer_words & profile["words"]) / float(len(offer_words))
             points = int(round(min(1.0, share / 0.4) * WORDING_MAX))
@@ -358,17 +423,52 @@ def similar(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
     return shared > 0 and shared * 2 >= max(len(fa), len(fb))
 
 
+def _similar_keys(company_a: str, fa: Set[str], company_b: str, fb: Set[str]) -> bool:
+    if company_a and company_a == company_b:
+        return True
+    if not fa or not fb:
+        return False
+    shared = len(fa & fb)
+    return shared > 0 and shared * 2 >= max(len(fa), len(fb))
+
+
 def adjustments(offers: Sequence[Dict[str, Any]]) -> Dict[str, Tuple[int, List[Dict[str, Any]]]]:
-    """offer id -> (bonus or malus within ±LIKE_BOUND, reasons) from the liked and disliked offers."""
+    """offer id -> (bonus or malus within ±LIKE_BOUND, reasons) from the liked and disliked offers.
+    Each offer's company and title words are worked out once, and the marked offers are put in
+    buckets by company and by title word, so an offer is only compared with the marked offers
+    that share something with it."""
     marked = [o for o in offers if o.get("preference") in ("liked", "disliked")]
     out: Dict[str, Tuple[int, List[Dict[str, Any]]]] = {}
     if not marked:
         return out
+    keys = {
+        o["id"]: (fold(str(o.get("company") or "")).strip(), _title_family(o.get("title")))
+        for o in offers
+    }
+    order = {id(m): i for i, m in enumerate(marked)}
+    by_company: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    by_word: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for m in marked:
+        company, family = keys[m["id"]]
+        if company:
+            by_company[company].append(m)
+        for word in family:
+            by_word[word].append(m)
     for offer in offers:
+        company, family = keys[offer["id"]]
+        candidates: Dict[int, Dict[str, Any]] = {}
+        for m in by_company.get(company, ()) if company else ():
+            candidates[id(m)] = m
+        for word in family:
+            for m in by_word.get(word, ()):
+                candidates[id(m)] = m
+        if not candidates:
+            continue
         total = 0
         reasons: List[Dict[str, Any]] = []
-        for other in marked:
-            if not similar(offer, other):
+        for other in sorted(candidates.values(), key=lambda m: order[id(m)]):
+            other_company, other_family = keys[other["id"]]
+            if not _similar_keys(company, family, other_company, other_family):
                 continue
             step = LIKE_STEP if other["preference"] == "liked" else -LIKE_STEP
             total += step
@@ -529,7 +629,10 @@ def read_ai_answer(value: Any, allowed: Sequence[str]) -> Tuple[Dict[str, Dict[s
             problems.append("scores[%d].id: this offer was already rated" % index)
             continue
         score = item.get("score")
-        if isinstance(score, bool) or not isinstance(score, (int, float)) or score != score or not 0 <= score <= 100:
+        if (
+            isinstance(score, bool) or not isinstance(score, (int, float)) or score != score
+            or not 0 <= score <= 100 or (isinstance(score, float) and not score.is_integer())
+        ):
             problems.append("scores[%d].score: must be a whole number from 0 to 100" % index)
             continue
         results[ident] = {

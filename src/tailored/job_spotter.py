@@ -14,9 +14,10 @@ import hashlib
 import json
 import re
 import sqlite3
+import threading
 import uuid
 from datetime import date, datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import applications, db, documents, job_ads
 from . import spotter_score as scoring
@@ -39,6 +40,9 @@ MAX_SOURCE_NAME = 200
 MAX_BATCH = 200  # offers added by one call
 MAX_IDS = 2000  # offers one bulk call may name
 EXCERPT = 180
+MAX_DUPLICATE_TITLES = 20  # names of refused repeats given back (the count is always exact)
+MAX_IMPORT_OFFERS = 5000  # offers one archive import may add
+PAGE_SIZE = 500  # offers per page of spotter_list
 
 _SUMMARY = (
     "id, title, company, city, country, contract, start_date, link, language, source, source_name, "
@@ -76,13 +80,22 @@ def _public(row: sqlite3.Row, with_text: bool = False) -> Dict[str, Any]:
     return out
 
 
+def _norm(value: Any) -> str:
+    return " ".join(text_rules.fold(str(value or "")).split())
+
+
 def _source_key(fields: Dict[str, Any], description: str) -> str:
-    """The same offer twice gives the same key: title, company and the start of the text, with
-    case, accents and spaces aside."""
+    """The same offer twice gives the same key: its title, company, city, country, link and its
+    WHOLE text, with case, accents and spacing aside. The same title at the same company in
+    another city, or with any other difference in the text, is another offer.
+    (Rows kept before 2026-12-08 have keys made from the first 500 characters only; they are
+    not rewritten, so pasting one of those offers again adds it once more, and from then on
+    the new key catches repeats.)"""
     parts = [
-        " ".join(text_rules.fold(str(fields.get("title") or "")).split()),
-        " ".join(text_rules.fold(str(fields.get("company") or "")).split()),
-        " ".join(text_rules.fold(description[:500]).split()),
+        "v2",
+        _norm(fields.get("title")), _norm(fields.get("company")), _norm(fields.get("city")),
+        _norm(fields.get("country")), str(fields.get("link") or "").strip(),
+        _norm(description),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
@@ -209,9 +222,12 @@ def _scoring_context(conn: sqlite3.Connection, profile_id: str) -> Tuple[Dict[st
     return current["targets"], profile
 
 
-def set_targets(conn: sqlite3.Connection, profile_id: str, targets: Any, resume_id: Any = None) -> Dict[str, Any]:
+def set_targets(
+    conn: sqlite3.Connection, profile_id: str, targets: Any, resume_id: Any = None, rescore: bool = True
+) -> Dict[str, Any]:
     """Save My targets and the résumé to compare with ("" or None: none), then score every
-    offer again."""
+    offer again (unless ``rescore`` is False: the caller then runs ``rescore_all`` itself, in
+    the background)."""
     try:
         clean = scoring.clean_targets(targets)
     except ValueError as exc:
@@ -221,7 +237,9 @@ def set_targets(conn: sqlite3.Connection, profile_id: str, targets: Any, resume_
     elif _resume(conn, profile_id, resume_id) is None:
         raise SpotterError("not_found", "Choose a résumé of this profile")
     _write_settings(conn, profile_id, targets=clean, resume_id=resume_id)
-    rescore_all(conn, profile_id)
+    new_rescore(profile_id)  # a rescore still running for the old targets stops
+    if rescore:
+        rescore_all(conn, profile_id)
     return settings(conn, profile_id)
 
 
@@ -232,25 +250,66 @@ def suggest_targets(conn: sqlite3.Connection, profile_id: str, resume_id: Any) -
     return scoring.targets_from_resume(content, label_group_names(conn, profile_id))
 
 
-def rescore_all(conn: sqlite3.Connection, profile_id: str) -> int:
+RESCORE_CHUNK = 50  # offers scored between two short holds of the database lock
+_rescore_generation: Dict[str, int] = {}
+_generation_lock = threading.Lock()
+
+
+def new_rescore(profile_id: str) -> int:
+    """A new generation of scores for the profile: a rescore of an older one stops."""
+    with _generation_lock:
+        _rescore_generation[profile_id] = _rescore_generation.get(profile_id, 0) + 1
+        return _rescore_generation[profile_id]
+
+
+def current_rescore(profile_id: str) -> int:
+    with _generation_lock:
+        return _rescore_generation.get(profile_id, 0)
+
+
+def rescore_all(
+    conn: sqlite3.Connection,
+    profile_id: str,
+    report: Optional[Callable[[str, Optional[float]], None]] = None,
+    generation: Optional[int] = None,
+) -> int:
+    """Score every offer of the profile again, RESCORE_CHUNK offers at a time. The lock is
+    held only to read a chunk and to write its scores, never while scoring, so the list stays
+    usable meanwhile. Stops early when targets are saved again (``generation`` is then old)."""
     targets, profile = _scoring_context(conn, profile_id)
     with db.LOCK:
-        rows = conn.execute(
-            "SELECT id, title, company, city, country, contract, language, description FROM job_offers WHERE profile_id = ?",
-            (profile_id,),
-        ).fetchall()
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM job_offers WHERE profile_id = ? ORDER BY rowid", (profile_id,)
+        )]
+    done = 0
+    for start in range(0, len(ids), RESCORE_CHUNK):
+        if generation is not None and current_rescore(profile_id) != generation:
+            break
+        chunk = ids[start:start + RESCORE_CHUNK]
+        with db.LOCK:
+            rows = conn.execute(
+                "SELECT id, title, company, city, country, contract, language, description FROM job_offers "
+                "WHERE profile_id = ? AND id IN (%s)" % ",".join("?" * len(chunk)),
+                [profile_id] + chunk,
+            ).fetchall()
         updates = []
         for row in rows:
             score, reasons = scoring.quick_score(dict(row), row["description"], targets, profile)
             updates.append((score, json.dumps(reasons, ensure_ascii=False), row["id"], profile_id))
-        conn.execute("BEGIN")
-        try:
-            conn.executemany("UPDATE job_offers SET quick_score = ?, quick_reasons = ? WHERE id = ? AND profile_id = ?", updates)
-            conn.execute("COMMIT")
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-    return len(rows)
+        with db.LOCK:
+            conn.execute("BEGIN")
+            try:
+                conn.executemany(
+                    "UPDATE job_offers SET quick_score = ?, quick_reasons = ? WHERE id = ? AND profile_id = ?", updates
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        done += len(rows)
+        if report is not None:
+            report("scoring", done / float(len(ids)))
+    return done
 
 
 def _rescore_one(conn: sqlite3.Connection, profile_id: str, offer_id: str) -> None:
@@ -311,7 +370,7 @@ def add_offers(
         name = " ".join("".join(c if ord(c) >= 32 else " " for c in source_name).split())[:MAX_SOURCE_NAME] or None
     targets, profile = _scoring_context(conn, profile_id)
     rows = []
-    for item in offers:
+    for index, item in enumerate(offers):
         if not isinstance(item, dict):
             raise SpotterError("bad_request", "Each offer must be an object")
         try:
@@ -334,11 +393,13 @@ def add_offers(
         rows.append({
             "fields": fields, "description": description, "key": _source_key(fields, description),
             "stage": stage, "preference": preference, "note": note, "score": score, "reasons": reasons,
-            "created": created, "now": now,
+            "created": created, "now": now, "index": index,
             "stage_dates": json.dumps({stage: date.today().isoformat()}),
         })
     added: List[str] = []
+    added_from: List[int] = []  # the position in ``offers`` of each added one
     duplicates = 0
+    duplicate_titles: List[str] = []
     with db.LOCK:
         _check_profile(conn, profile_id)
         seen = set()
@@ -350,6 +411,9 @@ def add_offers(
                 ).fetchone() is not None
                 if exists:
                     duplicates += 1
+                    if len(duplicate_titles) < MAX_DUPLICATE_TITLES:
+                        f = row["fields"]
+                        duplicate_titles.append(" · ".join(x for x in (f["title"], f["company"]) if x) or row["description"][:60])
                     continue
                 seen.add(row["key"])
                 offer_id = uuid.uuid4().hex
@@ -367,11 +431,17 @@ def add_offers(
                     ),
                 )
                 added.append(offer_id)
+                added_from.append(row["index"])
             conn.execute("COMMIT")
         except Exception:
             conn.execute("ROLLBACK")
             raise
-    return {"added": [get(conn, profile_id, i, with_text=False) for i in added], "duplicates": duplicates}
+    return {
+        "added": [get(conn, profile_id, i, with_text=False) for i in added],
+        "duplicates": duplicates,
+        "duplicate_titles": duplicate_titles,  # every refused repeat is named to the user
+        "added_from": added_from,
+    }
 
 
 def add_text(conn: sqlite3.Connection, profile_id: str, text: Any, link: Any = None, source: str = "paste",
@@ -397,6 +467,18 @@ def list_offers(conn: sqlite3.Connection, profile_id: str) -> List[Dict[str, Any
     with db.LOCK:
         rows = conn.execute("SELECT %s FROM job_offers WHERE profile_id = ?" % _SUMMARY, (profile_id,)).fetchall()
     return scoring.rank([_public(r) for r in rows])
+
+
+def list_page(conn: sqlite3.Connection, profile_id: Any, page: Any = 0) -> Dict[str, Any]:
+    """One page of the ranked list (PAGE_SIZE offers): the interface asks for the pages one
+    after the other, so no single answer carries thousands of offers. Ranking runs on all
+    offers each time, so the pages always fit together."""
+    if isinstance(page, bool) or not isinstance(page, int) or page < 0:
+        raise SpotterError("bad_request", "page must be a whole number from 0")
+    ranked = list_offers(conn, profile_id)
+    start = page * PAGE_SIZE
+    pages = max(1, (len(ranked) + PAGE_SIZE - 1) // PAGE_SIZE)
+    return {"offers": ranked[start:start + PAGE_SIZE], "total": len(ranked), "page": page, "pages": pages}
 
 
 def counts_by_stage(conn: sqlite3.Connection, profile_id: str) -> Dict[str, int]:
@@ -433,11 +515,23 @@ def update(conn: sqlite3.Connection, profile_id: str, offer_id: Any, fields: Any
     return get(conn, profile_id, offer_id)
 
 
-def _set_stage_row(conn: sqlite3.Connection, profile_id: str, row: sqlite3.Row, stage: str) -> None:
+SYNCED_KEY = "_synced_application"  # in stage_dates: the application that moved it to Applied
+MANUAL_KEY = "_manual_application"  # in stage_dates: the user set the stage by hand while this
+# application was linked: that application never moves the offer again (a later one still can)
+
+
+def _set_stage_row(
+    conn: sqlite3.Connection, profile_id: str, row: sqlite3.Row, stage: str,
+    manual_application: Optional[str] = None, synced_application: Optional[str] = None,
+) -> None:
     dates = _load(row["stage_dates"], {})
     if not isinstance(dates, dict):
         dates = {}
     dates[stage] = date.today().isoformat()
+    if manual_application:
+        dates[MANUAL_KEY] = manual_application
+    if synced_application:
+        dates[SYNCED_KEY] = synced_application
     conn.execute(
         "UPDATE job_offers SET stage = ?, stage_dates = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
         (stage, json.dumps(dates), _now(), row["id"], profile_id),
@@ -450,7 +544,8 @@ def set_stage(conn: sqlite3.Connection, profile_id: str, offer_id: Any, stage: A
     with db.LOCK:
         row = _fetch(conn, profile_id, offer_id)
         if row["stage"] != stage:
-            _set_stage_row(conn, profile_id, row, str(stage))
+            app = _linked_application(conn, profile_id, row)
+            _set_stage_row(conn, profile_id, row, str(stage), manual_application=app["id"] if app else None)
     return get(conn, profile_id, offer_id)
 
 
@@ -563,7 +658,7 @@ def mark_applied(conn: sqlite3.Connection, profile_id: str, offer_id: Any) -> Di
             )
         row = _fetch(conn, profile_id, offer_id)
         if row["stage"] in BEFORE_APPLIED:
-            _set_stage_row(conn, profile_id, row, "applied")
+            _set_stage_row(conn, profile_id, row, "applied", synced_application=app["id"] if app else None)
         return {"offer": get(conn, profile_id, offer_id), "application": app, "needs_form": app is None}
 
 
@@ -579,13 +674,15 @@ def link_application(conn: sqlite3.Connection, profile_id: str, offer_id: Any, a
             (app["id"], _now(), offer_id, profile_id),
         )
         if app["status"] != "draft" and row["stage"] in BEFORE_APPLIED:
-            _set_stage_row(conn, profile_id, _fetch(conn, profile_id, offer_id), "applied")
+            _set_stage_row(conn, profile_id, _fetch(conn, profile_id, offer_id), "applied", synced_application=app["id"])
     return get(conn, profile_id, offer_id)
 
 
 def sync_applied(conn: sqlite3.Connection, profile_id: str) -> int:
     """Offers still New or Shortlisted whose application was sent (marked in Analytics, the
-    editor or the tailoring result) move to Applied, and keep the link to that application."""
+    editor or the tailoring result) move to Applied, and keep the link to that application.
+    Once per application: an offer already moved for that application, or whose stage the
+    user set by hand, is left where it is. Interview, Offer and Rejected are never touched."""
     with db.LOCK:
         rows = conn.execute(
             "SELECT o.id, o.stage, o.stage_dates, a.id AS app_id FROM job_offers o JOIN applications a "
@@ -597,8 +694,12 @@ def sync_applied(conn: sqlite3.Connection, profile_id: str) -> int:
         for row in rows:
             if row["id"] in done:
                 continue
+            dates = _load(row["stage_dates"], {})
+            dates = dates if isinstance(dates, dict) else {}
+            if row["app_id"] in (dates.get(MANUAL_KEY), dates.get(SYNCED_KEY)):
+                continue
             done.add(row["id"])
-            _set_stage_row(conn, profile_id, row, "applied")
+            _set_stage_row(conn, profile_id, row, "applied", synced_application=row["app_id"])
             conn.execute(
                 "UPDATE job_offers SET application_id = ? WHERE id = ? AND profile_id = ?", (row["app_id"], row["id"], profile_id)
             )
@@ -663,12 +764,18 @@ def export_data(conn: sqlite3.Connection, profile_id: str) -> Dict[str, Any]:
 def import_data(conn: sqlite3.Connection, profile_id: str, value: Any) -> Dict[str, int]:
     """Add the archive's offers (the same offer already here is skipped) and, when this profile
     has no targets yet, take the archive's targets."""
-    result = {"offers_added": 0, "offers_skipped": 0, "targets_taken": 0}
+    result = {"offers_added": 0, "offers_skipped": 0, "targets_taken": 0, "offers_over_cap": 0}
     if not isinstance(value, dict):
+        del result["offers_over_cap"]
         return result
     items = value.get("offers")
+    items = items if isinstance(items, list) else []
+    if len(items) > MAX_IMPORT_OFFERS:
+        result["offers_over_cap"] = len(items) - MAX_IMPORT_OFFERS
+        result["offers_skipped"] += len(items) - MAX_IMPORT_OFFERS
+        items = items[:MAX_IMPORT_OFFERS]
     offers = []
-    for item in items if isinstance(items, list) else []:
+    for item in items:
         if not isinstance(item, dict) or not isinstance(item.get("description"), str):
             result["offers_skipped"] += 1
             continue
@@ -693,7 +800,7 @@ def import_data(conn: sqlite3.Connection, profile_id: str, value: Any) -> Dict[s
         added = add_offers(conn, profile_id, [o for o, _ in chunk], "import")
         result["offers_added"] += len(added["added"])
         result["offers_skipped"] += added["duplicates"] + (len(chunk) - len(added["added"]) - added["duplicates"])
-        _restore_ai(conn, profile_id, added["added"], [i for _, i in chunk])
+        _restore_ai(conn, profile_id, added["added"], [chunk[i][1] for i in added["added_from"]])
     targets = value.get("targets")
     if not scoring.has_targets(settings(conn, profile_id)["targets"]) and isinstance(targets, dict):
         try:
@@ -704,6 +811,8 @@ def import_data(conn: sqlite3.Connection, profile_id: str, value: Any) -> Dict[s
             _write_settings(conn, profile_id, targets=clean)
             rescore_all(conn, profile_id)
             result["targets_taken"] = 1
+    if not result["offers_over_cap"]:
+        del result["offers_over_cap"]  # only said when the cap was reached
     return result
 
 
@@ -741,6 +850,7 @@ def import_members(
     """Read the archive's spotter/ files (already size-checked) and add what they hold."""
     warnings: List[Dict[str, str]] = []
     offers: List[Any] = []
+    total = 0
     targets: Any = None
     for name, data in items:
         try:
@@ -750,29 +860,26 @@ def import_members(
         if name.endswith("/targets.json") and isinstance(value, dict):
             targets = value.get("targets")
         elif isinstance(value, dict) and isinstance(value.get("offers"), list):
-            offers.extend(value["offers"])
+            offers.extend(value["offers"][: max(0, MAX_IMPORT_OFFERS - len(offers))])
+            total += len(value["offers"])
         else:
             warnings.append({"code": "bad_offers", "name": name})
-    return import_data(conn, profile_id, {"offers": offers, "targets": targets}), warnings
+    over = total - len(offers)  # past the cap: never read further
+    result = import_data(conn, profile_id, {"offers": offers, "targets": targets})
+    if over:
+        result["offers_over_cap"] = result.get("offers_over_cap", 0) + over
+        result["offers_skipped"] += over
+    if result.get("offers_over_cap"):
+        warnings.append({"code": "too_many_offers", "name": "spotter"})
+    return result, warnings
 
 
 def _restore_ai(conn: sqlite3.Connection, profile_id: str, added: List[Dict[str, Any]], items: List[Dict[str, Any]]) -> None:
-    """An imported offer keeps its AI score when the archive's is well formed."""
-    by_key = {}
-    for item in items:
-        fields = {k: item.get(k) for k in ("title", "company")}
-        try:
-            description, _ = job_ads.clean_text(item.get("description"))
-        except JobAdError:
-            continue
-        by_key[_source_key(fields, description)] = item
+    """An imported offer keeps its AI score when the archive's is well formed. ``items[i]`` is
+    the archive's entry of ``added[i]``."""
     with db.LOCK:
-        for offer in added:
-            row = conn.execute(
-                "SELECT source_key FROM job_offers WHERE id = ? AND profile_id = ?", (offer["id"], profile_id)
-            ).fetchone()
-            item = by_key.get(row["source_key"]) if row else None
-            if not item:
+        for offer, item in zip(added, items):
+            if not isinstance(item, dict):
                 continue
             score = item.get("ai_score")
             reasons = item.get("ai_reasons")

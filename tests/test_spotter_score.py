@@ -279,6 +279,77 @@ def test_read_ai_answer_keeps_good_items_and_says_the_rest():
     assert len(problems) == 4
 
 
+def test_read_ai_answer_refuses_a_score_that_is_not_a_whole_number():
+    results, problems = scoring.read_ai_answer(_answer(_item("o1", 80.6), _item("o2", 80.0)), ["o1", "o2"])
+    assert sorted(results) == ["o2"] and results["o2"]["score"] == 80
+    assert problems == ["scores[0].score: must be a whole number from 0 to 100"]
+
+
+# ---------- whole-word matching ----------
+
+
+def _reasons(fields, text, **lists):
+    return scoring.quick_score(dict(fields), text, targets(**lists), None)[1]
+
+
+def _keys(reasons):
+    return {r["key"] for r in reasons}
+
+
+def test_places_match_whole_words_only():
+    toulouse = {"title": "Sales Manager", "city": "Toulouse", "country": "France", "language": "en"}
+    assert "place_unwanted" not in _keys(_reasons(toulouse, "Based in Toulouse, near Mulhouse office.", places_unwanted=["US"]))
+    assert "place_unwanted" not in _keys(_reasons({"title": "Sales", "city": "Bukarest"}, "Office in Bukarest.", places_unwanted=["UK"]))
+    assert "place_unwanted" in _keys(_reasons({"title": "Sales", "city": "Austin", "country": "US"}, "Austin office.", places_unwanted=["US"]))
+    assert "place_unwanted" in _keys(_reasons({"title": "Sales", "city": "Austin"}, "Austin, United States.", places_unwanted=["US"]))
+    assert "place_wanted" in _keys(_reasons({"title": "Sales", "city": "Leeds"}, "Leeds, Royaume-Uni.", places_wanted=["UK"]))
+    assert "place_wanted" in _keys(_reasons({"title": "Sales"}, "A role in the États-Unis.", places_wanted=["usa"]))
+    # "us" in English text is not the country
+    assert "place_unwanted" not in _keys(_reasons({"title": "Sales"}, "Join us in Lyon.", places_unwanted=["US"]))
+
+
+def test_keywords_match_whole_words_and_in_order():
+    js = _reasons({"title": "Developer"}, "We use JavaScript and TypeScript.", wanted=["Java"], unwanted=["Script"])
+    assert "wanted" not in _keys(js) and "unwanted" not in _keys(js)
+    assert "wanted" in _keys(_reasons({"title": "Developer"}, "We use Java daily.", wanted=["Java"]))
+    order = _reasons({"title": "Analyst"}, "Manager of the sales team; key accounts elsewhere.", wanted=["key account manager"])
+    assert "wanted" not in _keys(order)
+    assert "wanted" in _keys(_reasons({"title": "Analyst"}, "You are a Key Account Manager.", wanted=["key account managers"]))
+
+
+def test_short_targets_it_and_go_can_match():
+    it = _reasons({"title": "Support"}, "Our IT team runs the network.", wanted=["IT"])
+    assert "wanted" in _keys(it)
+    assert "wanted" not in _keys(_reasons({"title": "Support"}, "It is a great place to work.", wanted=["IT"]))
+    assert "wanted" in _keys(_reasons({"title": "Backend"}, "Services written in Go and Rust.", wanted=["Go"]))
+
+
+def test_every_reason_shown_has_a_whole_word_occurrence():
+    import re
+
+    from tailored.spotter_text import fold
+
+    texts = [
+        ({"title": "Export Sales Manager", "city": "Toulouse", "country": "France"}, SALES_TEXT + " Toulouse, Mulhouse."),
+        ({"title": "Data Analyst", "city": "Bukarest", "country": "Romania"}, "JavaScript dashboards for the managers of Bukarest."),
+        (COOK_OFFER, COOK_TEXT),
+    ]
+    lists = dict(
+        titles=["sales manager", "analyst", "manage"], wanted=["Java", "Salesforce", "negotiation", "kitchen"],
+        unwanted=["week-end", "script"], places_wanted=["UK", "Lyon", "US"], places_unwanted=["US", "ouse", "rest"],
+    )
+    for fields, text in texts:
+        haystack = fold(" ".join(str(v) for v in fields.values()) + " " + text)
+        for reason in _reasons(fields, text, **lists):
+            values = reason.get("values") or ([reason["value"]] if reason.get("value") and reason["key"] not in ("wording", "language_ok", "language_other") else [])
+            for value in values:
+                for word in re.findall(r"[a-z0-9]+", fold(value)):
+                    stem = scoring.stem(word)
+                    assert re.search(r"(?<![a-z0-9])%s[a-z0-9]*(?![a-z0-9])" % re.escape(stem), haystack), (reason, word)
+                    if reason["key"] in ("place_wanted", "place_unwanted"):
+                        assert re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(word), haystack), (reason, word)
+
+
 def test_read_ai_answer_trims_and_caps_text():
     long = "word " * 100
     results, _ = scoring.read_ai_answer(_answer(_item("o1", strengths=[long, "  a  ", ""], advice=long)), ["o1"])

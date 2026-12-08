@@ -340,6 +340,63 @@ def test_an_application_sent_in_analytics_moves_the_offer_to_applied(conn, pid):
     assert job_spotter.list_offers(conn, pid)[0]["stage"] == "interview"
 
 
+def test_a_stage_set_by_hand_after_the_sync_stays(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])
+    draft = applications.record_tailoring(conn, pid, ad, _resume(conn, pid))
+    applications.set_status(conn, pid, draft["id"], "sent")
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "applied"
+    job_spotter.set_stage(conn, pid, offer["id"], "shortlisted")  # the user moves it back
+    for _ in range(3):
+        assert job_spotter.list_offers(conn, pid)[0]["stage"] == "shortlisted"
+    # a later stage is never pulled back to Applied either
+    for stage in ("interview", "offer", "rejected"):
+        job_spotter.set_stage(conn, pid, offer["id"], stage)
+        assert job_spotter.list_offers(conn, pid)[0]["stage"] == stage
+
+
+def test_a_shortlisted_offer_still_moves_when_its_application_is_sent_later(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    job_spotter.set_stage(conn, pid, offer["id"], "shortlisted")  # by hand, before any application
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])
+    draft = applications.record_tailoring(conn, pid, ad, _resume(conn, pid))
+    applications.set_status(conn, pid, draft["id"], "sent")
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "applied"
+
+
+# ---------- the same offer twice ----------
+
+_INTRO = ("Nordvik Pumps is a family-owned maker of industrial pumps founded in 1962. " * 9)[:600]
+
+
+def test_the_same_offer_with_other_spacing_is_one_offer_and_is_named(conn, pid):
+    first = job_spotter.add_text(conn, pid, EN_OFFER)
+    again = job_spotter.add_text(conn, pid, EN_OFFER.replace("family-owned maker", "family-owned  maker").replace("\n\n", "\n\n\n"))
+    assert len(first["added"]) == 1 and again["added"] == [] and again["duplicates"] == 1
+    assert again["duplicate_titles"] == ["Field Service Engineer · Nordvik Pumps"]
+
+
+def test_the_same_title_and_company_in_another_city_is_another_offer(conn, pid):
+    lyon = "Job title: Sales Manager\nCompany: Nordvik Pumps\nLocation: Lyon, France\n\n%s\nBased in our Lyon office." % _INTRO
+    oslo = "Job title: Sales Manager\nCompany: Nordvik Pumps\nLocation: Oslo, Norway\n\n%s\nBased in our Oslo office." % _INTRO
+    assert len(job_spotter.add_text(conn, pid, lyon)["added"]) == 1
+    second = job_spotter.add_text(conn, pid, oslo)
+    assert len(second["added"]) == 1 and second["duplicates"] == 0
+    # a difference after the first 500 characters is enough
+    late = lyon.replace("Based in our Lyon office.", "Based in our Lyon office, two days at home.")
+    assert len(job_spotter.add_text(conn, pid, late)["added"]) == 1
+
+
+def test_import_is_capped_with_one_warning(conn, pid, monkeypatch):
+    monkeypatch.setattr(job_spotter, "MAX_IMPORT_OFFERS", 30)
+    items = [{"description": "Job title: Clerk %d\nCompany: Firm\n\nA plain offer text number %d." % (i, i)} for i in range(45)]
+    members = [("spotter/offers-001.json", json.dumps({"offers": items[:25]}).encode()),
+               ("spotter/offers-002.json", json.dumps({"offers": items[25:]}).encode())]
+    result, warnings = job_spotter.import_members(conn, pid, members)
+    assert result["offers_added"] == 30 and result["offers_over_cap"] == 15 and result["offers_skipped"] == 15
+    assert warnings == [{"code": "too_many_offers", "name": "spotter"}]
+
+
 def test_deleting_an_application_unlinks_the_offer(conn, pid):
     offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
     app = applications.create(conn, pid, company="Nordvik Pumps")
@@ -482,6 +539,125 @@ def test_an_archive_without_offers_has_no_spotter_files_and_a_bad_one_is_said(co
 
 
 # ---------- speed ----------
+
+
+_WORDS = (
+    "pumps distributors negotiation forecasting salesforce dashboards logistics warehouse customers "
+    "accounts export europe training reporting budget suppliers contracts quality engineering service "
+    "transport planning retail promotions analytics marketing finance procurement onboarding growth"
+).split()
+_TITLES = ["Export Sales Manager", "Key Account Manager", "Data Analyst", "Business Developer", "Buyer",
+           "Area Sales Manager", "Customer Success Manager", "Logistics Planner", "Controller", "Field Engineer"]
+_PLACES = [("Lyon", "France"), ("Oslo", "Norway"), ("Geneva", "Switzerland"), ("Madrid", "Spain"), ("Austin", "US")]
+
+
+def _realistic(i):
+    import random
+
+    rng = random.Random(i)
+    title = "%s %d" % (_TITLES[i % len(_TITLES)], i)
+    city, country = _PLACES[i % len(_PLACES)]
+    body = " ".join(rng.choice(_WORDS) for _ in range(450))  # about 3,500 characters
+    return {"text": "Job title: %s\nCompany: Firm %d\nLocation: %s, %s\n\n%s" % (title, i % 80, city, country, body)}
+
+
+def _fill(conn, pid, n=2000):
+    offers = [_realistic(i) for i in range(n)]
+    for start in range(0, n, job_spotter.MAX_BATCH):
+        job_spotter.add_offers(conn, pid, offers[start:start + job_spotter.MAX_BATCH], "paste")
+
+
+class _HoldTimer:
+    """Stands in for db.LOCK and records how long each outermost hold lasted."""
+
+    def __init__(self, lock):
+        self.lock = lock
+        self.depth = 0
+        self.started = 0.0
+        self.holds = []
+
+    def __enter__(self):
+        self.lock.acquire()
+        self.depth += 1
+        if self.depth == 1:
+            self.started = time.perf_counter()
+        return self
+
+    def __exit__(self, *exc):
+        self.depth -= 1
+        if self.depth == 0:
+            self.holds.append(time.perf_counter() - self.started)
+        self.lock.release()
+        return False
+
+    def acquire(self, *args, **kwargs):
+        return self.__enter__()
+
+    def release(self):
+        self.__exit__()
+
+
+def test_two_thousand_realistic_offers_with_sixty_preferences_list_quickly(conn, pid):
+    _fill(conn, pid)
+    job_spotter.set_targets(conn, pid, {"titles": ["sales manager"], "wanted": ["negotiation", "Salesforce"],
+                                        "places_unwanted": ["US"]}, _resume(conn, pid))
+    ids = [o["id"] for o in job_spotter.list_offers(conn, pid)]
+    for n, offer_id in enumerate(ids[:60]):
+        job_spotter.set_preference(conn, pid, offer_id, "liked" if n % 3 else "disliked")
+    job_spotter.list_offers(conn, pid)  # warm
+    times = []
+    for _ in range(3):
+        started = time.perf_counter()
+        listed = job_spotter.list_offers(conn, pid)
+        times.append(time.perf_counter() - started)
+    assert len(listed) == 2000
+    assert any(o["adjustment"] for o in listed)
+    print("list of 2,000 with 60 preferences: %.0f ms" % (min(times) * 1000))
+    assert min(times) < 0.6, times  # 150 ms targeted on the owner's Mac; generous here
+
+
+def test_rescore_of_two_thousand_never_holds_the_lock_long(conn, pid, monkeypatch):
+    _fill(conn, pid)
+    resume_id = _resume(conn, pid)
+    job_spotter.set_targets(conn, pid, {"titles": ["analyst"]}, resume_id, rescore=False)
+    timer = _HoldTimer(db.LOCK)
+    monkeypatch.setattr(db, "LOCK", timer)
+    started = time.perf_counter()
+    done = job_spotter.rescore_all(conn, pid, generation=job_spotter.current_rescore(pid))
+    total = time.perf_counter() - started
+    monkeypatch.undo()
+    assert done == 2000
+    print("rescore of 2,000: %.2f s in all, longest lock hold %.0f ms" % (total, max(timer.holds) * 1000))
+    assert max(timer.holds) < 0.1, max(timer.holds)
+    assert total < 8.0, total
+    listed = job_spotter.list_offers(conn, pid)
+    assert all(o["quick_score"] is not None for o in listed)
+
+
+def test_a_rescore_stops_when_targets_are_saved_again(conn, pid):
+    _fill(conn, pid, 300)
+    generation = job_spotter.new_rescore(pid)
+    seen = []
+
+    def report(stage, progress):
+        seen.append(progress)
+        if len(seen) == 1:
+            job_spotter.new_rescore(pid)  # the user saved other targets meanwhile
+
+    done = job_spotter.rescore_all(conn, pid, report=report, generation=generation)
+    assert done == job_spotter.RESCORE_CHUNK
+
+
+def test_list_comes_in_pages_that_fit_together(conn, pid):
+    _fill(conn, pid, job_spotter.PAGE_SIZE + 20)
+    first = job_spotter.list_page(conn, pid, 0)
+    second = job_spotter.list_page(conn, pid, 1)
+    assert first["total"] == job_spotter.PAGE_SIZE + 20 and first["pages"] == 2
+    assert len(first["offers"]) == job_spotter.PAGE_SIZE and len(second["offers"]) == 20
+    whole = [o["id"] for o in job_spotter.list_offers(conn, pid)]
+    assert [o["id"] for o in first["offers"] + second["offers"]] == whole
+    with pytest.raises(SpotterError):
+        job_spotter.list_page(conn, pid, -1)
 
 
 def test_two_thousand_offers_list_and_rescore_quickly(conn, pid):
