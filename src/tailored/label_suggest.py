@@ -145,7 +145,7 @@ def _place(
         return None
     field16 = labels_model.u16(texts[path])
     wanted16 = labels_model.u16(wanted)
-    shown = labels_model.visible_positions(field16)
+    shown = labels_model.shown_positions(path, field16)
     busy = taken.get(path, [])
     at = field16.find(wanted16)
     while at >= 0:

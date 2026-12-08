@@ -294,3 +294,14 @@ def test_labelled_texts_are_what_the_page_shows():
     doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 5, "end": 22, "text": b["text"][5:22]}]
     assert content.validate(doc) == []
     assert labels.labelled_texts(doc) == [("g", "sales by 30 %")]
+
+
+def test_only_rich_fields_treat_markers_as_formatting():
+    assert labels.is_rich("sections.s2.entries.e2.bullets.b1.text")
+    assert labels.is_rich("sections.s1.entries.e1.text")
+    assert labels.is_rich("paragraphs.p1.text")
+    assert not labels.is_rich("sections.s4.entries.e8.tags.0")
+    assert not labels.is_rich("sections.s2.entries.e2.title")
+    # a plain field shows its stars, so a label may start on one
+    assert labels.shown_positions("sections.s4.entries.e8.tags.0", "**C**") == [0, 1, 2, 3, 4]
+    assert labels.shown_positions("paragraphs.p1.text", "**C**") == [2]

@@ -247,6 +247,20 @@ def visible_positions(text16: str) -> List[int]:
     return out
 
 
+_RICH = re.compile(r"(?:\.entries\.[^.]+\.text|\.bullets\.[^.]+\.text|^paragraphs\.[^.]+\.text)\Z")
+
+
+def is_rich(path: str) -> bool:
+    """Whether the field's markers are drawn as formatting (entry text, bullets, a letter's
+    paragraphs); every other field shows its stored text as it is."""
+    return bool(_RICH.search(path))
+
+
+def shown_positions(path: str, text16: str) -> List[int]:
+    """The offsets of the characters the page shows for the field at ``path``."""
+    return visible_positions(text16) if is_rich(path) else list(range(len(text16)))
+
+
 def visible_text(text: str) -> str:
     t = u16(text)
     return from_u16("".join(t[i] for i in visible_positions(t))) or ""
@@ -328,7 +342,7 @@ def check(add: Any, value: Any, content: Dict[str, Any], kind: str) -> None:
             continue
         shown = shown_cache.get(path)
         if shown is None:
-            shown = shown_cache[path] = visible_positions(field16)
+            shown = shown_cache[path] = shown_positions(path, field16)
         if snap(field16, start, end, shown) != (start, end):
             add(here, "must not start or end inside a formatting marker, and must cover shown text")
             continue
@@ -421,7 +435,7 @@ def _repair_one(label: Any, texts: Dict[str, str], kind: str, notes: Any) -> Opt
             return None
         start, end = at, at + len(text16)
         notes.add("relabelled")
-    snapped = snap(field16, start, end)
+    snapped = snap(field16, start, end, shown_positions(path, field16))
     if snapped is None:
         return None
     start, end = snapped
@@ -456,7 +470,7 @@ def labelled_texts(content: Dict[str, Any], kind: str = "resume") -> List[Tuple[
         field16 = u16(texts[label["path"]])
         shown = shown_cache.get(label["path"])
         if shown is None:
-            shown = shown_cache[label["path"]] = visible_positions(field16)
+            shown = shown_cache[label["path"]] = shown_positions(label["path"], field16)
         words = from_u16("".join(field16[p] for p in shown if start <= p < end)) or ""
         words = " ".join(words.split())
         if words:
