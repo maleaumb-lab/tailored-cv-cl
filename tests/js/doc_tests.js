@@ -807,6 +807,23 @@ for (const { key } of templates.list()) {
     document.getElementById('stage').textContent = '';
   });
 
+  test(`layout ${key}: a tall list of tags near a page end breaks between two rows`, () => {
+    const content = copy(sample);
+    const base = { visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', bullets: [] };
+    const tags = Array.from({ length: 20 }, (_, i) => `Invented skill number ${i + 1} with several words`);
+    content.sections = [{ id: 'sk', type: 'skills', title: 'Skills', visible: true, entries: [{ ...base, id: 'k1', title: 'Soft skills', tags }] }];
+    const sheet = placeNearPageEnd(content, key, 'sk', 45);
+    const pageH = 297 * (96 / 25.4);
+    const top = sheet.getBoundingClientRect().top;
+    const list = sheet.querySelector('[data-id="k1"] .doc-tags');
+    assert(list.classList.contains('doc-cut'), `${key}: the list is cut between two rows`);
+    const title = sheet.querySelector('[data-path="sections.sk.title"]');
+    assertEqual(Math.floor((title.getBoundingClientRect().top - top) / pageH), 0, `${key}: the section title stays on page 1`);
+    const seen = checkLinesInPages(list, sheet, key);
+    assert(seen.has(0) && seen.has(1), `${key}: the tags run from page 1 to page 2 (${Array.from(seen)})`);
+    document.getElementById('stage').textContent = '';
+  });
+
   test(`layout ${key}: a block that would leave little room is moved whole, not cut`, () => {
     const content = copy(sample);
     const base = { visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', tags: [], bullets: [] };

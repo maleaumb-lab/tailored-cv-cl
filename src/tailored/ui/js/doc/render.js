@@ -457,8 +457,9 @@ function pagesFilled(bottom, stride, usable) {
 }
 
 // A tall unit near a page end is not moved whole when that would leave much of the page
-// empty: it breaks between two lines of its paragraph (.doc-entry-text) instead, keeping at
-// least MIN_LINES lines on each side (the heading and section title stay with the first ones).
+// empty: it breaks between two lines of its paragraph (.doc-entry-text) or two rows of its
+// tags (.doc-tags) instead, keeping at least MIN_LINES lines on each side (the heading and
+// section title stay with the first ones).
 const FLOW_MIN_HEIGHT_MM = 30; // shorter units are always moved whole
 const FLOW_MIN_ROOM_MM = 25; // moving the unit would leave at least this much empty
 const MIN_LINES = 2; // the print rule (orphans and widows, doc.css) says the same
@@ -482,7 +483,7 @@ function lineBoxes(el, origin, scale) {
 // Where a unit that crosses the end of the page (`limit`) may break: the paragraph and the
 // first line that goes to the next page, or null when it must move whole.
 function findCut(unit, limit, shift, origin, scale) {
-  for (const el of unit.querySelectorAll('.doc-entry-text')) {
+  for (const el of unit.querySelectorAll('.doc-entry-text, .doc-tags')) {
     const lines = lineBoxes(el, origin, scale).map(([a, b]) => [a + shift, b + shift]);
     const over = lines.findIndex(([, bottom]) => bottom > limit);
     if (over < 0) continue; // this paragraph ends on the page

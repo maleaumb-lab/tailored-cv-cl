@@ -84,13 +84,15 @@
 }
 
 /* A tall unit that render.layoutPages() lets break between two lines of its paragraph rather
-   than leave much of a page empty: it may break in print, at least two lines on each side. */
+   than leave much of a page empty (or two rows of its tags): it may break in print, at least
+   two lines on each side. */
 .doc-keep.doc-flowing {
   break-inside: auto;
   page-break-inside: auto;
 }
 
-.doc-entry-text {
+.doc-entry-text,
+.doc-tags {
   orphans: 2;
   widows: 2;
 }
