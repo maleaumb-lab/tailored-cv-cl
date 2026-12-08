@@ -1428,4 +1428,3 @@
     min-height: calc(var(--doc-print-pages, 1) * (var(--doc-paper-height, 297mm) - 24.5mm));
   }
 }
-
