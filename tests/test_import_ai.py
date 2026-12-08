@@ -534,3 +534,24 @@ def test_untitled_docx_keeps_page_headers_beyond_the_top_fallback(kind):
     assert "Hauptstraße" not in payload["lines"]
     assert "Kerkstraat" not in payload["lines"]
     assert "Did things for 15000 customers" in payload["lines"]
+
+
+@pytest.mark.parametrize("zone", [False, True])
+@pytest.mark.parametrize("line, postcode", [
+    ("1971 AB IJmuiden", "1971 AB"),
+    ("2042 AB Zandvoort", "2042 AB"),
+    ("1941 AB Beverwijk", "1941 AB"),
+    ("2061 AB Bloemendaal", "2061 AB"),
+    ("1901 AB Castricum", "1901 AB"),
+    ("Office: 2042 AB Zandvoort", "2042 AB"),
+    ("2042 PR Zandvoort", "2042 PR"),
+    ("1921 AB Akersloot", "1921 AB"),
+    ("1976 AB IJmuiden", "1976 AB"),
+    ("2071 AB Santpoort-Noord", "2071 AB"),
+    ("2511 AB 's-Gravenhage", "2511 AB"),
+    ("2018 IT Strategy", None),
+    ("Since 2019 AB Testing at Acme", None),
+])
+def test_dutch_address_postcodes_survive_year_disambiguation(line, postcode, zone):
+    _, spans = A.address_pieces(line, zone)
+    assert [line[a:b] for a, b in spans] == ([postcode] if postcode else [])

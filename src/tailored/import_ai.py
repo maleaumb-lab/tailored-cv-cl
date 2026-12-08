@@ -235,18 +235,26 @@ _DOMAIN_ANY = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9][A-Za-z0-9-]+\.)+%s(?![\w@
 # two letters first and keep the common prose phrase "AB Testing" out of that branch.
 _POSTCODE = re.compile(
     r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?"
-    r"(?:\d{5}-\d{4}|(?P<dutch>\d{4} ?(?!AB\s+(?i:testing)\b)[A-Z]{2})(?=\s+[A-ZÀ-Ý]|\s*$)"
+    r"(?:\d{5}-\d{4}|(?P<dutch>\d{4} ?(?!AB\s+(?i:testing)\b)[A-Z]{2})(?=\s+(?:[A-ZÀ-Ý]|['’]s-)|\s*$)"
     r"|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
-_DUTCH_PROSE_CODES = frozenset("AG AI BI BV EU FC HR IT NL PR QA SA UK US".split())
+_DUTCH_PROSE_CODES = frozenset("AG AI BI BV EU FC HR IT NL QA SA UK US".split())
 _DUTCH_TOWNS = frozenset({
     "alkmaar", "almere", "amersfoort", "amsterdam", "apeldoorn", "arnhem", "assen", "breda",
     "delft", "den bosch", "den haag", "deventer", "dordrecht", "eindhoven", "enschede", "gouda",
     "groningen", "haarlem", "heerlen", "hilversum", "leeuwarden", "leiden", "lelystad", "maastricht",
     "middelburg", "nijmegen", "rotterdam", "sittard", "the hague", "tilburg", "utrecht", "venlo",
     "zaandam", "zoetermeer", "zwolle",
+    # Towns in the 19xx and 20xx postcode districts of Noord-Holland.
+    "akersloot", "bentveld", "beverwijk", "bloemendaal", "castricum", "driehuis", "driehuis nh",
+    "egmond", "egmond aan den hoef", "egmond aan zee", "egmond-binnen", "haarlemmerliede", "heemskerk",
+    "heemstede", "ijmuiden", "limmen", "overveen", "santpoort", "santpoort-noord", "santpoort-zuid",
+    "spaarndam", "spaarndam-west", "uitgeest", "velsen", "velsen-noord", "velsen-zuid", "velserbroek",
+    "wijk aan zee", "zandvoort",
 })
-_PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
+_PLACE_WORD = re.compile(
+    r"^(?:['’]s-)?(?:(?:IJ|[A-ZÀ-Ý])[a-zà-ÿ'’]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*"
+    r"|de|du|des|la|le|les|sur|en|am|im|upon|on|aan|den)$")
 _CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
 _US_STATES = set(
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK "
