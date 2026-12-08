@@ -159,6 +159,10 @@ ERROR_CODES = (
 )
 
 
+# The AI tasks ai_prepare accepts with a payload from the page (label_notes is withheld there).
+PAGE_AI_TASKS = ("ping", "label_notes")
+
+
 class ApiError(Exception):
     def __init__(self, code: str, message: str = "", data: Any = None) -> None:
         super().__init__(message or code)
@@ -621,8 +625,11 @@ class Api:
     def ai_prepare(self, task: Any, payload: Any) -> Dict[str, Any]:
         if not isinstance(task, str) or task not in registry.TASKS:
             raise ApiError("bad_task", "Unknown AI task")
-        if task == label_suggest.TASK:  # only through labels_suggest_prepare (contacts withheld)
-            raise ApiError("bad_task", "Use labels_suggest_prepare for this task")
+        # Only these come from the page. Every other task has its own prepare endpoint that
+        # builds the request here with contact details withheld (tailoring_prepare,
+        # labels_suggest_prepare, spotter_ai_prepare, import_ai_prepare).
+        if task not in PAGE_AI_TASKS:
+            raise ApiError("bad_task", "This request is prepared by its own feature")
         if not isinstance(payload, dict):
             raise ApiError("bad_payload", "The request data must be an object")
         clean = None

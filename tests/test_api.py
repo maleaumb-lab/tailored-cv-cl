@@ -8,7 +8,7 @@ import pytest
 import tailored
 from tailored import api as api_module
 from tailored import settings
-from tailored.ai import claude_code, proposals
+from tailored.ai import claude_code, proposals, registry
 from tailored.ai.claude_code import ClaudeError
 from tailored.api import Api
 
@@ -298,6 +298,19 @@ def test_ai_prepare_refuses_unknown_task_and_bad_payload(api):
     ok(api.ai_set_mode("copy_paste"))
     assert err(api.ai_prepare("nope", {}))["code"] == "bad_task"
     assert err(api.ai_prepare("ping", "text"))["code"] == "bad_payload"
+
+
+def test_ai_prepare_refuses_tasks_built_server_side(api):
+    """Only ping and label_notes may come from the page: every other task has its own
+    prepare endpoint that withholds contact details first."""
+    open_new(api, "Alex Martin")
+    ok(api.ai_set_mode("copy_paste"))
+    others = sorted(set(registry.TASKS) - {"ping", "label_notes"})
+    assert "tailor_resume" in others and "score_offers" in others
+    for task in others:
+        payload = {"job_ad": "Write to alex.martin@example.com", "resume": "{}"}
+        assert err(api.ai_prepare(task, payload))["code"] == "bad_task", task
+    ok(api.ai_prepare("ping", {"language": "en"}))
 
 
 def test_copy_paste_round_trip(api, conn):
