@@ -981,3 +981,46 @@ def test_refresh_rejects_launcher_that_exits_without_running_checks(launch, tmp_
     runtime = make_runtime(tmp_path)
     (runtime / "current/bootstrap/launch.py").write_text("raise SystemExit(0)\n")
     assert not launch.refresh_launcher(runtime)
+
+
+def test_db_user_version_reads_a_path_with_url_characters(launch, tmp_path):
+    import sqlite3
+
+    data = tmp_path / "odd #1 50% ?folder"
+    runtime = data / "runtime"
+    runtime.mkdir(parents=True)
+    db = sqlite3.connect(str(data / "app.db"))
+    db.execute("PRAGMA user_version = 7")
+    db.close()
+    assert launch.db_user_version(runtime) == 7
+    assert sorted(p.name for p in data.iterdir()) == ["app.db", "runtime"], "nothing created beside it"
+
+
+def test_a_watch_already_handled_by_another_launcher_is_not_rolled_back_twice(launch, tmp_path, monkeypatch):
+    import contextlib
+    import json
+
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launch.os, "execve", lambda *args: None)
+    launch.main([])
+    _set_watch_state(runtime, "failed")
+    stale = _watch(runtime)
+    real_lock, real_read = launch.update_lock, launch.read_watch
+
+    @contextlib.contextmanager
+    def lock_after_other(rt):
+        # another launcher takes the lock first and rolls back while this one waits
+        monkeypatch.setattr(launch, "update_lock", real_lock)
+        monkeypatch.setattr(launch, "read_watch", real_read)
+        assert launch.check_watch(rt) is True
+        with real_lock(rt) as have:
+            yield have
+
+    monkeypatch.setattr(launch, "update_lock", lock_after_other)
+    monkeypatch.setattr(launch, "read_watch", lambda rt: stale)
+    assert launch.check_watch(runtime) is False
+    assert launch.installed_version(runtime / "current") == (0, 1, 0)
+    assert launch.installed_version(runtime / "previous") == (0, 2, 0)
+    assert json.dumps(stale)  # the stale copy was what this launcher read first

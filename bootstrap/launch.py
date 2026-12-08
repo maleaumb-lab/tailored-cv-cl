@@ -678,8 +678,10 @@ def db_user_version(runtime: Path) -> int:
         return 0
     try:
         import sqlite3
+        from urllib.request import pathname2url
 
-        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        # Escaped: a folder name may hold "#", "%" or "?".
+        conn = sqlite3.connect("file:%s?mode=ro" % pathname2url(str(path)), uri=True)
         try:
             return int(conn.execute("PRAGMA user_version").fetchone()[0])
         finally:
@@ -740,6 +742,10 @@ def check_watch(runtime: Path) -> bool:
         return False
     with update_lock(runtime) as have_lock:
         if not have_lock:
+            return False
+        # Read again under the lock: another launcher may have handled this watch meanwhile.
+        watch = read_watch(runtime)
+        if watch is None or watch.get("state") != "failed" or watch.get("tag") != _release_tag(current):
             return False
         if not previous.is_dir():
             log(runtime, "%s could not start and there is no previous version to go back to" % tag)
