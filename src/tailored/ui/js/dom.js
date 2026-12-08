@@ -43,6 +43,8 @@ const ICONS = {
   // Your Data (plus is shared with the editor above)
   download: ['M12 4.5V15', 'm7.5 10.5 4.5 4.5 4.5-4.5', 'M4.5 14.5v4a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4'],
   folder: ['M3.5 7.5v10a1 1 0 0 0 1 1h15a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1h-7.5l-2-2.5h-5.5a1 1 0 0 0-1 1z'],
+  // keyword labels
+  tag: ['M3.5 4.5v6.6l9 9 7.6-7.6-9-9H4.5a1 1 0 0 0-1 1z', 'M8 8.5h.01'],
 };
 
 export function icon(name) {

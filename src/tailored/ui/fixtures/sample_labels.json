@@ -1,0 +1,23 @@
+{
+  "about": "Demo keyword labels for the invented Camille Durand samples (browser mock and tests). Each label names its group by key and its words; start and end are found in the field.",
+  "groups": [
+    {"key": "results", "en": "Results", "fr": "Résultats", "color": "green"},
+    {"key": "leadership", "en": "Leadership", "fr": "Leadership", "color": "purple"},
+    {"key": "tools", "en": "Tools", "fr": "Outils", "color": "blue"}
+  ],
+  "resume": [
+    {"group": "results", "path": "sections.s2.entries.e2.bullets.b1.text", "text": "export revenue"},
+    {"group": "leadership", "path": "sections.s2.entries.e2.bullets.b2.text", "text": "Led a team of five account managers"},
+    {"group": "results", "path": "sections.s2.entries.e4.bullets.b11.text", "text": "Ranked first of twelve representatives"},
+    {"group": "tools", "path": "sections.s4.entries.e8.tags.0", "text": "Salesforce"},
+    {"group": "tools", "path": "sections.s4.entries.e8.tags.3", "text": "Power BI"}
+  ],
+  "letter_en": [
+    {"group": "results", "path": "paragraphs.p2.text", "text": "grew export revenue by **30 %**"},
+    {"group": "leadership", "path": "paragraphs.p2.text", "text": "three new distributor networks"}
+  ],
+  "letter_fr": [
+    {"group": "results", "path": "paragraphs.p2.text", "text": "augmenté le chiffre d'affaires export de **30\u00a0%**"},
+    {"group": "leadership", "path": "paragraphs.p2.text", "text": "trois nouveaux réseaux de distributeurs"}
+  ]
+}

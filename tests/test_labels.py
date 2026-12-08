@@ -305,3 +305,29 @@ def test_only_rich_fields_treat_markers_as_formatting():
     # a plain field shows its stars, so a label may start on one
     assert labels.shown_positions("sections.s4.entries.e8.tags.0", "**C**") == [0, 1, 2, 3, 4]
     assert labels.shown_positions("paragraphs.p1.text", "**C**") == [2]
+
+
+DEMO_PATH = Path(__file__).resolve().parents[1] / "src" / "tailored" / "ui" / "fixtures" / "sample_labels.json"
+
+
+def demo_labelled(value, items):
+    """The sample with the demo labels of fixtures/sample_labels.json (as the mock seeds it)."""
+    out = clone(value)
+    out["labels"] = []
+    for i, item in enumerate(items):
+        text = labels.field_texts(out, out["kind"])[item["path"]]
+        start = len(labels.u16(text[: text.index(item["text"])]))
+        out["labels"].append({"id": "d%d" % i, "group_id": item["group"], "path": item["path"],
+                              "start": start, "end": start + len(labels.u16(item["text"])), "text": item["text"]})
+    return out
+
+
+def test_the_demo_labels_of_the_samples_are_valid():
+    demo = json.loads(DEMO_PATH.read_text(encoding="utf-8"))
+    assert len(demo["groups"]) == 3
+    resume = demo_labelled(sample(), demo["resume"])
+    assert content.validate(resume) == [] and len(resume["labels"]) == 5
+    for lang in ("en", "fr"):
+        letter = json.loads((LETTER_PATH.parent / ("sample_letter_%s.json" % lang)).read_text(encoding="utf-8"))
+        labelled = demo_labelled(letter, demo["letter_%s" % lang])
+        assert letter_content.validate(labelled) == [] and len(labelled["labels"]) == 2

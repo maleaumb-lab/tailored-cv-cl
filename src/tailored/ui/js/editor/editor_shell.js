@@ -35,6 +35,8 @@ import { renderHistory } from './history_view.js';
 import { createEditorState } from './state.js';
 import { applicationTool } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 import { createPanelTabs, createTypographyPanel, typographyButton } from './typography_panel.js'; // Typography
+import * as labelRules from '../doc/labels.js'; // keyword labels
+import { createLabels } from './labels_panel.js'; // keyword labels
 
 const TOAST_MS = 3800;
 const SAVED_FLASH_MS = 2600;
@@ -181,7 +183,8 @@ export function createDocumentEditor(kind) {
         }
         let doc;
         try {
-          doc = await call('document_save', s.doc.id, snapshot.content, snapshot.template, null);
+          // Keyword labels: only those that hold are sent (a guard; the editor keeps them right).
+          doc = await call('document_save', s.doc.id, labelRules.clean(snapshot.content).content, snapshot.template, null);
         } catch (exc) {
           // The new document holds only the starter content: never left behind as an orphan.
           if (undoCreate) await undoCreate();
@@ -539,11 +542,15 @@ export function createDocumentEditor(kind) {
 
     // ---- Typography: fonts per part, a tab beside the structure tree, and the "Aa" button ----
     const typoPanel = createTypographyPanel({ state, page });
+    // ---- Keyword labels: a tab, the "Show labels" switch, the marks on the page ----
+    const labelsUi = createLabels({ state, page, scroller: stage, showToast, showText, setNotice });
+    cleanup.push(() => labelsUi.destroy());
     const panelTabs = createPanelTabs({
       box: panelBox,
       panels: [
         { key: 'structure', label: t('editor.panel.title'), element: panel.element },
         { key: 'typography', label: t('typography.tab'), element: typoPanel.element },
+        labelsUi.tab,
       ],
       selected: ui.panelTab,
       onSelect: (key) => { ui.panelTab = key; },
@@ -557,6 +564,7 @@ export function createDocumentEditor(kind) {
       panelTabs.show('typography', { focus: true });
     }));
     cleanup.push(() => typoPanel.destroy());
+    panelToggle.before(labelsUi.toggle);
 
     // ---- chrome that follows the state ----
     // Cheap: it runs on every keystroke (notices are drawn again only when asked).
@@ -865,6 +873,7 @@ export function createDocumentEditor(kind) {
     applyPanel();
     refreshChrome(false, true);
     page.render();
+    labelsUi.load(); // keyword labels: the profile's groups, then the marks if shown
     if (ui.zoom !== 'fit') page.setZoom(ui.zoom);
     if (s.mode === 'history') showHistory(true);
     fitTools();
