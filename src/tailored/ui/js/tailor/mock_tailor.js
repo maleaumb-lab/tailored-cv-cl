@@ -375,7 +375,12 @@ export function installTailorMock(api, env) {
     const checks = [];
     content.paragraphs.forEach((p, i) => {
       if (p.text.includes('SAP')) {
-        const sentence = p.text.split(/(?<=[.!?])\s+/).find((part) => part.includes('SAP')) || p.text;
+        const parts = p.text.split(/([.!?])\s+/);
+        const sentences = [];
+        for (let i = 0; i < parts.length; i += 2) {
+          sentences.push(parts[i] + (parts[i + 1] || ''));
+        }
+        const sentence = sentences.find((part) => part.includes('SAP')) || p.text;
         checks.push({ path: `paragraphs.${p.id}.text`, text: 'SAP', kind: 'name', snippet: sentence, where: '', paragraph: i + 1 });
       }
     });
