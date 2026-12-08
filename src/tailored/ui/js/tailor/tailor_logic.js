@@ -7,6 +7,12 @@ export const FILE_EXTENSIONS = ['.pdf', '.docx', '.txt', '.md'];
 export const AD_FIELDS = ['company', 'role', 'industry'];
 export const INPUT_FIELDS = ['emphasis', 'angle', 'notes'];
 export const CHECK_KINDS = ['number', 'year', 'name', 'fact', 'language', 'placeholder', 'moved_placeholder'];
+// Write a cover letter for a job ad (letter_tailoring.py): the choice, the letter's own fields,
+// and the kinds of facts to check only a letter has.
+export const CHOICES = ['resume', 'letter', 'both'];
+export const LENGTHS = { short: 180, standard: 280, long: 380 };
+export const LETTER_LIMITS = { hook: 300, voice: 2 };
+export const LETTER_CHECK_KINDS = ['from_ad', 'other_letter', 'copied', 'recipient', 'recipient_contact'];
 
 const length = (value) => Array.from(String(value || '')).length;
 
@@ -28,8 +34,13 @@ export function checkInputs(inputs) {
   for (const key of INPUT_FIELDS) {
     if (length(String((inputs && inputs[key]) || '').trim()) > LIMITS.input) errors[key] = 'tailor.angle.error_long';
   }
+  if (inputs && inputs.choice && inputs.choice !== 'resume' && length(oneLine(inputs.hook)) > LETTER_LIMITS.hook) {
+    errors.hook = 'tailor.letter.error_hook';
+  }
   return errors;
 }
+
+const oneLine = (value) => String(value || '').split(/\s+/).filter(Boolean).join(' ');
 
 // The résumé to start from: the most recent one in the ad's language, else the most recent.
 // `documents` come newest first (documents_list / tailor_choices).
@@ -80,7 +91,8 @@ export function summaryLines(stats) {
 // Which step a tailoring is at: the result once done, else the angle (the job is saved).
 export function stepOf(record) {
   if (!record) return 1;
-  return record.status === 'done' ? 3 : 2;
+  if (record.status === 'done') return 3;
+  return partsOf(record).retry ? 3 : 2; // "Both" with one part made: its result, and "Ask again"
 }
 
 // "about N characters": exact below 1,000, else to the nearest hundred.
@@ -117,12 +129,64 @@ export function adTitle(ad) {
   return parts.length ? parts.join(' · ') : ad.source_name || '';
 }
 
-// The typed fields worth keeping as they are sent (trimmed; empty ones left as '').
+// The typed fields worth keeping as they are sent (trimmed; empty ones left as ''). "Résumé"
+// sends exactly what it always did; "Cover letter" and "Both" add the letter's choices.
 export function cleanInputs(raw) {
   const out = { emphasis: '', angle: '', notes: '', topics: [] };
   for (const key of INPUT_FIELDS) out[key] = String((raw && raw[key]) || '').trim();
   out.topics = Array.isArray(raw && raw.topics) ? raw.topics.slice() : [];
+  const choice = CHOICES.includes(raw && raw.choice) ? raw.choice : 'resume';
+  if (choice === 'resume') return out;
+  out.choice = choice;
+  out.hook = oneLine(raw.hook);
+  out.length = LENGTHS[raw.length] ? raw.length : 'standard';
+  out.letter_language = ['en', 'fr'].includes(raw.letter_language) ? raw.letter_language : '';
+  out.base_letter_id = raw.base_letter_id || null;
+  out.voice_ids = Array.isArray(raw.voice_ids) ? raw.voice_ids.slice(0, LETTER_LIMITS.voice) : [];
   return out;
+}
+
+// The choice to start on: the one Python remembers for the profile (tailor_choices), else Both.
+export function startChoice(choices, wanted) {
+  if (CHOICES.includes(wanted)) return wanted;
+  const remembered = choices && choices.default_choice;
+  return CHOICES.includes(remembered) ? remembered : 'both';
+}
+
+// The voice examples after ticking (on) or unticking one: at most two, in the order ticked.
+export function toggleVoice(ids, id, on) {
+  const list = (Array.isArray(ids) ? ids : []).filter((x) => x !== id);
+  if (on) list.push(id);
+  return list.slice(-LETTER_LIMITS.voice);
+}
+
+// The label of the button that sends the request.
+export function goKey(choice) {
+  if (choice === 'letter') return 'tailor.angle.go_letter';
+  if (choice === 'both') return 'tailor.angle.go_both';
+  return 'tailor.angle.go';
+}
+
+// The letter's language by default: the ad's, else the starting résumé's, else English.
+export function letterLanguage(adLanguage, resumeLanguage) {
+  if (['en', 'fr'].includes(adLanguage)) return adLanguage;
+  return ['en', 'fr'].includes(resumeLanguage) ? resumeLanguage : 'en';
+}
+
+// What a tailoring made and what it still asks for: {resume, letter, retry} where each part is
+// 'done', 'pending', 'missing' or null (not asked for) and retry the part to ask again for.
+export function partsOf(record) {
+  const parts = (record && record.parts) || { resume: record && record.result_document_id ? 'done' : 'pending', letter: null };
+  const retry = record && record.status === 'failed'
+    ? ['resume', 'letter'].find((p) => parts[p] === 'pending' && ['resume', 'letter'].some((q) => parts[q] === 'done')) || null
+    : null;
+  return { resume: parts.resume || null, letter: parts.letter || null, retry };
+}
+
+// The facts to check of the letter a tailoring made.
+export function letterChecks(record) {
+  const letter = record && record.letter;
+  return letter && Array.isArray(letter.checks) ? letter.checks : [];
 }
 
 // The fields of step 1 that changed, for job_ad_update (nothing when nothing changed).

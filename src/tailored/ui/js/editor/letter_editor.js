@@ -17,6 +17,7 @@ import * as dialogs from './dialogs.js';
 import { createDocumentEditor } from './editor_shell.js';
 import { createLetterPanel } from './letter_panel.js';
 import { createPage } from './page.js';
+import { addTailoringNotice } from '../tailor/facts_notice.js'; // Write a cover letter for a job ad
 
 const editor = createDocumentEditor({
   kind: 'letter',
@@ -39,6 +40,10 @@ const editor = createDocumentEditor({
     'editor.save.left_behind': 'letter.save.left_behind',
   },
   newForm: newLetterForm,
+  // Write a cover letter for a job ad: a letter written for an ad opens with its facts to check
+  opened(s, view) {
+    addTailoringNotice(s, view.refreshNotices);
+  },
   build,
 });
 
@@ -88,6 +93,13 @@ function newLetterForm(ctx, onCreated) {
   }).catch(() => {});
 
   const button = h('button', { type: 'submit', class: 'btn btn-primary' }, icon('plus'), h('span', { text: t('letter.new.button') }));
+  // Write a cover letter for a job ad: the Tailor screen, on "Cover letter"
+  const forAd = h('button', { type: 'button', class: 'btn lt-new-for-ad' }, icon('spark'), h('span', { text: t('letter.new.for_job_ad') }));
+  forAd.addEventListener('click', () => {
+    const dialog = forAd.closest('.dialog');
+    if (dialog && dialog.closeWith) dialog.closeWith('cancel');
+    ctx.go('tailor', { choice: 'letter' });
+  });
   const form = h('form', { class: 'ed-new-form lt-new-form' },
     h('label', { class: 'edit-label', for: 'lt-new-title', text: t('editor.new.title_label') }),
     titleInput,
@@ -96,7 +108,7 @@ function newLetterForm(ctx, onCreated) {
     h('span', { class: 'edit-label', text: t('letter.new.start') }),
     startGroup,
     error,
-    h('div', { class: 'ed-new-actions' }, button));
+    h('div', { class: 'ed-new-actions' }, forAd, button));
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
     const title = titleInput.value.trim();

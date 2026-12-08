@@ -17,6 +17,7 @@ const KINDS = [
   'source_added', 'source_deleted',
   'job_ad_added', 'resume_tailored', // Tailor a résumé to a job ad
   'application_recorded', 'application_status', // Analytics
+  'letter_tailored', // Write a cover letter for a job ad
 ];
 const CATEGORIES = ['generic', 'specific', 'industry'];
 const STATUS_KEYS = ['draft', 'sent', 'reply', 'interview', 'offer', 'rejected']; // Analytics
@@ -489,7 +490,8 @@ function exportItem(item) {
 // ---------- tab 3: app log ----------
 
 function taskLabel(task) {
-  return task === 'ping' || task === 'label_notes' || task === 'tailor_resume' ? t(`ai.task.${task}`) : t('ai.task.other');
+  const known = ['ping', 'label_notes', 'tailor_resume', 'tailor_letter', 'tailor_both'];
+  return known.includes(task) ? t(`ai.task.${task}`) : t('ai.task.other');
 }
 
 function eventText(event) {
@@ -534,7 +536,8 @@ function eventText(event) {
         name: [d.company, d.role].filter(Boolean).join(' · ') || d.file || t('data.log.job_ad_unnamed'),
       });
     case 'resume_tailored':
-      return t('data.log.resume_tailored', { title: d.title || t('data.log.untitled') });
+    case 'letter_tailored': // Write a cover letter for a job ad
+      return t(`data.log.${event.kind}`, { title: d.title || t('data.log.untitled') });
     // Analytics
     case 'application_recorded':
     case 'application_status':

@@ -12,7 +12,7 @@
 const STATUSES = ['draft', 'sent', 'reply', 'interview', 'offer', 'rejected'];
 const FIELDS = ['company', 'role', 'industry', 'language', 'resume_document_id', 'letter_document_id', 'status', 'sent_on'];
 const ANSWERED = ['reply', 'interview', 'offer', 'rejected'];
-const DOC_KINDS = { document_created: 'created', resume_tailored: 'tailored', document_exported: 'exported' };
+const DOC_KINDS = { document_created: 'created', resume_tailored: 'tailored', document_exported: 'exported', letter_tailored: 'tailored' };
 const MAX_TEXT = 120;
 
 const INDUSTRIES = [

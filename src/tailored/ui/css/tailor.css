@@ -326,3 +326,33 @@
   .tailor-grid, .tailor-inputs { grid-template-columns: 1fr; }
   .tailor-steps { flex-direction: column; }
 }
+
+/* Write a cover letter for a job ad: the choice, the letter's fields, its part of the result. */
+.tailor-choice { align-self: flex-start; }
+.tailor-letter-box:empty { display: none; }
+.tailor-letter-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  min-width: 0;
+}
+.tailor-letter-legend { padding: 0 6px; font-weight: 600; color: var(--ink); }
+.tailor-letter.has-checks { border-left: 3px solid var(--gold); }
+.tailor-letter-head { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.tailor-letter-checks-title { margin-top: 14px; font-size: var(--fs-md); font-weight: 600; color: var(--ink); }
+.tailor-letter-pages { margin-top: 10px; }
+.tailor-letter-pages:empty { display: none; }
+.tailor-part-title { margin-top: 6px; font-size: var(--fs-md); font-weight: 600; color: var(--ink-2); }
+.tailor-next { justify-content: flex-start; }
+/* Where the letter is measured as it prints, out of sight. */
+.tailor-measure {
+  position: absolute;
+  top: 0;
+  left: -10000px;
+  visibility: hidden;
+  pointer-events: none;
+}
