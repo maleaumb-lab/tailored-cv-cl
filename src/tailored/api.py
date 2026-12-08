@@ -1039,18 +1039,6 @@ class Api:
         return {"added": added, "skipped": skipped}
 
     @_endpoint()
-    def notes_capture(self, text: Any, source: Any) -> Dict[str, bool]:
-        """Keep what the user typed in a hook, angle, notes or emphasis field (the inbox)."""
-        profile_id = self._profile_id()
-        block = notes.capture(profile_id, text, source)
-        if block is not None:
-            activity.log(
-                self._conn, profile_id, "notes_captured", None,
-                {"source": source, "characters": len(block["text"])},
-            )
-        return {"captured": block is not None}
-
-    @_endpoint()
     def notes_inbox(self) -> Dict[str, Any]:
         """The inbox, and the oldest of its notes that fit in one round of sorting."""
         blocks = notes.read_topic(self._profile_id(), notes.INBOX)["blocks"]
@@ -1445,10 +1433,6 @@ class Api:
         return tailoring.get(self._conn, self._profile_id(), tailoring_id)
 
     @_endpoint()
-    def tailorings_open(self) -> List[Dict[str, Any]]:
-        return tailoring.list_open(self._conn, self._profile_id())
-
-    @_endpoint()
     def tailoring_for_document(self, document_id: Any) -> Optional[Dict[str, Any]]:
         return tailoring.for_document(self._conn, self._profile_id(), document_id)
 
@@ -1722,11 +1706,6 @@ class Api:
             proposals.reject_pending(self._conn, profile_id, item.proposal_id)
         self._imports.drop(profile_id, item.id)
 
-    @_endpoint()
-    def imports_open(self) -> List[Dict[str, Any]]:
-        """The imports read but not yet saved or discarded (in this session)."""
-        return self._imports.pending(self._profile_id())
-
     del _import_errors  # a decorator for the methods above, not a method of the bridge
 
     # ---------- Keyword labels (label_groups.py, labels.py, label_suggest.py) ----------
@@ -1907,12 +1886,6 @@ class Api:
     @_spotter_errors
     def spotter_get(self, offer_id: Any) -> Dict[str, Any]:
         return job_spotter.get(self._conn, self._profile_id(), offer_id)
-
-    @_endpoint()
-    @_spotter_errors
-    def spotter_counts(self) -> Dict[str, int]:
-        """Offers by stage (for Analytics)."""
-        return job_spotter.counts_by_stage(self._conn, self._profile_id())
 
     @_endpoint()
     @_spotter_errors

@@ -317,7 +317,8 @@ export function installImportMock(api, env) {
     delete db.imports[id];
     return ok(null);
   };
-  api.imports_open = () => {
+  // For the JS tests only (the app has no such endpoint): the imports read but not saved.
+  api.test_pending_imports = () => {
     if (needProfile()) return needProfile();
     return ok(Object.values(db.imports).filter((i) => i.profile_id === db.active && i.ready)
       .map((i) => ({ id: i.id, file_name: i.file_name, kind: i.kind })));

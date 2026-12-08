@@ -557,10 +557,6 @@ export function installTailorMock(api, env) {
       const x = ownTailoring(id);
       return x ? ok(record(x)) : fail('not_found');
     },
-    tailorings_open() {
-      if (needProfile()) return needProfile();
-      return ok(db.tailorings.filter((x) => x.profile_id === db.active && x.status !== 'done').map(record));
-    },
     tailoring_for_document(documentId) {
       if (needProfile()) return needProfile();
       const x = db.tailorings.find((r) => r.profile_id === db.active && (r.result_document_id === documentId || r.letter_document_id === documentId));

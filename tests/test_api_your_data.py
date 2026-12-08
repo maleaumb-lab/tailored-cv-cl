@@ -30,6 +30,12 @@ def api(conn, monkeypatch):
     return instance
 
 
+def capture(api, text, source):
+    """What the tailoring flow does with the hook, angle, notes and emphasis fields: keep the
+    text in the inbox (notes.capture). True when kept."""
+    return notes.capture(api._active_id, text, source) is not None
+
+
 def ok(env):
     assert env["ok"] is True, env
     return env["data"]
@@ -62,7 +68,6 @@ def test_every_method_needs_an_open_profile(api):
         lambda: api.notes_prepare("x"),
         lambda: api.notes_from_answer("p"),
         lambda: api.notes_confirm([], "add_info"),
-        lambda: api.notes_capture("x", "hook"),
         lambda: api.notes_inbox(),
         lambda: api.notes_block_replace("skills", "b", "x"),
         lambda: api.notes_block_delete("skills", "b"),
@@ -169,12 +174,12 @@ def inbox_texts(api):
 
 def test_capture_inbox_and_sorting(api):
     open_new(api)
-    assert ok(api.notes_capture("I love building small tools.", "hook"))["captured"] is True
-    assert ok(api.notes_capture("I love building small tools.", "hook"))["captured"] is False
-    assert ok(api.notes_capture("  ", "notes"))["captured"] is False
-    ok(api.notes_capture("Remote work only.", "notes"))
-    assert err(api.notes_capture("x", "add_info"))["code"] == "bad_source"
-    assert err(api.notes_capture(None, "hook"))["code"] == "bad_request"
+    assert capture(api, "I love building small tools.", "hook") is True
+    assert capture(api, "I love building small tools.", "hook") is False
+    assert capture(api, "  ", "notes") is False
+    capture(api, "Remote work only.", "notes")
+    with pytest.raises(notes.NotesError):
+        capture(api, "x", "add_info")
     inbox, prepared = inbox_sort(api)
     assert inbox["count"] == 2 and inbox["more"] == 0
     assert inbox["text"] == "I love building small tools.\n\nRemote work only."
@@ -191,7 +196,6 @@ def test_capture_inbox_and_sorting(api):
         for b in ok(api.notes_topic(topic["key"]))["blocks"]:
             sources[b["text"]] = b["source"]
     assert sources == {"I love building small tools.": "hook", "Remote work only.": "notes"}
-    assert kinds(api).count("notes_captured") == 2
 
 
 def test_add_info_pieces_carry_no_origins(api):
@@ -201,7 +205,7 @@ def test_add_info_pieces_carry_no_origins(api):
 
 def test_inbox_prepare_uses_only_this_profiles_inbox(api):
     a = open_new(api, "A")
-    ok(api.notes_capture("A's hook.", "hook"))
+    capture(api, "A's hook.", "hook")
     a_ids = ok(api.notes_inbox())["ids"]
     open_new(api, "B")
     assert err(api.notes_prepare(None, False, a_ids))["code"] == "empty_text"
@@ -212,7 +216,7 @@ def test_inbox_prepare_uses_only_this_profiles_inbox(api):
 
 def test_edited_piece_removes_its_inbox_note_and_is_not_offered_again(api):
     open_new(api)
-    ok(api.notes_capture("Remote work only.", "notes"))
+    capture(api, "Remote work only.", "notes")
     _, prepared = inbox_sort(api)
     piece = dict(prepared["pieces"][0], text="Remote work only, or hybrid two days a week.", topic="preferences")
     assert ok(api.notes_confirm([piece], "notes")) == {"added": 1, "skipped": 0}
@@ -225,9 +229,9 @@ def test_edited_piece_removes_its_inbox_note_and_is_not_offered_again(api):
 
 def test_ai_piece_spanning_two_inbox_notes_removes_both(api):
     open_new(api)
-    ok(api.notes_capture("I led a team of five.", "hook"))
-    ok(api.notes_capture("We shipped the app in March.", "notes"))
-    ok(api.notes_capture("Mention the food bank.", "emphasis"))
+    capture(api, "I led a team of five.", "hook")
+    capture(api, "We shipped the app in March.", "notes")
+    capture(api, "Mention the food bank.", "emphasis")
     api._ai_cache = dict(COPY_PASTE)
     inbox, prepared = inbox_sort(api, use_ai=True)
     assert prepared["payload"]["text"] == inbox["text"]
@@ -246,12 +250,12 @@ def test_ai_piece_spanning_two_inbox_notes_removes_both(api):
 
 def test_answer_for_an_inbox_that_changed_gives_no_origins(api):
     open_new(api)
-    ok(api.notes_capture("I led a team of five.", "hook"))
+    capture(api, "I led a team of five.", "hook")
     api._ai_cache = dict(COPY_PASTE)
     inbox, prepared = inbox_sort(api, use_ai=True)
     proposal = ok(api.ai_prepare("label_notes", prepared["payload"]))
     ok(api.ai_submit_answer(proposal["proposal_id"], _answer([{"topic": "experience", "text": "I led a team of five."}])))
-    ok(api.notes_capture("Something new.", "notes"))
+    capture(api, "Something new.", "notes")
     ids = ok(api.notes_inbox())["ids"]
     result = ok(api.notes_from_answer(proposal["proposal_id"], ids))
     assert result["pieces"][0]["origins"] == []
@@ -261,7 +265,7 @@ def test_answer_for_an_inbox_that_changed_gives_no_origins(api):
 
 def test_note_with_one_piece_kept_and_one_removed_leaves_the_inbox(api):
     open_new(api)
-    ok(api.notes_capture("First idea.\n\nSecond idea.", "notes"))
+    capture(api, "First idea.\n\nSecond idea.", "notes")
     _, prepared = inbox_sort(api)
     assert len(prepared["pieces"]) == 2
     assert prepared["pieces"][0]["origins"] == prepared["pieces"][1]["origins"]
@@ -271,9 +275,9 @@ def test_note_with_one_piece_kept_and_one_removed_leaves_the_inbox(api):
 
 def test_note_with_all_pieces_removed_stays(api):
     open_new(api)
-    ok(api.notes_capture("I love building small tools.", "hook"))
-    ok(api.notes_capture("Remote work only.", "notes"))
-    ok(api.notes_capture("Mention the food bank.", "emphasis"))
+    capture(api, "I love building small tools.", "hook")
+    capture(api, "Remote work only.", "notes")
+    capture(api, "Mention the food bank.", "emphasis")
     _, prepared = inbox_sort(api)
     # the user removed the second piece and emptied the third (the UI drops emptied pieces)
     assert ok(api.notes_confirm([prepared["pieces"][0]], "notes")) == {"added": 1, "skipped": 0}
@@ -287,10 +291,10 @@ def test_note_with_all_pieces_removed_stays(api):
 
 def test_forged_origins_delete_nothing(api):
     a = open_new(api, "A")
-    ok(api.notes_capture("A's hook.", "hook"))
+    capture(api, "A's hook.", "hook")
     a_inbox = ok(api.notes_inbox())["ids"]
     open_new(api, "B")
-    ok(api.notes_capture("B's hook.", "hook"))
+    capture(api, "B's hook.", "hook")
     ok(api.notes_confirm([{"text": "B's skill.", "topic": "skills"}], "add_info"))
     topic_id = ok(api.notes_topic("skills"))["blocks"][0]["id"]
     forged = [
@@ -327,7 +331,7 @@ def test_inbox_text_is_capped_and_says_how_many_wait(api, monkeypatch):
     open_new(api)
     monkeypatch.setattr(notes, "MAX_INPUT", 50)
     for n in range(4):
-        ok(api.notes_capture("Captured note number %d." % n, "notes"))  # 24 characters each
+        capture(api, "Captured note number %d." % n, "notes")  # 24 characters each
     inbox = ok(api.notes_inbox())
     assert inbox["count"] == 4 and len(inbox["ids"]) == 2 and inbox["more"] == 2
     assert len(inbox["text"]) <= 50
@@ -336,7 +340,7 @@ def test_inbox_text_is_capped_and_says_how_many_wait(api, monkeypatch):
 def test_profiles_never_mix(api):
     a = open_new(api, "A")
     ok(api.notes_confirm([{"text": "A's note.", "topic": "skills"}], "add_info"))
-    ok(api.notes_capture("A's hook.", "hook"))
+    capture(api, "A's hook.", "hook")
     open_new(api, "B")
     assert ok(api.notes_topic("skills"))["blocks"] == []
     assert ok(api.notes_overview())["inbox"] == 0

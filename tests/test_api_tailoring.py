@@ -120,7 +120,6 @@ def test_every_method_needs_an_open_profile(api):
         lambda: api.tailoring_prepare("x"),
         lambda: api.tailoring_complete("x", "y"),
         lambda: api.tailoring_get("x"),
-        lambda: api.tailorings_open(),
         lambda: api.tailoring_for_document("x"),
         lambda: api.tailoring_discard("x"),
         lambda: api.tailor_choices(),
@@ -278,7 +277,7 @@ def test_no_ai_means_no_request_but_the_ad_and_draft_are_kept(api):
     ad = ok(api.job_ad_add_text(AD))
     record = ok(api.tailoring_start(ad["id"], base["id"], INPUTS))
     assert err(api.tailoring_prepare(record["id"]))["code"] == "no_ai"
-    assert [r["id"] for r in ok(api.tailorings_open())] == [record["id"]]
+    assert [r["id"] for r in ok(api.tailor_choices())["open"]] == [record["id"]]
 
 
 def test_interrupted_while_waiting_then_continued(api, conn):
@@ -288,7 +287,7 @@ def test_interrupted_while_waiting_then_continued(api, conn):
     again = Api(conn)
     again._ai_cache = dict(COPY_PASTE)
     ok(again.profile_open(record["profile_id"] if "profile_id" in record else api._active_id))
-    open_list = ok(again.tailorings_open())
+    open_list = ok(again.tailor_choices())["open"]
     assert [r["id"] for r in open_list] == [record["id"]]
     assert open_list[0]["answer_ready"] is False
     retry = ok(again.tailoring_prepare(record["id"]))
@@ -345,7 +344,7 @@ def test_profiles_never_see_each_other(api):
     ad, record, request = flow(api, base)
     open_new(api, "Dominique", with_resume=False)
     assert ok(api.job_ads_list()) == []
-    assert ok(api.tailorings_open()) == []
+    assert ok(api.tailor_choices())["open"] == []
     assert err(api.tailoring_get(record["id"]))["code"] == "not_found"
     assert err(api.tailoring_prepare(record["id"]))["code"] == "not_found"
     assert err(api.tailoring_complete(record["id"], request["proposal_id"]))["code"] == "not_found"
@@ -441,7 +440,7 @@ def test_deleting_a_document_through_the_api_removes_its_tailorings(api):
     _, base = open_new(api)
     flow(api, base)
     ok(api.document_delete(base["id"]))
-    assert ok(api.tailorings_open()) == []
+    assert ok(api.tailor_choices())["open"] == []
 
 
 def test_the_api_trims_finished_requests_at_start(api, conn):

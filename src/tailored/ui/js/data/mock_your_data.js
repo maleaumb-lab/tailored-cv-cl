@@ -10,7 +10,6 @@ const TOPICS = [
   'languages', 'interests', 'motivations', 'stories', 'preferences', 'other',
 ];
 const SOURCES = ['add_info', 'hook', 'angle', 'notes', 'emphasis', 'import', 'manual_edit'];
-const CAPTURE = ['hook', 'angle', 'notes', 'emphasis'];
 const KINDS = [
   'profile_opened', 'document_created', 'document_saved', 'document_exported', 'document_deleted',
   'ai_request', 'notes_added', 'notes_captured', 'data_exported', 'data_imported',
@@ -393,15 +392,6 @@ export function installYourDataMock(api, env) {
       notesOf(db.active)._inbox = inbox.filter((b) => !used.has(b));
       if (pieces.length) log(db.active, 'notes_added', null, { added, skipped, source, topics: Array.from(topics).sort() });
       return ok({ added, skipped });
-    },
-    notes_capture(text, source) {
-      if (needProfile()) return needProfile();
-      if (!CAPTURE.includes(source)) return fail('bad_source');
-      if (typeof text !== 'string') return fail('bad_request');
-      if (!text.trim()) return ok({ captured: false });
-      const block = append(db.active, '_inbox', text, source);
-      if (block) log(db.active, 'notes_captured', null, { source, characters: block.text.length });
-      return ok({ captured: Boolean(block) });
     },
     notes_inbox() {
       if (needProfile()) return needProfile();

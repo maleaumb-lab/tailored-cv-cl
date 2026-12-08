@@ -194,7 +194,7 @@ test('the AI notice and undo', async () => {
   const row = await keptFile('cv.docx');
   open({ fileId: row.id });
   await until(() => view.querySelector('.import-lines-pane'), 'the review');
-  const importId = (await call('imports_open'))[0].id;
+  const importId = (await call('test_pending_imports'))[0].id;
   await call('ai_set_mode', 'copy_paste');
   const request = await call('import_ai_prepare', importId, false);
   await call('ai_submit_answer', request.proposal_id, '```json\n{"kind": "resume", "language": "fr"}\n```');
@@ -226,7 +226,7 @@ test('save opens the right editor; cancel goes home and saves nothing', async ()
   await until(() => went.length, 'home');
   assertEqual(went[0][0], 'home');
   assertEqual((await call('documents_list', 'resume')).length, before);
-  assertEqual(await call('imports_open'), []);
+  assertEqual(await call('test_pending_imports'), []);
 });
 
 test('leaving an unsaved import asks first', async () => {
@@ -240,13 +240,13 @@ test('leaving an unsaved import asks first', async () => {
   stay.click();
   await sleep(50);
   assertEqual(went, []);
-  assertEqual((await call('imports_open')).length, 1);
+  assertEqual((await call('test_pending_imports')).length, 1);
   const asked = confirmLeaveImport();
   const second = await until(() => document.querySelector('.ed-dialog'), 'the question again');
   Array.from(second.querySelectorAll('button')).find((b) => b.textContent === t('import.leave.discard')).click();
   assertEqual(await asked, true);
   await sleep(50);
-  assertEqual(await call('imports_open'), []);
+  assertEqual(await call('test_pending_imports'), []);
   leaveImport();
 });
 
@@ -363,7 +363,7 @@ test('quitting with an import not saved asks first', async () => {
   assert(dialog.textContent.includes(t('import.quit.lead')));
   Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === t('import.quit.stay')).click();
   await sleep(50);
-  assertEqual((await call('imports_open')).length, 1, 'still open');
+  assertEqual((await call('test_pending_imports')).length, 1, 'still open');
   leaveImport();
 });
 
@@ -376,7 +376,7 @@ test('reading shows a Cancel button, and the review states what the reading foun
   cancel.click();
   await until(() => went.length, 'home');
   assertEqual(went[0][0], 'home');
-  assertEqual(await call('imports_open'), []);
+  assertEqual(await call('test_pending_imports'), []);
 
   open({ fileId: (await keptFile('cv2.pdf')).id });
   await until(() => view.querySelector('.import-honest'), 'the PDF note');

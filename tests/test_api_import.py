@@ -75,8 +75,7 @@ def test_codes_are_registered():
 def test_every_endpoint_needs_a_profile(api):
     for call in (lambda: api.import_start("x"), lambda: api.import_get("x"), lambda: api.import_update("x", {}),
                  lambda: api.import_ai_prepare("x"), lambda: api.import_ai_apply("x", "y"),
-                 lambda: api.import_ai_undo("x"), lambda: api.import_confirm("x"), lambda: api.import_discard("x"),
-                 lambda: api.imports_open()):
+                 lambda: api.import_ai_undo("x"), lambda: api.import_confirm("x"), lambda: api.import_discard("x")):
         assert err(call())["code"] == "no_profile"
 
 
@@ -91,7 +90,7 @@ def test_word_resume_review_then_confirm(api, tmp_path):
     assert all(line["paths"] or line["to_sort"] for line in view["lines"])
     assert view["photo_url"].startswith("data:image/png;base64,")
     assert view["content"]["header"]["photo"] == "imported-photo.png"
-    assert [i["id"] for i in ok(api.imports_open())] == [import_id]
+    assert [i["id"] for i in api._imports.pending(api._active_id)] == [import_id]
     assert documents.list_all(api._conn, profile["id"], "resume") == []  # nothing saved before confirm
 
     created = ok(api.import_confirm(import_id, "  "))
@@ -103,7 +102,7 @@ def test_word_resume_review_then_confirm(api, tmp_path):
     assert events[0]["ref_id"] == created["id"]
     assert events[0]["data"]["imported_from"] == row["id"] and events[0]["data"]["file"] == "Jordan CV 2026.docx"
     assert err(api.import_get(import_id))["code"] == "not_found"  # gone once saved
-    assert ok(api.imports_open()) == []
+    assert api._imports.pending(api._active_id) == []
 
 
 @pytest.mark.parametrize("template", TEMPLATES)
@@ -168,7 +167,7 @@ def test_profiles_never_see_each_other(api, tmp_path):
     assert err(api.import_get(import_id))["code"] == "not_found"
     assert err(api.import_confirm(import_id))["code"] == "not_found"
     assert err(api.import_start(row["id"]))["code"] == "not_found"
-    assert ok(api.imports_open()) == []
+    assert api._imports.pending(api._active_id) == []
 
 
 # ---------- the AI step ----------

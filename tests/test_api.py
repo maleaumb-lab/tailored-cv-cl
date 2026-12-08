@@ -476,3 +476,8 @@ def test_every_error_code_is_declared(api):
     for code in ("name_taken", "bad_setting", "bad_target", "no_ai", "bad_answer",
                  "not_found", "internal", "not_retryable", "unsupported_os"):
         assert code in api_module.ERROR_CODES
+
+
+@pytest.mark.parametrize("name", ["notes_capture", "tailorings_open", "imports_open", "spotter_counts"])
+def test_endpoints_the_interface_never_calls_are_gone(name):
+    assert not hasattr(Api, name)

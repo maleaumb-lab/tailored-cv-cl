@@ -8,7 +8,7 @@ import json
 import pytest
 
 from sample_content import sample
-from tailored import activity, db, documents
+from tailored import activity, db, documents, job_spotter
 from tailored import api as api_module
 from tailored.ai import proposals
 from tailored.api import Api
@@ -64,7 +64,7 @@ def events(api, pid, kind):
 
 
 SPOTTER_METHODS = (
-    ("spotter_overview", ()), ("spotter_list", ()), ("spotter_get", ("x",)), ("spotter_counts", ()),
+    ("spotter_overview", ()), ("spotter_list", ()), ("spotter_get", ("x",)),
     ("spotter_add_text", (EN_OFFER,)), ("spotter_add_dropped", ("a.txt", b64(b"x"))), ("spotter_choose_files", ()),
     ("spotter_update", ("x", {})), ("spotter_set_stage", ("x", "new")), ("spotter_set_preference", ("x", "none")),
     ("spotter_archive", (["x"],)), ("spotter_delete", (["x"],)), ("spotter_set_targets", ({},)),
@@ -148,7 +148,7 @@ def test_stage_preference_archive_delete(api):
     assert err(api.spotter_set_stage(ids[0], "hired"))["code"] == "bad_request"
     assert ok(api.spotter_set_preference(ids[1], "liked"))["preference"] == "liked"
     assert ok(api.spotter_archive([ids[2]])) == {"archived": 1}
-    assert ok(api.spotter_counts())["archived"] == 1
+    assert job_spotter.counts_by_stage(api._conn, profile["id"])["archived"] == 1
     assert ok(api.spotter_delete(ids)) == {"deleted": 3}
     assert err(api.spotter_delete("x"))["code"] == "bad_request"
 

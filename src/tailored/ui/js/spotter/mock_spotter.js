@@ -257,12 +257,6 @@ export function installSpotterMock(api, env) {
       const offer = own(id);
       return offer ? ok(full(offer)) : fail('not_found');
     },
-    spotter_counts() {
-      if (needProfile()) return needProfile();
-      const out = {};
-      for (const s of STAGES) out[s] = mine().filter((o) => o.stage === s).length;
-      return ok(out);
-    },
     spotter_add_text(text, link) {
       if (needProfile()) return needProfile();
       if (typeof text !== 'string' || !text.trim()) return fail('empty_text');
