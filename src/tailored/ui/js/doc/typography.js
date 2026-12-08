@@ -70,7 +70,7 @@ export const LETTER_PARTS = [
   { key: 'subject', min: 9, max: 14, defaults: { classic: 10, modern: 10 }, selector: '.lt-subject' },
   { key: 'body', min: 9, max: 13, defaults: { classic: 10, modern: 10 }, selector: '.lt-greeting, .lt-paragraph' },
   { key: 'closing', min: 9, max: 13, defaults: { classic: 10, modern: 10 }, selector: '.lt-closing' },
-  { key: 'signature', min: 9, max: 18, defaults: { classic: 12, modern: 11 }, selector: '.lt-signature' },
+  { key: 'signature', min: 9, max: 18, defaults: { classic: 12, modern: 11, editorial: 11, banner: 11, timeline: 11, contrast: 11, ledger: 11, compact: 11 }, selector: '.lt-signature' },
 ];
 
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);

@@ -129,7 +129,7 @@ test('typography: the letter has its own eight parts, with ranges and selectors 
   assert(typo.part('signature', 'letter'), 'signature');
   assertEqual(typo.sizeOk('subject', 14, 'letter'), true);
   assertEqual(typo.sizeOk('subject', 14.5, 'letter'), false);
-  for (const tpl of ['classic', 'modern']) {
+  for (const { key: tpl } of listTemplates()) {
     const sheet = sheetOf(copy(SAMPLES.en), tpl);
     for (const p of typo.partsFor('letter')) {
       const els = sheet.querySelectorAll(p.selector);
@@ -141,7 +141,8 @@ test('typography: the letter has its own eight parts, with ranges and selectors 
     for (const p of typo.partsFor('letter')) {
       const el = sheet.querySelector(p.selector);
       const drawn = parseFloat(getComputedStyle(el).fontSize) / PT;
-      assert(Math.abs(drawn - p.defaults[tpl]) < 0.05, `${tpl}: ${p.key} draws ${drawn} pt, its default says ${p.defaults[tpl]}`);
+      const defaultSize = p.defaults[tpl] || p.defaults.classic;
+      assert(Math.abs(drawn - defaultSize) < 0.05, `${tpl}: ${p.key} draws ${drawn} pt, its default says ${defaultSize}`);
     }
   }
 });
