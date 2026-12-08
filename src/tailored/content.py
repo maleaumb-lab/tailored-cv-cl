@@ -1,5 +1,8 @@
 """The résumé content model: ids, a blank résumé, validation and repair.
 
+(A cover letter has its own model in letter_content.py; ``validate_kind`` and ``repair_kind``
+at the end of this module choose the model from the document's kind.)
+
 A résumé is plain JSON (header, sections, entries, bullets; every part has a stable id).
 Text is plain text; the only inline formatting is ``**bold**``, ``*italic*`` and
 ``[label](url)`` markers that the renderer turns into elements. ``validate`` says what is
@@ -219,15 +222,17 @@ def validate(value: Any) -> List[str]:
     return check.errors
 
 
-def font_size_ok(part: str, size: Any) -> bool:
-    """A size in points inside the part's range, in steps of 0.5."""
+def font_size_ok(part: str, size: Any, parts: Optional[Dict[str, Tuple[int, int]]] = None) -> bool:
+    """A size in points inside the part's range, in steps of 0.5 (``parts``: a letter's)."""
     if isinstance(size, bool) or not isinstance(size, (int, float)) or size != size:
         return False
-    low, high = FONT_PARTS[part]
+    low, high = (parts or FONT_PARTS)[part]
     return low <= size <= high and float(size * 2).is_integer()
 
 
-def _font_problems(part: str, setting: Dict[str, Any]) -> List[Tuple[str, str]]:
+def _font_problems(
+    part: str, setting: Dict[str, Any], parts: Dict[str, Tuple[int, int]] = FONT_PARTS
+) -> List[Tuple[str, str]]:
     """(key, message) for each unusable field of one part's setting ("" = the whole key)."""
     out = []
     for key in setting:
@@ -235,8 +240,8 @@ def _font_problems(part: str, setting: Dict[str, Any]) -> List[Tuple[str, str]]:
             out.append((key, "unknown key %r" % (key,)))
     if "family" in setting and not (isinstance(setting["family"], str) and setting["family"] in FONT_FAMILIES):
         out.append(("family", "must be one of the font keys"))
-    if "size" in setting and not font_size_ok(part, setting["size"]):
-        low, high = FONT_PARTS[part]
+    if "size" in setting and not font_size_ok(part, setting["size"], parts):
+        low, high = parts[part]
         out.append(("size", "must be a number of points from %g to %g in steps of 0.5" % (low, high)))
     weight = setting.get("weight")
     if "weight" in setting and not (type(weight) is int and weight in FONT_WEIGHTS):
@@ -244,7 +249,7 @@ def _font_problems(part: str, setting: Dict[str, Any]) -> List[Tuple[str, str]]:
     return out
 
 
-def _check_style(check: _Check, style: Any) -> None:
+def _check_style(check: _Check, style: Any, parts: Dict[str, Tuple[int, int]] = FONT_PARTS) -> None:
     if not check.obj("style", style):
         return
     check.unknown("style", style, STYLE_KEYS)
@@ -252,10 +257,10 @@ def _check_style(check: _Check, style: Any) -> None:
         return
     for part, setting in style["fonts"].items():
         path = "style.fonts.%s" % part
-        if part not in FONT_PARTS:
+        if part not in parts:
             check.add(path, "unknown part")
         elif check.obj(path, setting):
-            for key, message in _font_problems(part, setting):
+            for key, message in _font_problems(part, setting, parts):
                 check.add(path if key not in FONT_KEYS else _join(path, key), message)
 
 
@@ -450,7 +455,7 @@ def repair(value: Any) -> Tuple[Dict[str, Any], List[str]]:
     return out, fx.notes.lines()
 
 
-def _fix_style(fx: _Fixer, raw: Any) -> Optional[Dict[str, Any]]:
+def _fix_style(fx: _Fixer, raw: Any, parts: Dict[str, Tuple[int, int]] = FONT_PARTS) -> Optional[Dict[str, Any]]:
     """The usable font settings; anything else is dropped (never an error: the document opens)."""
     if not isinstance(raw, dict):
         fx.notes.add("style")
@@ -464,10 +469,10 @@ def _fix_style(fx: _Fixer, raw: Any) -> Optional[Dict[str, Any]]:
         return style
     fonts: Dict[str, Any] = {}
     for part, setting in raw["fonts"].items():
-        if part not in FONT_PARTS or not isinstance(setting, dict):
+        if part not in parts or not isinstance(setting, dict):
             fx.notes.add("style")
             continue
-        bad = {key for key, _ in _font_problems(part, setting)}
+        bad = {key for key, _ in _font_problems(part, setting, parts)}
         fx.notes.add("style", len(bad))
         fonts[part] = {k: v for k, v in setting.items() if k not in bad}
     style["fonts"] = fonts
@@ -483,6 +488,17 @@ def _fix_header(fx: _Fixer, raw: Any) -> Dict[str, Any]:
         "name": fx.text(raw, "name", MAX_TITLE),
         "title": fx.text(raw, "title", MAX_TITLE),
     }
+    header["contacts"] = _fix_contacts(fx, raw)
+    photo = raw.get("photo")
+    if photo is not None and not (isinstance(photo, str) and _PHOTO_RE.match(photo)):
+        fx.notes.add("defaulted")
+        photo = None
+    header["photo"] = photo
+    return header
+
+
+def _fix_contacts(fx: _Fixer, raw: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The usable contact items of ``raw["contacts"]`` (a résumé header or a letter's sender)."""
     contacts = []
     for item in fx.items(raw, "contacts", MAX_CONTACTS):
         if not isinstance(item, dict):
@@ -501,13 +517,7 @@ def _fix_header(fx: _Fixer, raw: Any) -> Dict[str, Any]:
                 "url": fx.text(item, "url", MAX_TEXT),
             }
         )
-    header["contacts"] = contacts
-    photo = raw.get("photo")
-    if photo is not None and not (isinstance(photo, str) and _PHOTO_RE.match(photo)):
-        fx.notes.add("defaulted")
-        photo = None
-    header["photo"] = photo
-    return header
+    return contacts
 
 
 def _fix_section(fx: _Fixer, raw: Dict[str, Any], language: str) -> Dict[str, Any]:
@@ -559,3 +569,27 @@ def _fix_entry(fx: _Fixer, raw: Dict[str, Any]) -> Dict[str, Any]:
         bullets.append({"id": fx.ident(item.get("id")), "text": fx.text(item, "text", MAX_TEXT)})
     entry["bullets"] = bullets
     return entry
+
+
+# ---------------------------------------------------------------------------
+# Either kind of document: a résumé (this module) or a cover letter (letter_content.py)
+
+DOCUMENT_KINDS = ("resume", "letter")
+
+
+def validate_kind(value: Any, kind: str) -> List[str]:
+    """``validate`` for a document of ``kind`` ("resume" or "letter")."""
+    if kind == "letter":
+        from . import letter_content  # imports this module: loaded on first use
+
+        return letter_content.validate(value)
+    return validate(value)
+
+
+def repair_kind(value: Any, kind: str) -> Tuple[Dict[str, Any], List[str]]:
+    """``repair`` for a document of ``kind`` ("resume" or "letter")."""
+    if kind == "letter":
+        from . import letter_content
+
+        return letter_content.repair(value)
+    return repair(value)

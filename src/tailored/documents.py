@@ -1,4 +1,7 @@
-"""Document storage: résumés (and later letters) per profile, with a save history.
+"""Document storage: résumés and cover letters per profile, with a save history.
+
+The content of a document is checked with the model of its kind (content.validate_kind: a
+résumé, or a letter from letter_content.py); a document never changes kind.
 
 Every function takes the profile id and every query filters on it, so a document of one
 profile is ``not_found`` through another. Reads and writes run under ``db.LOCK``; a change
@@ -103,8 +106,8 @@ def _check_kind(kind: Any) -> str:
     return kind
 
 
-def _check_content(value: Any) -> None:
-    errors = content_model.validate(value)
+def _check_content(value: Any, kind: str) -> None:
+    errors = content_model.validate_kind(value, kind)
     if errors:
         shown = "; ".join(errors[:MAX_ERRORS_SHOWN])
         if len(errors) > MAX_ERRORS_SHOWN:
@@ -116,11 +119,11 @@ def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _load(stored: str) -> Tuple[Dict[str, Any], List[str]]:
+def _load(stored: str, kind: str) -> Tuple[Dict[str, Any], List[str]]:
     """Stored JSON to valid content; old or damaged content is repaired, never trusted."""
     try:
         value = json.loads(stored)
-        return content_model.repair(value)
+        return content_model.repair_kind(value, kind)
     except (ValueError, RecursionError, ContentError) as exc:  # Recursion: nested too deeply
         raise DocumentError("invalid_content", "The stored content cannot be read: %s" % exc)
 
@@ -164,7 +167,7 @@ def create(
     clean_title = _clean_title(title)
     clean_template = _clean_template(template)
     meta = _clean_meta(category=category, company=company, role=role, industry=industry)
-    _check_content(content)
+    _check_content(content, kind)
     if content["language"] != language:
         raise DocumentError("invalid_content", "language: must match the document language")
     document_id = uuid.uuid4().hex
@@ -197,8 +200,8 @@ def list_all(conn: sqlite3.Connection, profile_id: str, kind: str) -> List[Dict[
     return [_summary(r) for r in rows]
 
 
-def _with_content(summary: Dict[str, Any], stored: str) -> Dict[str, Any]:
-    fixed, notes = _load(stored)
+def _with_content(summary: Dict[str, Any], stored: str, kind: str) -> Dict[str, Any]:
+    fixed, notes = _load(stored, kind)
     summary["content"] = fixed
     if notes:
         summary["repair_notes"] = notes
@@ -209,7 +212,7 @@ def get(conn: sqlite3.Connection, profile_id: str, document_id: str) -> Dict[str
     with db.LOCK:
         row = _fetch(conn, profile_id, document_id, _SUMMARY_COLUMNS + ", content_json")
     summary = _summary(row)
-    return _with_content(summary, summary.pop("content_json"))
+    return _with_content(summary, summary.pop("content_json"), summary["kind"])
 
 
 def save(
@@ -220,7 +223,9 @@ def save(
     template: str,
     note: Optional[str] = None,
 ) -> Dict[str, Any]:
-    _check_content(content)
+    with db.LOCK:
+        kind = _fetch(conn, profile_id, document_id, "kind")["kind"]
+    _check_content(content, kind)
     clean_template = _clean_template(template)
     clean_note = _clean_note(note)
     stored = _dump(content)
@@ -344,7 +349,7 @@ def version_get(
         _fetch(conn, profile_id, document_id, "id")
         if isinstance(version_id, str):
             row = conn.execute(
-                "SELECT v.id, v.note, v.template, v.created_at, v.content_json "
+                "SELECT v.id, v.note, v.template, v.created_at, v.content_json, d.kind "
                 "FROM document_versions v JOIN documents d ON d.id = v.document_id "
                 "WHERE v.id = ? AND d.id = ? AND d.profile_id = ?",
                 (version_id, document_id, profile_id),
@@ -352,4 +357,5 @@ def version_get(
     if row is None:
         raise DocumentError("not_found", "Version not found")
     summary = _summary(row)
-    return _with_content(summary, summary.pop("content_json"))
+    kind = summary.pop("kind")
+    return _with_content(summary, summary.pop("content_json"), kind)

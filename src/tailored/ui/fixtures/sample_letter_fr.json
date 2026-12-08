@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "kind": "letter",
+  "language": "fr",
+  "sender": {
+    "name": "Camille Durand",
+    "title": "Responsable commerciale internationale",
+    "contacts": [
+      {
+        "id": "c1",
+        "type": "email",
+        "label": "camille.durand@example.com",
+        "url": "mailto:camille.durand@example.com"
+      },
+      {
+        "id": "c2",
+        "type": "phone",
+        "label": "+33 6 00 00 00 00",
+        "url": ""
+      },
+      {
+        "id": "c3",
+        "type": "city",
+        "label": "Lyon, France",
+        "url": ""
+      }
+    ]
+  },
+  "recipient": {
+    "lines": [
+      { "id": "r1", "text": "Madame Alice Exemple" },
+      { "id": "r2", "text": "Directrice des ventes export, Nordvik Pumps" },
+      { "id": "r3", "text": "1 rue de l'Exemple" },
+      { "id": "r4", "text": "00000 Villexemple" }
+    ]
+  },
+  "place_date": "Lyon, le 8 décembre 2026",
+  "subject": "Objet : candidature au poste de responsable des ventes export, pays nordiques",
+  "greeting": "Madame,",
+  "paragraphs": [
+    {
+      "id": "p1",
+      "text": "Je vous adresse ma candidature au poste de responsable des ventes export pour les pays nordiques, publié sur votre site. Après huit ans de vente d'équipements industriels en Europe, je souhaite mettre cette expérience au service d'une entreprise dont j'apprécie les produits depuis longtemps.",
+      "hidden": false
+    },
+    {
+      "id": "p2",
+      "text": "Dans mon poste actuel, j'ai ouvert trois nouveaux réseaux de distributeurs et augmenté le chiffre d'affaires export de **30 %** en deux ans. Je mène les négociations de la première visite jusqu'à la signature de l'accord-cadre, en lien étroit avec le bureau d'études pour que chaque offre réponde au besoin réel du client.",
+      "hidden": false
+    },
+    {
+      "id": "p3",
+      "text": "Nordvik Pumps se distingue par la fiabilité de ses produits et la durée de ses relations avec les installateurs. Je serais heureuse de prolonger cette réputation sur des marchés que je connais bien, où je parle déjà la langue des acheteurs et des partenaires.",
+      "hidden": false
+    },
+    {
+      "id": "p4",
+      "text": "Je serais ravie de vous présenter plus en détail ce que je pourrais apporter à votre équipe lors d'un entretien. Vous pouvez me joindre par e-mail ou par téléphone.",
+      "hidden": false
+    }
+  ],
+  "closing": "Je vous prie d'agréer, Madame, l'expression de mes salutations distinguées.",
+  "signature": {
+    "name": "Camille Durand"
+  }
+}

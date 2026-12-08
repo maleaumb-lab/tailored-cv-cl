@@ -1,0 +1,38 @@
+{
+  "en": {
+    "recipient": [
+      "[Name of the person you write to]",
+      "[Company]",
+      "[Street address]",
+      "[Postcode and city]"
+    ],
+    "place_date": "[City], [date]",
+    "subject": "Application for the position of [job title]",
+    "greeting": "Dear [name],",
+    "paragraphs": [
+      "[Why you are writing: the position you apply for and where you saw it.]",
+      "[What you bring: one or two results from your experience that match the role.]",
+      "[Why this company: what draws you to it, in one or two sentences.]",
+      "[Close: you would welcome a conversation, and how to reach you.]"
+    ],
+    "closing": "Yours sincerely,"
+  },
+  "fr": {
+    "recipient": [
+      "[Nom de la personne à qui vous écrivez]",
+      "[Entreprise]",
+      "[Adresse]",
+      "[Code postal et ville]"
+    ],
+    "place_date": "[Ville], le [date]",
+    "subject": "Objet : candidature au poste de [intitulé du poste]",
+    "greeting": "Madame, Monsieur,",
+    "paragraphs": [
+      "[Pourquoi vous écrivez : le poste visé et où vous l'avez vu.]",
+      "[Ce que vous apportez : un ou deux résultats de votre parcours en lien avec le poste.]",
+      "[Pourquoi cette entreprise : ce qui vous attire, en une ou deux phrases.]",
+      "[Conclusion : vous seriez heureux d'en parler lors d'un entretien, et comment vous joindre.]"
+    ],
+    "closing": "Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées."
+  }
+}

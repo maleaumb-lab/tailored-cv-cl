@@ -246,6 +246,7 @@
   "doc.field.bullet": "Point clé",
   "doc.field.tag": "Mot-clé",
   "error.bad_photo": "La photo doit être une image PNG ou JPEG de 2 Mo au plus.",
+  "error.not_a_resume": "Une lettre de motivation ne peut pas servir de base à un CV adapté. Choisissez un CV.",
 
   "editor.tools": "Outils d'édition",
   "editor.undo": "Annuler",

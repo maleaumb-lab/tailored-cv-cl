@@ -78,7 +78,7 @@ def test_create_checks_its_inputs(api):
     assert err(api.document_create("resume", None, "en"))["code"] == "title_empty"
     assert err(api.document_create("resume", "x" * 121, "en"))["code"] == "title_too_long"
     assert err(api.document_create("resume", "T", "de"))["code"] == "bad_request"
-    assert err(api.document_create("letter", "T", "en"))["code"] == "bad_request"
+    assert err(api.document_create("letter", "T", "de"))["code"] == "bad_request"
     assert err(api.document_create("poster", "T", "en"))["code"] == "bad_request"
     assert err(api.documents_list("poster"))["code"] == "bad_request"
     assert ok(api.documents_list("letter")) == []

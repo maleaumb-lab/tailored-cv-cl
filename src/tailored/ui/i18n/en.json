@@ -246,6 +246,7 @@
   "doc.field.bullet": "Bullet point",
   "doc.field.tag": "Keyword",
   "error.bad_photo": "The photo must be a PNG or JPEG image of 2 MB or less.",
+  "error.not_a_resume": "A cover letter cannot be tailored as a résumé. Choose a résumé to start from.",
 
   "editor.tools": "Editing tools",
   "editor.undo": "Undo",

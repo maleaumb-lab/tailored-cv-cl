@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "kind": "letter",
+  "language": "en",
+  "sender": {
+    "name": "Camille Durand",
+    "title": "International Sales Manager",
+    "contacts": [
+      {
+        "id": "c1",
+        "type": "email",
+        "label": "camille.durand@example.com",
+        "url": "mailto:camille.durand@example.com"
+      },
+      {
+        "id": "c2",
+        "type": "phone",
+        "label": "+33 6 00 00 00 00",
+        "url": ""
+      },
+      {
+        "id": "c3",
+        "type": "city",
+        "label": "Lyon, France",
+        "url": ""
+      }
+    ]
+  },
+  "recipient": {
+    "lines": [
+      { "id": "r1", "text": "Ms Alice Example" },
+      { "id": "r2", "text": "Head of Export Sales, Nordvik Pumps" },
+      { "id": "r3", "text": "1 Example Street" },
+      { "id": "r4", "text": "00000 Sampletown, Sweden" }
+    ]
+  },
+  "place_date": "Lyon, 8 December 2026",
+  "subject": "Application for the position of Export Sales Manager, Nordics",
+  "greeting": "Dear Ms Example,",
+  "paragraphs": [
+    {
+      "id": "p1",
+      "text": "I am writing to apply for the position of Export Sales Manager for the Nordic markets, advertised on your careers page. After eight years selling industrial equipment across Europe, I would like to bring that experience to a company whose products I have long admired.",
+      "hidden": false
+    },
+    {
+      "id": "p2",
+      "text": "At my current company I opened three new distributor networks and grew export revenue by **30 %** in two years. I lead negotiations from the first visit to the signed framework agreement, and I work closely with engineering so that each offer answers the customer's real need.",
+      "hidden": false
+    },
+    {
+      "id": "p3",
+      "text": "Nordvik Pumps stands out for the reliability of its products and its long relationships with installers. I would enjoy building on that reputation in markets I know well, where I already speak the language of buyers and partners.",
+      "hidden": false
+    },
+    {
+      "id": "p4",
+      "text": "I would welcome the chance to discuss how I could contribute to your team. You can reach me by email or by phone at any time.",
+      "hidden": false
+    }
+  ],
+  "closing": "Yours sincerely,",
+  "signature": {
+    "name": "Camille Durand"
+  }
+}

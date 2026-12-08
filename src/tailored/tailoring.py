@@ -1131,7 +1131,8 @@ def _base_resume(conn: sqlite3.Connection, profile_id: str, document_id: Any) ->
     except DocumentError:
         raise TailoringError("not_found", "The résumé to start from was not found")
     if doc["kind"] != "resume":
-        raise TailoringError("not_found", "The résumé to start from was not found")
+        # A cover letter (the Cover Letter Editor's) cannot be the base: say so plainly.
+        raise TailoringError("not_a_resume", "A cover letter cannot be tailored as a résumé: choose a résumé to start from")
     return doc
 
 

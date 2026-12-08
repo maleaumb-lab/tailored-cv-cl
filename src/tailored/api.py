@@ -24,6 +24,7 @@ from urllib.parse import urlencode
 from . import __version__, clipboard, db, doc_export, documents, paths, pdf_export, profiles
 from . import settings, source_files, tasks
 from . import content as content_model
+from . import letter_content  # Cover Letter Editor
 from . import selfcheck as diagnostics
 from .ai import claude_code, prompting, proposals, registry, service
 from .ai.claude_code import ClaudeError
@@ -393,11 +394,27 @@ class Api:
         return documents.get(self._conn, self._profile_id(), document_id)
 
     @_endpoint()
-    def document_create(self, kind: Any, title: Any, language: Any) -> Dict[str, Any]:
+    def document_create(
+        self, kind: Any, title: Any, language: Any, from_resume_id: Any = None
+    ) -> Dict[str, Any]:
+        """A new résumé, or a new cover letter with placeholder wording. ``from_resume_id`` (a
+        letter only) copies that résumé's name, title and contacts into the letter's sender;
+        nothing else is copied and the résumé is not changed."""
         profile_id = self._profile_id()
-        if kind != "resume" or language not in content_model.LANGUAGES:
-            raise ApiError("bad_request", "Only résumés in English or French can be created")
-        blank = content_model.new_resume(language)
+        if kind not in documents.KINDS or language not in content_model.LANGUAGES:
+            raise ApiError("bad_request", "Only résumés and letters in English or French can be created")
+        if kind == "resume":
+            if from_resume_id is not None:
+                raise ApiError("bad_request", "A résumé cannot be made from another résumé here")
+            blank = content_model.new_resume(language)
+        else:
+            sender = None
+            if from_resume_id is not None:
+                source = documents.get(self._conn, profile_id, from_resume_id)  # not_found: another profile's
+                if source["kind"] != "resume":
+                    raise ApiError("bad_request", "Choose a résumé to take the header from")
+                sender = source["content"]["header"]
+            blank = letter_content.new_letter(language, sender)
         created = documents.create(self._conn, profile_id, kind, title, language, blank)
         activity.log(self._conn, profile_id, "document_created", created["id"], {"title": created["title"]})
         return created
@@ -705,7 +722,7 @@ class Api:
         """The header photo as a data: URL (no file path ever goes to the page)."""
         profile_id = self._profile_id()
         doc = documents.get(self._conn, profile_id, document_id)
-        name = doc["content"]["header"]["photo"]
+        name = doc["content"]["header"]["photo"] if doc["kind"] == "resume" else None  # a letter has none
         if not name:
             raise ApiError("not_found", "This document has no photo")
         try:

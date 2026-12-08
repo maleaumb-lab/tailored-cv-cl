@@ -1,9 +1,11 @@
-"""Move a résumé between a content JSON file and the app's database.
+"""Move a résumé or a cover letter between a content JSON file and the app's database.
 
     python -m tailored.doc_io import --profile <name or id> --title <t> [--template classic]
                                      [--photo <image>] <file.json>
     python -m tailored.doc_io export --profile <name or id> --document <id> <out.json>
 
+A file whose "kind" is "letter" is imported as a cover letter (letter_content.py), any other
+as a résumé; --photo is for a résumé only. Export writes either kind as it is stored.
 The database is the app's own (``TAILORED_DATA_DIR`` is honoured). Nothing here touches the
 network. Any problem prints one plain message to stderr and exits with status 1.
 """
@@ -106,9 +108,18 @@ def _check_photo(path: str) -> Path:
     return source
 
 
+def _kind_of(value: Any) -> str:
+    """The kind a content file holds: "letter" when it says so, else "resume"."""
+    return "letter" if isinstance(value, dict) and value.get("kind") == "letter" else "resume"
+
+
 def _import(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
     profile = resolve_profile(conn, args.profile)
-    fixed, notes = content_model.repair(_read_json(args.file))
+    value = _read_json(args.file)
+    kind = _kind_of(value)
+    if kind == "letter" and args.photo:
+        raise CliError("A cover letter has no photo: leave out --photo")
+    fixed, notes = content_model.repair_kind(value, kind)
     photo = _check_photo(args.photo) if args.photo else None
     copied: Optional[Path] = None
     try:
@@ -118,18 +129,19 @@ def _import(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
             shutil.copyfile(str(photo), str(copied))
             fixed["header"]["photo"] = name
         created = documents.create(
-            conn, str(profile["id"]), "resume", args.title, fixed["language"], fixed,
+            conn, str(profile["id"]), kind, args.title, fixed["language"], fixed,
             template=args.template,
         )
     except BaseException:
         if copied is not None:
             copied.unlink(missing_ok=True)  # only the file this run made
         raise
-    # Your Data's App log shows it like a résumé made in the app.
+    # Your Data's App log shows it like a document made in the app.
     activity.log(conn, str(profile["id"]), "document_created", created["id"], {"title": created["title"]})
     if notes:
         print("Repaired the content: %s." % "; ".join(notes))
-    print("Created document %s (%s) in profile %s." % (created["id"], created["title"], profile["name"]))
+    word = "cover letter" if kind == "letter" else "document"
+    print("Created %s %s (%s) in profile %s." % (word, created["id"], created["title"], profile["name"]))
 
 
 def _export(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
