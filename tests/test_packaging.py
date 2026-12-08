@@ -30,3 +30,13 @@ def test_package_data_covers_every_ui_and_migration_file():
     }
     assert (PACKAGE / "ui" / "fixtures" / "three_pages.html") in wanted
     assert sorted(str(p.relative_to(PACKAGE)) for p in wanted - covered) == []
+
+
+def test_release_requirements_pin_runtime_transitive_dependencies():
+    requirements = set((ROOT / "requirements.txt").read_text(encoding="utf-8").splitlines())
+    assert {
+        "lxml==6.2.1",
+        "bottle==0.13.5",
+        "proxy_tools==0.1.0",
+        "typing_extensions==4.16.0",
+    } <= requirements
