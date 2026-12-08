@@ -32,6 +32,9 @@ LOG_MAX_BYTES = 1024 * 1024
 LOG_BACKUPS = 2
 CRASH_LIMIT_BYTES = 1024 * 1024
 DIALOG_TIMEOUT = 600
+# A window closed sooner without its page starting may just be a slow start the user gave up
+# on: the update watch then stays pending instead of asking for a rollback.
+NO_START_SECONDS = 15.0
 HANDLER_MARK = "_tailored_log"
 
 I18N_DIR = Path(__file__).resolve().parent / "ui" / "i18n"
@@ -196,6 +199,7 @@ def report_crash(exc: BaseException) -> None:
 def run() -> int:
     """Start the app; on any exception leave crash.log, show the dialog, return 1."""
     setup_logging()
+    opened = time.monotonic()
     try:
         from . import app
 
@@ -204,6 +208,7 @@ def run() -> int:
         update_watch.failed("crash")  # before the dialog, which waits for the user
         report_crash(exc)
         return 1
-    if update_watch.pending():  # the window closed before its page ever started
+    # The window stayed open a while and its page never started (a blank window).
+    if update_watch.pending() and time.monotonic() - opened >= NO_START_SECONDS:
         update_watch.failed("no_start")
     return 0

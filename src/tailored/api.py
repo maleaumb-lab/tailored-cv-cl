@@ -379,7 +379,16 @@ class Api:
 
     @_endpoint(locked=False)
     def boot(self) -> Dict[str, Any]:
-        update_watch.started()  # the page runs: a fresh update is a good one
+        # A fresh update counts as good once boot has worked; an error here is a failed start.
+        try:
+            data = self._boot()
+        except Exception:
+            update_watch.failed("boot")
+            raise
+        update_watch.started()
+        return data
+
+    def _boot(self) -> Dict[str, Any]:
         ai = self._refresh_ai()  # runs `claude auth status`: outside the lock
         with db.LOCK:
             self._active_id = None  # the picker always shows at launch

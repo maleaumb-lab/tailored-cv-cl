@@ -178,12 +178,26 @@ def test_a_crash_marks_the_watch_failed_before_the_dialog(data_dir, calls, monke
     assert states == ["failed"], "written before the dialog waits for the user"
 
 
-def test_a_window_closed_before_the_page_started_marks_the_watch_failed(data_dir, calls, monkeypatch, watch):
+def _window_open_for(monkeypatch, seconds):
+    clock = iter([1000.0, 1000.0 + seconds])
+    monkeypatch.setattr(startup.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(app, "main", lambda: None)
+
+
+def test_a_window_left_open_without_its_page_starting_marks_the_watch_failed(data_dir, calls, monkeypatch, watch):
     import json
 
-    monkeypatch.setattr(app, "main", lambda: None)
+    _window_open_for(monkeypatch, startup.NO_START_SECONDS)
     assert startup.run() == 0
     assert json.loads(watch.read_text())["state"] == "failed"
+
+
+def test_a_window_closed_quickly_during_a_slow_start_leaves_the_watch_pending(data_dir, calls, monkeypatch, watch):
+    import json
+
+    _window_open_for(monkeypatch, startup.NO_START_SECONDS - 1)
+    assert startup.run() == 0
+    assert json.loads(watch.read_text())["state"] == "pending"
 
 
 def test_a_started_page_clears_the_watch(data_dir, calls, monkeypatch, watch):
@@ -207,3 +221,14 @@ def test_boot_clears_the_watch(conn, watch):
 
     assert Api(conn).boot()["ok"] is True
     assert not watch.exists()
+
+
+def test_an_error_inside_boot_marks_the_watch_failed(conn, watch, monkeypatch):
+    import json
+
+    from tailored.api import Api
+
+    api = Api(conn)
+    monkeypatch.setattr(api, "_refresh_ai", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert api.boot()["ok"] is False
+    assert json.loads(watch.read_text())["state"] == "failed"
