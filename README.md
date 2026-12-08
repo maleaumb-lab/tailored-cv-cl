@@ -79,6 +79,25 @@ Open **Cover Letter Editor** in the sidebar. It works like the Résumé Editor: 
   application then records this letter) work as for a résumé. A cover letter cannot be the starting point of
   **Tailor to a job ad**: choose a résumé for that.
 
+### Make a file editable
+
+On **Home**, each Word, PDF or Pages file you keep has a **Make it editable** button. In the editors, the list of
+your documents also has **From a file…**. Your file itself is never changed: the app makes a new document from it.
+
+- The screen shows the lines of your file on the left, page by page, and the document made from them on the right.
+  Click a line to see where it went, or a part of the document to see the line it came from.
+- No line is ever dropped or reworded. A line the app cannot place goes to a **To sort** section (a hidden
+  paragraph in a letter), and the screen counts them. You can change the kind, the language and the template;
+  nothing is saved until you press **Save as a résumé** or **Save as a letter**. **Cancel** saves nothing.
+- **Ask the AI to tidy the structure** sends the lines (without your email, phone, links and street address) and
+  the AI answers with line numbers only: it can move your lines, not change or add a word. **Back to the app's
+  version** undoes it.
+- A PDF does not keep its layout, so the app says so and offers three choices: **Choose a Word file instead**,
+  **Use a simple layout**, or **Ask Claude to recreate the layout** (the closer of the app's two templates, the
+  section order and the fonts; in Copy-paste mode, attach your original file in claude.ai). A Pages file is read
+  through the copy of its pages it keeps inside; when it has none, export it from Pages (File, Export To, Word).
+  Scanned pages (pictures of text) cannot be read.
+
 ### Install (3 steps)
 
 You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You do not need to be technical.
@@ -188,6 +207,28 @@ sur la page, et le panneau **Structure** à droite liste les parties de la lettr
 - **Enregistrer**, **Historique**, **Annuler** et **Rétablir**, **Télécharger le PDF** (une page A4) et
   **Marquer comme envoyée** (la candidature retient alors cette lettre) fonctionnent comme pour un CV. Une lettre
   ne peut pas servir de point de départ à **Adapter à une annonce** : choisissez un CV pour cela.
+
+### Rendre un fichier modifiable
+
+Sur l'**accueil**, chaque fichier Word, PDF ou Pages conservé a un bouton **Rendre modifiable**. Dans les éditeurs,
+la liste de vos documents propose aussi **À partir d'un fichier…**. Votre fichier lui-même n'est jamais modifié :
+l'application en fait un nouveau document.
+
+- L'écran montre à gauche les lignes de votre fichier, page par page, et à droite le document qui en est tiré.
+  Cliquez sur une ligne pour voir où elle est allée, ou sur une partie du document pour voir sa ligne d'origine.
+- Aucune ligne n'est jamais perdue ni reformulée. Une ligne que l'application ne sait pas placer va dans une
+  rubrique **À classer** (un paragraphe masqué dans une lettre), et l'écran les compte. Vous pouvez changer le type,
+  la langue et le modèle ; rien n'est enregistré avant **Enregistrer comme CV** ou **Enregistrer comme lettre**.
+  **Annuler** n'enregistre rien.
+- **Demander à l'IA de ranger la structure** envoie les lignes (sans votre e-mail, votre téléphone, vos liens ni
+  votre adresse) et l'IA ne répond qu'avec des numéros de ligne : elle peut déplacer vos lignes, pas changer ni
+  ajouter un mot. **Revenir à la version de l'application** annule ce rangement.
+- Un PDF ne conserve pas sa mise en page : l'application le dit et propose trois choix, **Choisir plutôt un fichier
+  Word**, **Utiliser une mise en page simple** ou **Demander à Claude de recréer la mise en page** (le plus proche
+  des deux modèles de l'application, l'ordre des rubriques et les polices ; en mode copier-coller, joignez votre
+  fichier d'origine sur claude.ai). Un fichier Pages est lu grâce à la copie de ses pages qu'il contient ; s'il
+  n'en a pas, exportez-le depuis Pages (Fichier, Exporter vers, Word). Les pages scannées (des images de texte) ne
+  peuvent pas être lues.
 
 ### Installation (3 étapes)
 
