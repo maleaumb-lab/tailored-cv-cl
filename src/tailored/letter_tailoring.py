@@ -691,8 +691,10 @@ SECOND_PERSON = frozenset({"you", "your", "yours", "vous", "votre", "vos"})
 _CLAUSE_SPLIT = re.compile(r"\s*;\s*|:\s+|\s+[—–]\s+")
 _LOWER_WORD = re.compile(r"(?<![\w'’])[a-zà-ÿœæ][\w'’-]*")
 _COMMA_SPLIT = re.compile(r",\s+")
-_REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j ai lu que) (.+)")
-_REPORTED_EMPLOYER = re.compile(r"^(?:(?:the|this) (?:company|employer|team)|l entreprise|la societe|l equipe)\b")
+_REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j['’]ai lu que)\s+", re.IGNORECASE)
+_REPORTED_EMPLOYER = re.compile(r"^(?:l entreprise|la societe|l equipe)\b")
+_FIRST_PERSON_MARKER = re.compile(r"\b(?:%s)\b" % "|".join(sorted(FIRST_PERSON)), re.IGNORECASE)
+_BEFORE_CANDIDATE = re.compile(r"\s+(?:(?:and|et)(?:\s+(?:that|que))?|which|que)\s*$", re.IGNORECASE)
 _CLAIMED_QUALIFICATION = re.compile(
     r"^(?:which i (?:bring|have|offer|possess)|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
 )
@@ -735,11 +737,6 @@ def _owner(segment: str, employer_keys: Sequence[str]) -> Optional[str]:
     """Who a part of a sentence speaks of, by the first marker in it: "user" (I, my, je...),
     "employer" (your, vous, the company or the role), or None (a fragment)."""
     folded = " ".join(_words(segment))
-    reported = _REPORTED_FACT.match(folded)
-    if reported:
-        folded = reported[1]
-        if _REPORTED_EMPLOYER.match(folded):
-            return "employer"
     at: Dict[str, int] = {}
     for i, word in enumerate(folded.split()):
         if word in FIRST_PERSON and "user" not in at:
@@ -752,6 +749,27 @@ def _owner(segment: str, employer_keys: Sequence[str]) -> Optional[str]:
             index = len(folded[: match.start()].split())
             at["employer"] = min(at.get("employer", index), index)
     return min(at, key=at.get) if at else None
+
+
+def _reported_parts(segment: str, employer_keys: Sequence[str]) -> Tuple[str, str]:
+    """Split an employer report from any candidate claim that follows it."""
+    reported = _REPORTED_FACT.match(segment)
+    if not reported:
+        return "", segment
+    body = segment[reported.end():]
+    candidate = _FIRST_PERSON_MARKER.search(body)
+    employer = _owner(body, employer_keys) == "employer"
+    if not employer and not _REPORTED_EMPLOYER.match(" ".join(_words(body))):
+        return "", segment
+    if candidate is None:
+        return segment, ""
+    head = body[:candidate.start()]
+    connector = _BEFORE_CANDIDATE.search(head)
+    if not employer and connector is None:
+        return "", segment  # e.g. "l'équipe que j'ai dirigée"
+    boundary = connector.start() if connector else candidate.start()
+    claim = connector.end() if connector and head[connector.start():].strip().lower() not in ("which", "que") else boundary
+    return segment[:reported.end() + boundary].rstrip(), body[claim:].lstrip()
 
 
 def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) -> List[Tuple[str, bool]]:
@@ -767,21 +785,24 @@ def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) ->
     about_employer = speaks_to_reader or bool(words & SECOND_PERSON) or names_employer
     if speaks_to_reader or not words & FIRST_PERSON:
         return [(clause, about_employer)]
-    segments = [p for p in _COMMA_SPLIT.split(clause) if p.strip()]
-    owners = [_owner(p, employer_keys) for p in segments]
-    if not about_employer and "employer" not in owners:
+    parts = []
+    for segment in _COMMA_SPLIT.split(clause):
+        report, claim = _reported_parts(segment.strip(), employer_keys)
+        if report:
+            parts.append((report, "employer", True))
+        if claim:
+            parts.append((claim, _owner(claim, employer_keys), False))
+    if not about_employer and not any(owner == "employer" for _, owner, _ in parts):
         return [(clause, False)]
-    main = next((o for o in owners if o), "employer")
+    main = next((owner for _, owner, reported in parts if owner and not reported), "user")
     units = []
-    for i, (segment, owner) in enumerate(zip(segments, owners)):
+    for i, (segment, owner, reported) in enumerate(parts):
         about_employer = (owner or main) == "employer"
-        folded_segment = " ".join(_words(segment))
-        if owner == "employer" and _REPORTED_FACT.match(folded_segment):
+        if reported:
             continue
-        if not about_employer and i and (owners[i - 1] or main) == "employer":
-            if _CLAIMED_QUALIFICATION.match(folded_segment):
-                # The relative clause claims the qualifications named just before it.
-                units.append((segments[i - 1], False))
+        if not about_employer and i and (parts[i - 1][1] or main) == "employer":
+            if _CLAIMED_QUALIFICATION.match(" ".join(_words(segment))):
+                units.append((parts[i - 1][0], False))
         units.append((segment, about_employer))
     return units
 

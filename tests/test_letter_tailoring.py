@@ -686,7 +686,6 @@ def test_facts_about_the_employer_are_not_checked():
 @pytest.mark.parametrize("sentence", [
     "I read that your company opened a new site in 2024.",
     "I know that Nordvik Pumps was founded in 1952.",
-    "I know that the company opened a new site in 2024.",
     "Je sais que votre entreprise utilise Oracle.",
     "J’ai lu que votre équipe a ouvert un site en 2024.",
     "J’ai lu que l’entreprise utilise Oracle.",
@@ -709,6 +708,22 @@ def test_reporting_an_employer_fact_does_not_hide_a_separate_candidate_claim():
     assert truth("I know that my Oracle certification would help your team.") == [
         ("fact", "certification"), ("name", "Oracle"),
     ]
+
+
+@pytest.mark.parametrize("sentence, expected", [
+    ("I know that your team uses SAP and I have led SAP rollouts.", ["SAP"]),
+    ("I know that your team uses SAP and I led 12 SAP rollouts.", ["12", "SAP"]),
+    ("I read that your team uses Salesforce and that I would fit with my 10 years of SAP.", ["10", "SAP"]),
+    ("Je sais que votre équipe utilise SAP et j'ai dirigé dix déploiements SAP.", ["10", "SAP"]),
+    ("J'ai lu que votre équipe utilise SAP et que je maîtrise SAP.", ["SAP"]),
+    ("As an SAP expert, I know that your team uses SAP.", ["SAP"]),
+    ("I know that the company I founded used SAP for 10 years.", ["10", "SAP"]),
+    ("I know that the team I led at Calvane Pumps used SAP.", ["SAP"]),
+    ("I know that the company opened a new site in 2024.", ["2024"]),
+    ("I know that, at Nordvik Pumps, you lead a team of 12 and I managed 40 people.", ["40"]),
+])
+def test_reported_facts_only_exempt_the_employer_clause(sentence, expected):
+    assert sorted(text for _, text in truth(sentence)) == expected
 
 
 def test_ordinary_words_starting_a_sentence_are_not_names():
