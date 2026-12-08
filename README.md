@@ -9,19 +9,15 @@
 >   to any saved version, and **Download PDF**;
 > - write a cover letter the same way in the **Cover Letter Editor** (see below);
 > - keep notes about your experience in **Your Data**, see your résumés by industry, the history of what you made
->   and the app's log, and download all your data or import it into another profile;
+>   and the app's log, and download your notes, résumés, letters, label groups and Job Spotter offers and targets
+>   (or import them into another profile). Not in the download: photos, job ads, tailorings, applications, saved
+>   versions and the original files you brought in;
 > - **tailor a résumé to a job ad**: paste the ad or bring it as a file on Home, choose your angle, and get a new
 >   résumé (yours stays as it is) with the facts to check and what the ad asks for that your résumé does not show.
->   Withheld from the AI: your email, phone and links, and your street address and postcode, wherever they are
->   repeated in your résumé, your notes or the tailoring fields (any other email address or phone number written
->   there too). Sent: city and country names, and the job ad as you pasted it. Known limits, sent as written: an
->   address written differently from your contact line (an abbreviation such as "r. des Lilas", the street name
->   alone, a district); a square or place name without a number ("Place Bellecour"); a 4-digit postcode typed
->   in an "Other" contact.
-> - **write a cover letter for a job ad**, alone or with the tailored résumé in one request (see below).
->
-> Still to come: fonts per part of the document, turning a file you bring in into a
-> document you can edit, and the analytics.
+>   See **What is sent to the AI** below for what is withheld.
+> - **write a cover letter for a job ad**, alone or with the tailored résumé in one request (see below);
+> - make a Word or PDF file editable, collect job offers in **Job Spotter**, label keywords, and follow your
+>   applications in **Analytics**.
 >
 > **Aperçu.** Cette version permet de :
 >
@@ -33,21 +29,16 @@
 >   revenir à une version enregistrée, et **Télécharger le PDF** ;
 > - rédiger une lettre de motivation de la même façon dans l'**Éditeur de lettre** (voir plus bas) ;
 > - noter vos expériences dans **Vos données**, voir vos CV par secteur, l'historique de ce que vous avez produit
->   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil ;
+>   et le journal de l'app, et télécharger vos notes, CV, lettres, groupes d'étiquettes, offres et cibles du
+>   Repérage d'offres (ou les importer dans un autre profil). Absents du téléchargement : les photos, les annonces,
+>   les adaptations, les candidatures, les versions enregistrées et les fichiers d'origine apportés ;
 > - **adapter un CV à une annonce** : collez l'annonce ou apportez-la en fichier sur l'Accueil, choisissez votre
 >   angle, et obtenez un nouveau CV (le vôtre reste tel quel) avec les faits à vérifier et ce que l'annonce demande
->   et que votre CV ne montre pas. Non envoyés à l'IA : votre e-mail, votre téléphone et vos liens, ainsi que votre
->   rue et votre code postal, partout où ils sont repris dans votre CV, vos notes ou les champs de l'adaptation
->   (de même que toute autre adresse e-mail ou numéro de téléphone écrit à ces endroits). Envoyés : les noms de
->   ville et de pays, et l'annonce telle que vous l'avez collée. Limites connues, envoyées telles qu'écrites :
->   une adresse écrite autrement que dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la
->   rue seul, un arrondissement) ; un nom de place ou de square sans numéro (« Place Bellecour ») ; un code
->   postal à 4 chiffres tapé dans un contact « Autre ».
+>   et que votre CV ne montre pas. Voir **Ce qui est envoyé à l'IA** plus bas pour ce qui est retiré.
 > - **écrire une lettre de motivation pour une annonce**, seule ou avec le CV adapté en une seule demande (voir
->   plus bas).
->
-> À venir : les polices par partie du document, la transformation d'un fichier apporté en
-> document modifiable, et les statistiques.
+>   plus bas) ;
+> - rendre modifiable un fichier Word ou PDF, rassembler des offres dans le **Repérage d'offres**, étiqueter des
+>   mots-clés et suivre vos candidatures dans les **Statistiques**.
 
 English first, then [français](#français).
 
@@ -143,7 +134,7 @@ Editor), step 2 asks **What do you want?**: **Résumé** (the tailoring above, u
 - One job is one application: **Mark as sent** on the résumé or on the letter marks it. **Write a cover letter for
   this job** on a finished résumé starts the letter from that résumé.
 
-What is sent to the AI for a letter: the job ad as you pasted it, the company and role, your résumé (without your
+What is sent to the AI for a letter: the job ad (its contact details withheld), the company and role, your résumé (without your
 contact details), the notes you ticked, what you typed (emphasis, angle, notes, why this employer), the points you
 labelled, the length and language, and the paragraphs of the letters you ticked as examples. Withheld everywhere,
 including in the example letters and the hook: your email, phone, links, street address and postcode (and any other
@@ -164,7 +155,7 @@ paste them or give it a file.
   languages of the job, and the résumé to compare with. **Fill from my résumé** proposes targets from that résumé.
 - **Quick score** (0 to 100): worked out on your Mac from your targets and your résumé, always the same for the
   same offer, with the reasons listed. **Rate with AI** (optional, 10 offers at a time) goes through the AI you
-  chose in Settings; your contacts are left out of what is sent.
+  chose in Settings; see **What is sent to the AI** below.
 - **More like this** and **Less like this** move similar offers a little up or down; click again to undo.
 - **Table** or **Cards**, filters by stage, score and text. Each offer has a sheet with its fields, its original
   text, a note, its stage (New, Shortlisted, Applied, Interview, Offer, Rejected, Archived), and the buttons
@@ -259,6 +250,27 @@ press Return. Copy `app.db` and `files` somewhere safe to make a backup.
 2. To remove everything, including your documents, also move the folder
    `~/Library/Application Support/Tailored CV + CL` to the Trash. This cannot be undone, so back up first if you are
    unsure.
+
+### What is sent to the AI
+
+Before the first request of each kind, the app shows exactly what will be sent. A withheld detail is replaced by a
+placeholder and put back in the answer on your Mac.
+
+- **Tailor a résumé, write a cover letter**: your résumé, the job ad, the notes you tick and what you type. Your
+  name and title are sent. Withheld everywhere (résumé, ad, notes, fields, example letters): your email, phone,
+  links, street address and postcode, and any other email address or phone number. City and country names are
+  sent.
+- **Job Spotter, Rate with AI**: the offers, your targets and the résumé chosen in your targets, withheld the same
+  way (your name is sent with the résumé). Without a résumé, only email addresses and phone numbers are recognised.
+- **Suggest labels**: the words of the document, without your name and without the contact details above.
+- **Sort with the AI** (Your Data): your notes, without any email address or phone number, nor the contact details of
+  your latest résumé.
+- **Ask the AI to tidy the structure** (making a file editable): the lines of the file, without the contact details
+  described in that section. Your name is sent.
+
+Known limits, sent as written: an address written differently from your contact line (an abbreviation such as
+"r. des Lilas", the street name alone, a district); a square or place name without a number ("Place Bellecour");
+a 4-digit postcode typed in an "Other" contact.
 
 ### Privacy
 
@@ -374,7 +386,7 @@ un collage).
 - Une offre, une candidature : **Marquer comme envoyée** sur le CV ou sur la lettre la marque. **Écrire une lettre
   de motivation pour ce poste** sur un CV adapté fait partir la lettre de ce CV.
 
-Ce qui est envoyé à l'IA pour une lettre : l'annonce telle que vous l'avez collée, l'entreprise et le poste, votre
+Ce qui est envoyé à l'IA pour une lettre : l'annonce (sans les coordonnées qu'elle contient), l'entreprise et le poste, votre
 CV (sans vos coordonnées), les notes cochées, ce que vous avez saisi (points à mettre en avant, angle, notes,
 pourquoi cet employeur), les points étiquetés, la longueur et la langue, et les paragraphes des lettres cochées
 comme exemples. Retirés partout, y compris dans les lettres d'exemple et l'accroche : votre e-mail, votre
@@ -397,7 +409,7 @@ va jamais en ligne pour cette partie** : les offres n'arrivent que si vous les c
   éviter, les langues du poste et le CV de référence. **Remplir depuis mon CV** propose des cibles tirées de ce CV.
 - **Note rapide** (de 0 à 100) : calculée sur votre Mac à partir de vos cibles et de votre CV, toujours la même
   pour la même offre, avec ses raisons. **Noter avec l'IA** (facultatif, 10 offres à la fois) passe par l'IA
-  choisie dans les Réglages ; vos coordonnées sont retirées de ce qui est envoyé.
+  choisie dans les Réglages ; voir **Ce qui est envoyé à l'IA** plus bas.
 - **Plus comme celle-ci** et **Moins comme celle-ci** font monter ou descendre un peu les offres semblables ; un
   second clic annule.
 - **Tableau** ou **Cartes**, filtres par étape, note et texte. Chaque offre a une fiche avec ses champs, son texte
@@ -507,6 +519,28 @@ pour faire une sauvegarde.
 2. Pour tout supprimer, y compris vos documents, mettez aussi le dossier
    `~/Library/Application Support/Tailored CV + CL` à la Corbeille. C'est irréversible : faites d'abord une sauvegarde
    en cas de doute.
+
+### Ce qui est envoyé à l'IA
+
+Avant la première demande de chaque type, l'application montre exactement ce qui sera envoyé. Une coordonnée
+retirée est remplacée par un repère et remise dans la réponse, sur votre Mac.
+
+- **Adapter un CV, écrire une lettre** : votre CV, l'annonce, les notes cochées et ce que vous saisissez. Votre nom
+  et votre titre sont envoyés. Retirés partout (CV, annonce, notes, champs, lettres d'exemple) : votre e-mail, votre
+  téléphone, vos liens, votre rue et votre code postal, ainsi que toute autre adresse e-mail ou numéro de
+  téléphone. Les noms de ville et de pays sont envoyés.
+- **Repérage d'offres, Noter avec l'IA** : les offres, vos cibles et le CV choisi dans vos cibles, retirés de la
+  même façon (votre nom part avec le CV). Sans CV, seuls les adresses e-mail et les numéros de téléphone sont
+  reconnus.
+- **Proposer des étiquettes** : les mots du document, sans votre nom ni les coordonnées ci-dessus.
+- **Classer avec l'IA** (Vos données) : vos notes, sans aucune adresse e-mail ni numéro de téléphone, ni les coordonnées
+  de votre CV le plus récent.
+- **Demander à l'IA de ranger la structure** (rendre un fichier modifiable) : les lignes du fichier, sans les
+  coordonnées décrites dans cette partie. Votre nom est envoyé.
+
+Limites connues, envoyées telles qu'écrites : une adresse écrite autrement que dans vos coordonnées (une
+abréviation comme « r. des Lilas », le nom de la rue seul, un arrondissement) ; un nom de place ou de square sans
+numéro (« Place Bellecour ») ; un code postal à 4 chiffres tapé dans un contact « Autre ».
 
 ### Confidentialité
 

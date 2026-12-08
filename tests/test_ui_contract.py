@@ -340,3 +340,12 @@ def test_the_calendar_ramp_is_one_green_ramp_of_five_steps_in_both_themes():
     # charts are drawn through DOM APIs only
     for path in ANALYTICS_JS.glob("*.js"):
         assert "innerHTML" not in path.read_text(encoding="utf-8"), path.name
+
+
+def test_readme_states_the_download_and_what_is_sent_accurately():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    for stale in ("download all your data", "télécharger toutes vos données", "Still to come", "À venir",
+                  "the job ad as you pasted it", "l'annonce telle que vous l'avez collée"):
+        assert stale not in readme, stale
+    assert "### What is sent to the AI" in readme and "### Ce qui est envoyé à l'IA" in readme
+    assert "Not in the download: photos" in readme and "Absents du téléchargement : les photos" in readme
