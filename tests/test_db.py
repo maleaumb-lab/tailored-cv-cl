@@ -120,3 +120,20 @@ def test_second_failed_migration_keeps_the_first_backup(conn, tmp_path_factory):
             assert backup.execute("SELECT count(*) FROM profiles").fetchone()[0] == count, path.name
         finally:
             backup.close()
+
+
+def test_a_stale_partial_backup_is_replaced_and_the_backup_has_no_wal(conn, tmp_path_factory):
+    data = paths.data_dir()
+    (data / ("app.db.bak-%d.partial" % LATEST)).write_bytes(b"garbage" * 1000)
+    mig = _copy_migrations(tmp_path_factory, "%03d_x.sql" % (LATEST + 1), "CREATE TABLE extra (id INTEGER);")
+    assert db.migrate(conn, migrations_dir=mig) == LATEST + 1
+    backup_path = data / ("app.db.bak-%d" % LATEST)
+    names = {p.name for p in data.iterdir()}
+    assert not any(name.startswith("app.db.bak-") and name != backup_path.name for name in names), names
+    backup = sqlite3.connect(str(backup_path))
+    try:
+        assert backup.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert backup.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    finally:
+        backup.close()
+    assert not any(name.startswith("app.db.bak-") and name != backup_path.name for name in {p.name for p in data.iterdir()})

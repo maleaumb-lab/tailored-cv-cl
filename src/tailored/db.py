@@ -84,11 +84,21 @@ def _backup(conn: sqlite3.Connection, db_file: Path, version: int) -> Path:
     even when another connection's read snapshot blocks a checkpoint."""
     target = _backup_path(db_file, version)
     partial = target.with_name(target.name + ".partial")
-    out = sqlite3.connect(str(partial))
+    sidecars = [Path(str(partial) + suffix) for suffix in ("-wal", "-shm", "-journal")]
+    for leftover in [partial] + sidecars:
+        if leftover.exists():
+            leftover.unlink()  # from an interrupted backup: never a database to keep
+    out = sqlite3.connect(str(partial), isolation_level=None)
     try:
         conn.backup(out)
+        # One self-contained file: the copy keeps the source's WAL mode otherwise, and
+        # opening it would leave -wal and -shm files beside it.
+        out.execute("PRAGMA journal_mode=DELETE")
     finally:
         out.close()
+    for leftover in sidecars:  # SQLite may leave an empty -shm after leaving WAL mode
+        if leftover.exists():
+            leftover.unlink()
     partial.replace(target)
     return target
 
