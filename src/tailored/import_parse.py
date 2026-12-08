@@ -776,22 +776,41 @@ def _stands_alone(res: _Result, n: int) -> bool:
 
 
 _BODY_ACTION = re.compile(
-    r"^(?:built|created|delivered|designed|developed|grew|implemented|increased|led|managed|moved|"
+    r"^(?:(?:i|we)\s+)?(?:built|created|delivered|designed|developed|grew|implemented|increased|led|managed|moved|"
     r"opened|organised|organized|planned|ran|reduced|shipped|worked)\s", re.IGNORECASE,
 )
+_CONTACT_LABEL = re.compile(
+    r"\b(?:address|adresse|home|office|postal|postcode|phone|telephone|email|e-mail|mail|tel|mobile|"
+    r"domicile|bureau|anschrift|direccion|indirizzo|adres|telefono|telefon|wohnort|"
+    r"handy|website|site web|codice postale|codigo postal)\b",
+)
+_CONTACT_POSTCODE = re.compile(r"^(?:(?:[A-Z]{1,2}-)?\d{4,5}(?:[- ]\d{4})?|\d{4} ?[A-Z]{2})(?=\s+|$)")
+_EXPLICIT_URL = re.compile(r"\b(?:https?://|www\.)\S+", re.IGNORECASE)
 
 
-def _plain_heading_after_contact(res: _Result, n: int, following: int) -> bool:
+def _contact_block_detail(text: str) -> bool:
+    if (withholding._EMAIL_RE.search(text) or withholding._PHONE_RE.search(text)
+            or _EXPLICIT_URL.search(text) or _CONTACT_POSTCODE.match(text)):
+        return True
+    street = withholding.import_street_like(text, in_contact_zone=True)
+    if _BODY_ACTION.match(text):
+        # A figure or a street mentioned in a work bullet is weak address evidence.
+        return street and bool(re.search(r"\b\d+[A-Za-z]?(?:[,?.]|\s*$)", text))
+    return street or strong_contact(text)
+
+
+def _plain_heading_after_contact(res: _Result, n: int, following: int, name: str) -> bool:
     """A plain heading followed by a bullet or a work description can end a Contact block."""
     line, next_line = res.lines[n], res.lines[following]
     if line.get("column") != next_line.get("column") or not (
             _is_bullet(next_line) or _BODY_ACTION.match(res.text(following))):
         return False
     text = res.text(n).rstrip(" :")
-    return bool(text and text[0].isupper() and len(text.split()) <= 6
+    label = plain(text)
+    return bool(text and text[0].isupper() and label != name and not _CONTACT_LABEL.search(label)
+                and len(text.split()) <= 6
                 and re.fullmatch(r"[\w][\w\s'’&-]*", text) and not _digits(text)
-                and not (strong_contact(text) or withholding.import_street_like(text, in_contact_zone=True)
-                         or _is_bullet(line)))
+                and not (_contact_block_detail(text) or _is_bullet(line)))
 
 
 _JOB_WORDS = re.compile(
@@ -848,13 +867,28 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
     for i, n in enumerate(res.order):  # an entry's title followed by its dates is no section
         if headings[n] == "custom" and i + 1 < len(res.order) and only_dates(res.text(res.order[i + 1])):
             headings[n] = None
-    current = None
-    for n, following in zip(res.order, res.order[1:]):
-        if current == "contact" and headings[n] is None and _plain_heading_after_contact(res, n, following):
-            headings[n] = "custom"
-        current = headings[n] or current
     known = next((res.order.index(n) for n in res.order if headings[n] not in (None, "custom")), len(res.order))
     name = _find_name(res, body_size, known)
+    name_text = plain(res.text(name)) if name is not None else ""
+    # Look ahead to the next recognised heading in each column before inferring an
+    # unstyled heading. A contact detail anywhere in that run keeps the block open.
+    detail_ahead: Dict[Any, bool] = {}
+    still_contact = set()
+    for n in reversed(res.order):
+        column = res.lines[n].get("column")
+        if headings[n]:
+            detail_ahead[column] = False
+        else:
+            if detail_ahead.get(column):
+                still_contact.add(n)
+            elif _contact_block_detail(res.text(n)):
+                detail_ahead[column] = True
+    current = None
+    for n, following in zip(res.order, res.order[1:]):
+        if (current == "contact" and headings[n] is None and n not in still_contact
+                and _plain_heading_after_contact(res, n, following, name_text)):
+            headings[n] = "custom"
+        current = headings[n] or current
     reserved = set()
     if name is not None:
         headings[name] = None

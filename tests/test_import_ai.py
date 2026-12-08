@@ -363,13 +363,14 @@ def test_plain_heading_ends_the_contact_zone(heading):
     source = X._Lines()
     for text in ["Avery Finch", "Service Engineer", "CONTACT", "ADDRESS", "Avenue Foch, Paris",
                  "avery@example.org", heading, "Opened 3 stores on Calle Mayor",
-                 "Ran the Avenue project for Booking.com"]:
+                 "Ran the Avenue project for Booking.com", "Managed 15000 customers",
+                 "Moved 2500 pallets to the 75011 depot", "Lyon 2024"]:
         source.add(text)
     extracted = {"file_type": "pdf", "lines": source.items}
     local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
     payload, mapping = A.build_payload(extracted, local, "resume", "en")
     assert 5 in A.contact_zone(extracted, local)
-    assert A.contact_zone(extracted, local).isdisjoint({7, 8, 9})
+    assert A.contact_zone(extracted, local).isdisjoint(range(7, 13))
     assert "Avenue Foch" in mapping.values()
     assert "Opened 3 stores on Calle Mayor" in payload["lines"]
     assert "Ran the Avenue project" in payload["lines"]
@@ -482,3 +483,33 @@ def test_dutch_postcode_like_body_text_is_sent(text):
 ])
 def test_mixed_case_domains_in_the_zone_and_letters(text, any_case, found):
     assert sorted(set(A._domains(text, any_case))) == found
+
+
+@pytest.mark.parametrize("sidebar", [
+    [("Address", {}), ("• Kerkstraat 5", {}), ("• Calle Mayor 5", {}), ("• Hauptstraße 12", {})],
+    [("Avery Finch", {}), ("Kerkstraat 5", {"list": True}), ("Hauptstraße 12", {"list": True}),
+     ("Calle Mayor 5, Madrid", {"list": True})],
+    [("Home address", {}), ("Kerkstraat 5", {"list": True}), ("Office", {}), ("• Hauptstraße 12", {})],
+    [("Postal", {}), ("Led Zeppelin Straße 4? no", {}), ("Lyon Office", {}),
+     ("Opened Monday to Friday", {}), ("Hauptstraße 12", {})],
+    [("Visitor Information", {}), ("Opened Monday to Friday", {}), ("Hauptstraße 12", {})],
+    [("Lyon Office", {}), ("Opened Monday to Friday", {}), ("SKILLS", {}), ("Calle Nueva 31", {})],
+])
+def test_contact_sidebar_keeps_addresses_after_labels(sidebar):
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE"] + ["Managed 15000 customers"] * 7:
+        source.add(text, column=1)
+    source.add("CONTACT", column=2)
+    for text, options in sidebar:
+        source.add(text, column=2, **options)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    for street in ("Kerkstraat 5", "Calle Mayor 5", "Hauptstraße 12"):
+        if any(street in text for text, _ in sidebar):
+            assert street not in payload["lines"]
+            assert street in " ".join(mapping.values())
+    if any(text == "SKILLS" for text, _ in sidebar):
+        assert local["roles"]["sections"][-1]["type"] == "skills"
+        assert "Calle Nueva 31" in payload["lines"]
+    assert "Managed 15000 customers" in payload["lines"]
