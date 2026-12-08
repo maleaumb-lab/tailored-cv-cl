@@ -253,3 +253,14 @@ def test_notes_are_shown_as_text_only():
     assert "text: part" in md_view
     for name in ("innerHTML", "DOMParser", "createContextualFragment", "srcdoc", "marked"):
         assert name not in md_view
+
+
+def test_the_old_home_placeholder_strings_and_styles_are_gone(en, fr):
+    old_keys = ("home.zone_hint", "home.import_resume", "home.import_letter", "home.import_later", "home.back")
+    assert [k for k in old_keys if k in en or k in fr] == []
+    css = (UI / "css" / "app.css").read_text(encoding="utf-8")
+    for selector in (".import-panel", ".import-main", ".import-title", ".import-text", ".zones.is-focused"):
+        assert selector not in css, selector
+    # .back-btn stays: Your Data's topic view uses it
+    assert ".back-btn" in css
+    assert "back-btn" in (UI / "js" / "data" / "your_data.js").read_text(encoding="utf-8")
