@@ -145,7 +145,8 @@
 
 /* ---------- the view: full height, its own scrolling ---------- */
 
-.content[data-view="resume_editor"] {
+.content[data-view="resume_editor"],
+.content[data-view="letter_editor"] {
   padding: 0;
   overflow: hidden;
 }
@@ -600,23 +601,29 @@
   outline-offset: 0.5mm;
 }
 
-/* The panel's tabs: Structure, Typography (the chosen one underlined in gold). */
+/* The panel's tabs: Structure, Typography, Labels (the chosen one underlined in gold). They
+   share the panel's width, so the French names (Typographie, Étiquettes) fit too. */
 .ed-tabs {
   position: sticky;
   top: 0;
   z-index: 2;
   display: flex;
-  gap: 4px;
-  padding: 10px 12px 0;
+  gap: 2px;
+  padding: 10px 8px 0;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 .ed-tab {
+  flex: 1 1 auto;
+  min-width: 0;
   height: 32px;
-  padding: 0 10px;
+  padding: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   color: var(--ink-2);
   font-family: var(--serif);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
   background: transparent;
   border: 0;

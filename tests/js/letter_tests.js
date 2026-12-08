@@ -75,6 +75,12 @@ for (const { key: tpl } of listTemplates()) {
   }
 }
 
+test('the Cover Letter Editor uses the full width of the content area, as the Résumé Editor does', () => {
+  const style = getComputedStyle(view);
+  assertEqual([style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft], ['0px', '0px', '0px', '0px']);
+  assertEqual(style.overflowY, 'hidden');
+});
+
 test('render: a hidden recipient, subject or paragraph is left out; the editor shows it dimmed', () => {
   const content = copy(SAMPLES.en);
   content.hidden_blocks = ['recipient', 'subject'];

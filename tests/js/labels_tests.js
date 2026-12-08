@@ -757,6 +757,25 @@ async function openEditor() {
   return profile;
 }
 
+test('the side panel tabs fit in French', async () => {
+  await i18n.load('fr');
+  try {
+    await openEditor();
+    await document.fonts.ready;
+    const bar = view.querySelector('.ed-tabs');
+    const tabs = Array.from(bar.querySelectorAll('[role="tab"]'));
+    assertEqual(tabs.map((tab) => tab.textContent), ['Structure', 'Typographie', 'Étiquettes']);
+    const right = bar.getBoundingClientRect().right;
+    for (const tab of tabs) {
+      assert(tab.getBoundingClientRect().right <= right + 0.5, `${tab.textContent} is not cut off`);
+      assert(tab.scrollWidth <= tab.clientWidth + 1, `${tab.textContent} fits in its tab`);
+    }
+  } finally {
+    leaveResumeEditor();
+    await i18n.load('en');
+  }
+});
+
 test('the sample opens with three groups and its labels; Show labels draws them', async () => {
   await openEditor();
   const toggle = view.querySelector('.ed-tools .lbl-toggle');
