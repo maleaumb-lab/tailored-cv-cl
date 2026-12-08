@@ -758,6 +758,24 @@ for (const tpl of ['classic', 'modern']) {
   });
 }
 
+for (const tpl of ['classic', 'modern']) {
+  test(`page ${tpl}: an empty bullet shows its placeholder on one line, not one letter per line`, () => {
+    const { state, page, field } = setup(tpl);
+    const result = state.apply({ type: 'addBullet', sectionId: 's2', entryId: 'e3', afterId: 'b7' });
+    assert(result.ok, 'bullet added');
+    const li = field(`sections.s2.entries.e3.bullets.${result.id}.text`);
+    assert(li && li.textContent === '', 'the new bullet is empty');
+    page.focusPath(li.dataset.path); // its entry is being edited: the placeholder shows
+    const before = getComputedStyle(li, '::before');
+    assertEqual(before.content, '"Bullet point"');
+    assertEqual(before.position, 'static', 'the placeholder flows as text, not in the dot box');
+    const line = field('sections.s2.entries.e3.bullets.b7.text');
+    const oneLine = parseFloat(getComputedStyle(line).lineHeight) || 16;
+    assert(li.getBoundingClientRect().height < oneLine * 2.2, `one line high (${li.getBoundingClientRect().height}px)`);
+    page.destroy();
+  });
+}
+
 test('page: zoom fits the width by default and can show 100 %', () => {
   stage.style.width = '700px';
   const { page } = setup();

@@ -448,6 +448,17 @@
   font-weight: 400;
 }
 
+/* An empty bullet's ::before is its placeholder text, not the dot: let it flow as text
+   (inside the 1.25 mm dot box it would stack one letter per line). */
+.doc-sheet.is-editable .doc-bullet[data-placeholder]:empty::before {
+  position: static;
+  width: auto;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+  background: none;
+}
+
 .doc-sheet.is-editable [data-path] {
   min-width: 6mm;
 }
