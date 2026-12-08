@@ -298,9 +298,46 @@ def test_a_letter_s_blocks_and_body(tmp_path, kind):
     assert rows[10] == "My portfolio is at %s and I work with Node.js and ASP.NET." % ph["Camille-Durand.fr"]
 
 
-def test_without_section_titles_the_zone_stops_after_8_lines(tmp_path):
-    rows, ph, zone = _rows(F.lines_docx(tmp_path / "n.docx", F.NO_TITLES), "resume")
-    assert max(zone) <= 8
+def test_contact_section_after_the_main_pdf_column_is_withheld():
+    source = X._Lines()
+    for text in ["Avery Finch", "EXPERIENCE", "Service Engineer", "2020 - 2024"] + ["Managed 15000 customers"] * 5:
+        source.add(text, column=1)
+    for text in ["CONTACT", "Hauptstraße 12, Berlin", "Calle Mayor 5", "Avenue Foch, Paris",
+                 "SKILLS", "Built dashboards for 15000 customers", "Calle Nueva 31"]:
+        source.add(text, column=2)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert set(local["roles"]["contact_titles"]) == {10}
+    assert {"Hauptstraße 12", "Calle Mayor 5", "Avenue Foch"} <= set(mapping.values())
+    for text in ("Hauptstraße 12", "Calle Mayor 5", "Avenue Foch"):
+        assert text not in payload["lines"]
+    for text in ("Managed 15000 customers", "Built dashboards for 15000 customers", "Calle Nueva 31"):
+        assert text in payload["lines"]
+
+
+@pytest.mark.parametrize("source_type", ["body", "header"])
+def test_address_late_in_the_header_is_withheld(source_type):
+    source = X._Lines()
+    source.add("Avery Finch", size=22)
+    source.add("Service Engineer")
+    for n in range(6):
+        source.add("Profile line %d" % n)
+    source.add("Avenue Foch, Paris", source=source_type)
+    if source_type == "body":
+        source.add("avery@example.org")  # the parser places the adjacent address in the header
+    source.add("EXPERIENCE")
+    source.add("Managed 15000 customers", list=True)
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en")
+    assert 9 in A.contact_zone(extracted, local)
+    payload, _ = A.build_payload(extracted, local, "resume", "en")
+    assert "Avenue Foch" not in payload["lines"]
+    assert "Managed 15000 customers" in payload["lines"]
+
+
+def test_without_section_titles_body_figures_are_still_sent(tmp_path):
+    rows, _, _ = _rows(F.lines_docx(tmp_path / "n.docx", F.NO_TITLES), "resume")
     assert rows[5] == "Planned 2500 deliveries"  # in the zone, no sign of an address
     assert rows[9] == "Managed 15000 customers across Europe"
     assert rows[10] == "Shipped 12000 parcels to Lyon"

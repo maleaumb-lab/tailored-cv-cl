@@ -385,8 +385,8 @@ def _domains(text: str, any_case: bool = False) -> List[str]:
 
 def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
     """The lines of the contact zone. A letter: its sender and recipient lines, and the lines
-    above the greeting (at most the first 8; the first 8 without a greeting). A résumé: the lines at the top, up to the first
-    section title, bullet or dated entry, and at most 8."""
+    above the greeting (up to 8). A résumé: lines placed in the header or a Contact section,
+    plus the first 8 lines up to the first section title, bullet or dated entry."""
     order = [line["n"] for line in extracted["lines"]]
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
@@ -396,7 +396,18 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
         return zone | set(top)
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
-    return set(order[: min(end, _ZONE_LINES)])
+    zone = set(order[: min(end, _ZONE_LINES)])
+    roles = local.get("roles", {})
+    contact_titles = set(roles.get("contact_titles", []))
+    section_titles = {section["title"] for section in roles.get("sections", [])}
+    in_contact = False
+    for line in extracted["lines"]:
+        n = line["n"]
+        if n in contact_titles or n in section_titles:
+            in_contact = n in contact_titles
+        if in_contact or line.get("source") == "header" or any(p.startswith("header.") for p in paths[n]):
+            zone.add(n)
+    return zone
 
 
 class _Held:
