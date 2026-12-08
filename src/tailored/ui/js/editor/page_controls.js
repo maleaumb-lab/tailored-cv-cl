@@ -12,6 +12,7 @@ import { t } from '../i18n.js';
 import * as templates from '../doc/templates.js';
 
 const HIDE_DELAY_MS = 320;
+const SECTION_TITLE = /^sections\.([^.]+)\.title$/;
 
 // Items are found through data-id and the content, never through the DOM nesting of the
 // sheet (the renderer may wrap or split blocks to break pages).
@@ -46,8 +47,15 @@ export function createHoverControls(ctx) {
     return null;
   }
 
-  // The innermost section, entry or bullet element around `node`.
+  // The innermost section, entry or bullet element around `node`. A section's title belongs
+  // to the section, although the renderer draws it inside the first entry's lead.
   function itemAt(node) {
+    const field = node && node.closest ? node.closest('[data-path]') : null;
+    const title = field ? SECTION_TITLE.exec(field.dataset.path) : null;
+    if (title && locate(title[1])) {
+      const sectionEl = wrap.querySelector(`.doc-section[data-id="${title[1]}"]`);
+      if (sectionEl) return sectionEl;
+    }
     let el = node && node.closest ? node.closest('[data-id]') : null;
     while (el && wrap.contains(el)) {
       if (locate(el.dataset.id)) return el;

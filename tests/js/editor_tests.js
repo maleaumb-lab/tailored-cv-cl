@@ -732,6 +732,32 @@ test('page: the inline controls of a hovered item move, hide, delete and add wit
   page.destroy();
 });
 
+for (const tpl of ['classic', 'modern']) {
+  test(`page ${tpl}: the pointer over a section title shows that section's controls, not its first entry's`, () => {
+    const { state, page, field } = setup(tpl);
+    const over = (el) => el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+    const bar = page.element.querySelector('.ed-hover');
+    // The renderer puts a section's title inside its first entry's lead (page breaks).
+    const title = field('sections.s2.title');
+    assert(title.closest('[data-id="e2"]'), 'the title sits inside the first entry');
+    over(title);
+    assert(!bar.hidden, 'controls shown');
+    assertEqual(page.element.querySelector('.ed-hovered').dataset.id, 's2', 'the section is the hovered item');
+    assertEqual(bar.querySelector('[data-action="hide"]').getAttribute('aria-label'), i18n.t('editor.hide.section'));
+    bar.querySelector('[data-action="hide"]').click();
+    assertEqual(section(state.get(), 's2').visible, false, 'the section was hidden, not its first entry');
+    assertEqual(entry(state.get(), 's2', 'e2').visible, true);
+    // The first entry's own heading still gives the entry's controls.
+    over(field('sections.s2.entries.e2.title'));
+    assertEqual(page.element.querySelector('.ed-hovered').dataset.id, 'e2');
+    assertEqual(bar.querySelector('[data-action="hide"]').getAttribute('aria-label'), i18n.t('editor.hide.entry'));
+    // A compact section (skills) keeps its title outside the entries: the section too.
+    over(field('sections.s4.title'));
+    assertEqual(page.element.querySelector('.ed-hovered').dataset.id, 's4');
+    page.destroy();
+  });
+}
+
 test('page: zoom fits the width by default and can show 100 %', () => {
   stage.style.width = '700px';
   const { page } = setup();
