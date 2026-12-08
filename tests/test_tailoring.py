@@ -228,6 +228,57 @@ def test_a_phone_written_with_no_break_spaces_is_withheld():
     _round_trip(base, payload, mapping)
 
 
+@pytest.mark.parametrize("contacts, text, kept, gone", [
+    ([("city", "New York, NY 10001")], "Opened the New York office; moved to new york later; mail to NY 10001.",
+     ["New York office", "new york later"], ["NY 10001", "10001"]),
+    ([("city", "London SW1A 1AA, United Kingdom")], "Led sales across the United Kingdom from SW1A 1AA.",
+     ["United Kingdom"], ["SW1A 1AA"]),
+    ([("city", "Le Havre, France"), ("other", "Available from 2027"), ("other", "Driving licence B")],
+     "Holds a Driving licence B; based in Le Havre; available from 2027.",
+     ["Driving licence B", "Le Havre", "available from 2027"], []),
+    ([("city", "12 rue des Lilas, 75011 Paris"), ("other", "Open to relocation")],
+     "Open to relocation in Europe; office near rue des Lilas.",
+     ["Open to relocation"], ["rue des Lilas", "75011"]),
+])
+def test_places_without_a_number_or_a_street_are_sent_and_the_address_is_not(contacts, text, kept, gone):
+    base = sample()
+    _set_contacts(base, *contacts)
+    base["sections"][1]["entries"][0]["bullets"][0]["text"] += " " + text
+    payload, mapping = sent(base)
+    leaves = json.dumps(payload, ensure_ascii=False)
+    for words in kept:
+        assert words in leaves, words
+    for words in gone:
+        assert words not in leaves, words
+    _round_trip(base, payload, mapping)
+
+
+def test_an_address_written_without_its_accents_or_hyphen_is_withheld_and_restored_as_written():
+    base = sample()
+    _set_contacts(base, ("city", "12 rue de l'Église, 75011 Paris"), ("other", "3 avenue Jean-Jaurès, 69007 Lyon"))
+    base["sections"][0]["entries"][0]["text"] += " Near RUE DE L’EGLISE and rue de l'eglise."
+    base["sections"][1]["entries"][0]["bullets"][0]["text"] += " Then avenue Jean Jaures, now AVENUE JEAN JAURÈS."
+    payload, mapping = sent(base)
+    leaves = _leaves(payload)
+    for words in ("eglise", "église", "jaures", "jaurès"):
+        assert words not in leaves, words
+    _round_trip(base, payload, mapping)
+
+
+def test_a_phone_with_slashes_or_en_dashes_is_withheld_and_one_across_lines_is_no_phone():
+    base = sample()
+    bullet = base["sections"][1]["entries"][0]["bullets"][0]
+    bullet["text"] += " Call 06/12/34/56/78 or 07–11–22–33–44."
+    base["sections"][0]["entries"][0]["text"] += "\nRanked 0\n1 2 3 4 5 6 7 8 9 in the list. Tabs 0\t1\t2\t3\t4\t5\t6\t7\t8"
+    payload, mapping = sent(base)
+    resume = json.loads(payload["resume"])
+    assert "06/12/34/56/78" not in payload["resume"] and "07–11–22–33–44" not in payload["resume"]
+    summary = resume["sections"][0]["entries"][0]["text"]
+    assert "Ranked 0\n1 2 3 4 5 6 7 8 9" in summary  # not a phone: it crosses a line break
+    assert "0\t1\t2\t3\t4\t5\t6\t7\t8" in summary
+    _round_trip(base, payload, mapping)
+
+
 def test_the_users_own_bracketed_word_stays_whatever_case_the_ai_uses():
     base = sample()
     base["sections"][0]["entries"][0]["text"] += " Portfolio: see [link] below."
@@ -490,12 +541,30 @@ def test_placeholders_are_restored_and_altered_ones_reported():
     payload, mapping = sent(base)
     answer = answer_from(payload)
     assert "[EMAIL]" in answer["resume"]["sections"][0]["entries"][0]["text"]
-    answer["resume"]["sections"][1]["entries"][0]["bullets"][0]["text"] += " Contact: [E-MAIL], [EMAIL 3]."
+    # in the field that was sent with [EMAIL] (a placeholder elsewhere is refused: see below)
+    answer["resume"]["sections"][0]["entries"][0]["text"] += " Contact: [E-MAIL], [EMAIL 3]."
     result = tailoring.apply_answer(base, answer, mapping)
-    assert result["content"]["sections"][0]["entries"][0]["text"] == "Reach me at camille.durand@example.com."
-    b1 = result["content"]["sections"][1]["entries"][0]["bullets"][0]["text"]
-    assert "Contact: camille.durand@example.com, [EMAIL 3]." in b1
-    assert result["placeholders"] == [{"path": "sections.s2.entries.e2.bullets.b1.text", "text": "[EMAIL 3]"}]
+    summary = result["content"]["sections"][0]["entries"][0]["text"]
+    assert summary == "Reach me at camille.durand@example.com. Contact: camille.durand@example.com, [EMAIL 3]."
+    assert result["placeholders"] == [{"path": "sections.s1.entries.e1.text", "text": "[EMAIL 3]"}]
+
+
+def test_a_placeholder_moved_to_another_field_is_refused_and_reported():
+    base = sample()
+    _set_contacts(base, ("city", "12 rue des Lilas, 75011 Paris"))
+    base["sections"][0]["entries"][0]["text"] += " Based at 12 rue des Lilas."
+    payload, mapping = sent(base)
+    answer = answer_from(payload)
+    summary = answer["resume"]["sections"][0]["entries"][0]["text"]
+    street = re.search(r"\[ADDRESS(?: \d+)?\]", summary).group(0)
+    bullet = answer["resume"]["sections"][1]["entries"][0]["bullets"][0]
+    bullet["text"] = "Opened the office at %s." % street  # swapped into a bullet
+    result = tailoring.apply_answer(base, answer, mapping, tailoring.sent_literals(payload, mapping))
+    got = result["content"]["sections"][1]["entries"][0]["bullets"][0]["text"]
+    assert got == base["sections"][1]["entries"][0]["bullets"][0]["text"]  # the user's text, as written
+    assert "Lilas" not in got
+    assert result["placeholders"] == [{"path": "sections.s2.entries.e2.bullets.b1.text", "text": street}]
+    assert result["content"]["sections"][0]["entries"][0]["text"] == base["sections"][0]["entries"][0]["text"]
 
 
 def test_the_language_and_template_fields_stay_the_base_ones():

@@ -117,8 +117,10 @@ def _now() -> str:
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # A phone number starts with + or 0 and has 9 to 15 digits: figures such as "6.2 to 9.4" or
 # "28 %" never match.
-# Any space between the groups: plain, no-break (U+00A0) or narrow no-break (U+202F).
-_PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:[\s.-]?\(?\d\)?){8,13}(?![\w%])")
+# Between the groups: a space (plain, no-break U+00A0, narrow no-break U+202F, thin U+2009),
+# ".", "-", "/" or an en dash; never a line break or a tab.
+_PHONE_GAP = "[ \u00a0\u202f\u2009./\u2013-]"
+_PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:%s?\(?\d\)?){8,13}(?![\w%%])" % _PHONE_GAP)
 # Something the AI may have made of a placeholder: "[E-MAIL]", "[ email ]", "[LINK1]", "[Lien 2]".
 # Not a "[label](url)" link: the closing bracket must not be followed by "(".
 _PLACEHOLDER_LIKE = re.compile(
@@ -134,7 +136,7 @@ _PLACEHOLDER_KINDS = {
     "LIEN": "LINK", "LIENS": "LINK", "URL": "LINK", "URLS": "LINK",
 }
 _SCHEME_RE = re.compile(r"^(?:https?://)?(?:www\.)?", re.IGNORECASE)
-_PHONE_SEP = r"[\s.\-()/]*"
+_PHONE_SEP = r"[ \u00a0\u202f\u2009.\-()/\u2013]*"
 
 
 def _link_pattern(bare: str) -> "re.Pattern[str]":
@@ -148,16 +150,82 @@ _ADDRESS_SPLIT = re.compile(r"[,;\n]+")
 _HOUSE_NUMBER = re.compile(r"^\d+\s*(?:bis|ter|[a-z])?\b[\s,]*", re.IGNORECASE)
 _NUMBER_ONLY = re.compile(r"^\d+\s*(?:bis|ter)?$", re.IGNORECASE)  # "12", "12 bis"
 _APOSTROPHES = "'\u2019"
+_STREET_WORDS = (
+    "rue", "avenue", "av", "bd", "boulevard", "impasse", "allée", "allee", "chemin", "place",
+    "quai", "cours", "route", "square", "street", "st", "road", "rd", "lane", "ln", "ave",
+    "drive", "dr", "way", "court",
+)
+_STREET_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(_STREET_WORDS), re.IGNORECASE)
+_UK_POSTCODE = re.compile(r"(?<![A-Za-z0-9])[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}(?![A-Za-z0-9])")
+_DIGIT_RUN = re.compile(r"(?<!\d)\d{4,}(?!\d)")
+
+
+def _base_letter(c: str) -> str:
+    return "".join(x for x in unicodedata.normalize("NFD", c) if not unicodedata.combining(x))
+
+
+# Each Latin letter and its accented forms ("e": "eéèêëē..."), to compare without accents.
+_LETTER_FORMS: Dict[str, str] = {}
+for _code in list(range(0x41, 0x5B)) + list(range(0x61, 0x7B)) + list(range(0xC0, 0x250)):
+    _base = _base_letter(chr(_code)).lower()
+    if len(_base) == 1 and "a" <= _base <= "z":
+        _LETTER_FORMS[_base] = _LETTER_FORMS.get(_base, "") + chr(_code)
+
+
+def _address_char(c: str) -> str:
+    if c in _APOSTROPHES:
+        return "['\u2019]"
+    base = _base_letter(c).lower()
+    if len(base) == 1 and base in _LETTER_FORMS:
+        # any accented form, or the letter followed by combining accents (text in NFD)
+        return "[%s][\u0300-\u036f]*" % re.escape(_LETTER_FORMS[base])
+    return re.escape(c)
 
 
 def _address_pattern(text: str) -> "re.Pattern[str]":
-    """The address part in any case, its words separated by any spaces (no-break ones too) or
-    commas, with ' and \u2019 taken for the same apostrophe."""
-    def word(w: str) -> str:
-        return "".join("['\u2019]" if c in _APOSTROPHES else re.escape(c) for c in w)
+    """The address part in any case and with or without its accents, its words separated by
+    any spaces (no-break ones too), commas or hyphens, with ' and \u2019 taken for the same
+    apostrophe: "rue de l'Église" also finds "RUE DE L\u2019EGLISE", "Jean-Jaurès" finds
+    "Jean Jaurès"."""
+    words = ["".join(_address_char(c) for c in w) for w in re.split(r"[\s,\-\u2010\u2013]+", text.strip()) if w]
+    return re.compile(r"(?<!\w)%s(?!\w)" % r"[\s,\-\u2010\u2013]+".join(words), re.IGNORECASE)
 
-    words = [word(w) for w in re.split(r"[\s,]+", text.strip()) if w]
-    return re.compile(r"(?<!\w)%s(?!\w)" % r"[\s,]+".join(words), re.IGNORECASE)
+
+def _street_like(text: str) -> bool:
+    """It names a street: a street word ("rue", "avenue", "St", "Road"...) as a whole word."""
+    return bool(_STREET_RE.search(text))
+
+
+def _digit_run(part: str) -> str:
+    """The longest run of words that hold a digit ("NY 10001" gives "10001", "London SW1A
+    1AA" gives "SW1A 1AA"): the postcode."""
+    best: List[str] = []
+    run: List[str] = []
+    for word in part.split():
+        if any(c.isdigit() for c in word):
+            run.append(word)
+            if len(run) > len(best):
+                best = list(run)
+        else:
+            run = []
+    return " ".join(best)
+
+
+def _other_is_address(label: str) -> bool:
+    """An "Other" contact is an address when it names a street, or holds a postcode with at
+    least one more word ("75011 Paris", "London SW1A 1AA"). A year ("Available from 2027")
+    or a single letter ("Driving licence B") is no postcode."""
+    if _street_like(label):
+        return True
+    if len(label.split()) < 2:
+        return False
+    if _UK_POSTCODE.search(label):
+        return True
+    for match in _DIGIT_RUN.finditer(label):
+        run = match.group(0)
+        if not (len(run) == 4 and run[:2] in ("19", "20")):  # 1900 to 2099: a year
+            return True
+    return False
 
 
 def _address_parts(label: str) -> List[str]:
@@ -269,33 +337,33 @@ class _Withholder:
         return value
 
     def _add_addresses(self, labels: Sequence[str]) -> None:
-        """The place contacts: the location ("city") and any "Other" contact that is not a link.
-        Places alone ("Lyon, France") are sent: they are no more than the résumé's place fields
-        say. Once one of them holds a number (a street address or a postcode), the address is
-        withheld: each such contact whole, each of its parts that holds a number or two words
-        or more ("12 rue des Lilas", "75011 Paris", "rue des Lilas", in any contact), and a
-        street without its number ("rue des Lilas"); however they are spaced, capitalised or
-        apostrophised in the text. A single word ("Paris", "France") is still sent."""
-        labels = [label.strip() for label in labels if label.strip()]
-        if not any(c.isdigit() for label in labels for c in label):
-            return
+        """The place contacts: the location ("city") and an "Other" contact that is an address.
+        Each is judged on its own. Withheld wherever they appear, however spaced, capitalised,
+        accented, hyphenated or apostrophised: a contact that holds a digit, whole ("New York,
+        NY 10001"); each of its parts that holds a digit or names a street ("NY 10001", "12 rue
+        des Lilas", "Rue des Lilas"); a street without its house number ("rue des Lilas"); and
+        a postcode ("10001", "SW1A 1AA"). Places without a number or a street word are sent
+        ("New York", "United Kingdom", "Le Havre")."""
 
         def withhold(piece: str) -> None:
+            piece = piece.strip()
             if len(piece) >= 5:
                 self.register(piece, "ADDRESS")
                 self._detectors.append((_address_pattern(piece), "ADDRESS"))
 
-        for label in labels:
-            parts = _address_parts(label)
-            kept = [p for p in parts if any(c.isdigit() for c in p) or len(p.split()) >= 2]
-            if not kept:
+        for label in (label.strip() for label in labels):
+            if not label:
                 continue
-            withhold(label)
+            parts = _address_parts(label)
+            kept = [p for p in parts if any(c.isdigit() for c in p) or _street_like(p)]
+            if any(c.isdigit() for c in label) or (kept and len(parts) > 1):
+                withhold(label)
             for part in kept:
                 withhold(part)
                 street = _HOUSE_NUMBER.sub("", part).strip()
-                if street != part and len(street.split()) >= 2 and not any(c.isdigit() for c in street):
+                if street != part and _street_like(street) and not any(c.isdigit() for c in street):
                     withhold(street)
+                withhold(_digit_run(part))
 
     @classmethod
     def for_content(cls, content: Dict[str, Any], taken: Sequence[str] = ()) -> "_Withholder":
@@ -315,8 +383,11 @@ class _Withholder:
                     if sum(c.isdigit() for c in value) >= 6:
                         w.register(value, "PHONE")
                         w._detectors.extend((p, "PHONE") for p in _phone_patterns(value))
-            elif kind == "city" or (kind == "other" and not url.strip() and not _link_like(label)):
+            elif kind == "city":
                 places.append(label)
+            elif kind == "other" and not url.strip() and not _link_like(label):
+                if _other_is_address(label):
+                    places.append(label)
             else:
                 for value in (url, _SCHEME_RE.sub("", url), label):
                     if any(mark in value for mark in "./@"):
@@ -363,8 +434,40 @@ def _path(parent: str, key: Any) -> str:
     return "%s.%s" % (parent, key) if parent else str(key)
 
 
+def _field_texts(value: Any, path: str = "") -> Dict[str, str]:
+    """path -> text of every string in ``value``, paths as ``restore_contacts`` names them."""
+    if isinstance(value, str):
+        return {path: value}
+    out: Dict[str, str] = {}
+    if isinstance(value, list):
+        for i, sub in enumerate(value):
+            key = sub.get("id") if isinstance(sub, dict) and isinstance(sub.get("id"), str) else i
+            out.update(_field_texts(sub, _path(path, key)))
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            out.update(_field_texts(v, _path(path, k)))
+    return out
+
+
+def sent_fields(content: Dict[str, Any], mapping: Dict[str, str]) -> Dict[str, str]:
+    """path -> the text each field of ``content`` was sent as: its originals replaced by their
+    placeholders, longest first, as ``_Withholder.apply`` did."""
+    originals = sorted(mapping.items(), key=lambda item: len(item[1]), reverse=True)
+    out = {}
+    for path, text in _field_texts(content).items():
+        for placeholder, original in originals:
+            if original in text:
+                text = text.replace(original, placeholder)
+        out[path] = text
+    return out
+
+
 def restore_contacts(
-    value: Any, mapping: Dict[str, str], literals: Sequence[str] = ()
+    value: Any,
+    mapping: Dict[str, str],
+    literals: Sequence[str] = (),
+    sent: Optional[Dict[str, str]] = None,
+    originals: Optional[Dict[str, str]] = None,
 ) -> Tuple[Any, List[Dict[str, str]]]:
     """Put the originals back for the placeholders in ``value`` (any nesting of strings).
 
@@ -375,6 +478,9 @@ def restore_contacts(
     Paths use ids where a list holds objects with ids (``sections.s2.entries.e2.text``).
     ``literals``: what the user or the ad wrote that looks like a placeholder ("[link]"); it
     is no placeholder (none was ever named so), so it stays exactly as written, unreported.
+    ``sent`` (path -> the text sent for that field) and ``originals`` (path -> the user's
+    text): a placeholder in a field whose sent text did not hold it (the AI moved or swapped
+    it) is not restored there; the field keeps the user's text and the placeholder is reported.
     """
     altered: List[Dict[str, str]] = []
     order = sorted(mapping, key=len, reverse=True)
@@ -394,8 +500,25 @@ def restore_contacts(
             candidate = "[%s]" % kind
         return candidate if candidate in mapping else None
 
+    def strays(item: str, path: str) -> List[str]:
+        """The placeholders in ``item`` that the request did not have in this field."""
+        if sent is None:
+            return []
+        found = {p for p in mapping if p in item}
+        for match in _PLACEHOLDER_LIKE.finditer(item):
+            if match.group(0).upper() not in own:
+                placeholder = known(match)
+                if placeholder is not None:
+                    found.add(placeholder)
+        had = sent.get(path, "")
+        return sorted(p for p in found if p not in had)
+
     def walk(item: Any, path: str) -> Any:
         if isinstance(item, str):
+            moved = strays(item, path)
+            if moved:  # never written where it was not: the field stays as the user wrote it
+                altered.extend({"path": path, "text": p} for p in moved)
+                return originals.get(path, item) if originals is not None else item
             for placeholder in order:
                 if placeholder in item:
                     item = item.replace(placeholder, mapping[placeholder])
@@ -695,7 +818,11 @@ def apply_answer(
         "header": header,
         "sections": out_sections,
     }
-    tailored, placeholders = restore_contacts(tailored, mapping, literals)
+    # A placeholder is put back only in a field that was sent with it (never a street address
+    # swapped into a bullet).
+    tailored, placeholders = restore_contacts(
+        tailored, mapping, literals, sent=sent_fields(base_content, mapping), originals=_field_texts(base_content)
+    )
     try:  # the plan's order: repair, then validate; what repair changed is reported
         tailored, repair_notes = content_model.repair(tailored)
     except content_model.ContentError as exc:

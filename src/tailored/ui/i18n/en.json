@@ -606,7 +606,7 @@
   "ai.sent.emphasis": "What to emphasise",
   "ai.sent.angle": "Your angle",
   "ai.sent.user_notes": "Your notes for this application",
-  "ai.sent.contacts_withheld": "Not sent: the email, phone number, links and street address of your résumé's contacts (also an address typed in an “Other” contact), wherever they appear in your résumé, your notes or the fields you fill in, and any other email address or phone number written there. They stay on this Mac and are put back in the result. The job ad is sent as you pasted it, with any recruiter's email or phone in it. A city on its own, and anything else you typed, is sent as you wrote it.",
+  "ai.sent.contacts_withheld": "Not sent: your email, phone and links, and your street address and postcode, wherever they are repeated in your résumé, your notes or the fields you fill in (and any other email address or phone number written there). They stay on this Mac and are put back in the result. Sent: city and country names, and the job ad as you pasted it. Known limit: an address written differently from your contact line (an abbreviation such as “r. des Lilas”, the street name alone, a district) is not recognised and is sent as written.",
   "data.log.job_ad_added": "Added a job ad: {name}",
   "data.log.job_ad_unnamed": "untitled ad",
   "data.log.resume_tailored": "Tailored a résumé to a job ad: “{title}”",
