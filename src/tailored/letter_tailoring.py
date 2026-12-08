@@ -470,8 +470,12 @@ _STREET_WORDS = frozenset({
     "flat", "apt", "apartment", "suite", "unit", "floor", "building", "bp", "cs",
 })
 # Address prefixes that can introduce an unnumbered street or a building.
-_ADDRESS_PREFIXES = frozenset({"place", "bd", "av", "ave", "bât", "bat", "cours", "calle", "piazza"})
-_PO_BOX = re.compile(r"^p\.?\s*o\.?\s+box\b", re.IGNORECASE)
+_ADDRESS_PREFIXES = frozenset({
+    "place", "bd", "av", "ave", "bât", "bat", "cours", "calle", "piazza", "via",
+    "rua", "carrer", "chaussée", "chaussee", "ch", "rte",
+})
+_PO_BOX = re.compile(r"^(?:p\.?\s*o\.?\s*box|postfach|(?:case|bo[iî]te)\s+postale)\b", re.IGNORECASE)
+_COMPOUND_STREET = re.compile(r"\b\w+(?:straße|strasse|straat)\b", re.IGNORECASE)
 # Ambiguous street words still require a number ("12 Main St", but "St Albans").
 _STREET_WORDS_NUMBERED = frozenset({
     "st", "rd", "ln", "dr", "ave", "av", "bd", "ct", "way", "court", "close", "place", "square", "cours", "weg",
@@ -493,7 +497,9 @@ def _street_like(part: str) -> bool:
     words = [w.strip(".").casefold() for w in part.split()]
     if any(w in _STREET_WORDS for w in words) or _HOUSE_NUMBER.match(part.strip()):
         return True
-    if (len(words) > 1 and words[0] in _ADDRESS_PREFIXES) or _PO_BOX.match(part):
+    if len(words) > 1 and words[0] in _ADDRESS_PREFIXES:
+        return True
+    if _PO_BOX.match(part) or _COMPOUND_STREET.search(part):
         return True
     return any(c.isdigit() for c in part) and any(w in _STREET_WORDS_NUMBERED for w in words)
 
