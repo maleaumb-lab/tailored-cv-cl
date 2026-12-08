@@ -3,7 +3,7 @@
 import { test, assert, assertEqual, run } from './harness.js';
 import { buildGrid, stepOf, layout, renderCalendar } from '/js/analytics/calendar.js';
 import { buildBody, rankingBars } from '/js/analytics/analytics.js';
-import { checkFields } from '/js/analytics/application_form.js';
+import { checkFields, openApplicationForm } from '/js/analytics/application_form.js';
 import { applicationTool, sentBar } from '/js/analytics/mark_sent.js';
 import * as i18n from '/js/i18n.js';
 
@@ -431,6 +431,28 @@ test('a draft sent bar omits the absent error entirely', async () => {
   const bar = sentBar('d1');
   await settle();
   assertEqual(bar.childNodes.length, 2, 'only the instructions and button');
+});
+
+
+test('the date sent placeholder is in the language of the app', async () => {
+  handlers.application_suggestions = () => okEnv({ companies: [], roles: [], industries: [] });
+  handlers.documents_list = () => okEnv([]);
+  for (const [lang, expected] of [['fr', 'AAAA-MM-JJ'], ['en', 'YYYY-MM-DD']]) {
+    await i18n.load(lang);
+    await openApplicationForm();
+    let input = null;
+    for (let i = 0; i < 50 && !input; i += 1) {
+      input = document.querySelector('.app-form-dialog input[type="date"]');
+      if (!input) await settle();
+    }
+    assert(input, 'the date field');
+    assertEqual(input.getAttribute('placeholder'), expected, lang);
+    document.querySelector('.app-form-dialog .dialog-head .icon-btn').click();
+    await settle();
+  }
+  delete handlers.application_suggestions;
+  delete handlers.documents_list;
+  await i18n.load('en');
 });
 
 run();

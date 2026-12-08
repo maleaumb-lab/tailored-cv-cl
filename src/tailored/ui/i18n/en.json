@@ -951,6 +951,7 @@
   "analytics.form.letter": "Cover letter used",
   "analytics.form.status": "Status",
   "analytics.form.sent_on": "Date sent",
+  "analytics.form.date_placeholder": "YYYY-MM-DD",
   "analytics.form.none": "None",
   "analytics.form.no_letters": "No letters yet",
   "analytics.form.language_unset": "Not set",

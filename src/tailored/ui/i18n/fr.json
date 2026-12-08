@@ -951,6 +951,7 @@
   "analytics.form.letter": "Lettre utilisée",
   "analytics.form.status": "Statut",
   "analytics.form.sent_on": "Date d'envoi",
+  "analytics.form.date_placeholder": "AAAA-MM-JJ",
   "analytics.form.none": "Aucun",
   "analytics.form.no_letters": "Pas encore de lettre",
   "analytics.form.language_unset": "Non renseignée",

@@ -131,7 +131,7 @@ export async function openApplicationForm({ application = null, preset = {}, onS
   if (!found.letters.length && !start.letter_document_id) letterSelect.disabled = true;
   const letter = fieldBox('app-letter', 'analytics.form.letter', letterSelect);
   const status = fieldBox('app-status', 'analytics.form.status', select(STATUSES.map((s) => [s, t(`analytics.status.${s}`)]), start.status));
-  const sentInput = h('input', { class: 'field', type: 'date', max: todayIso(), placeholder: 'YYYY-MM-DD', props: { value: start.sent_on } });
+  const sentInput = h('input', { class: 'field', type: 'date', max: todayIso(), placeholder: t('analytics.form.date_placeholder'), props: { value: start.sent_on } });
   const sentOn = fieldBox('app-sent-on', 'analytics.form.sent_on', sentInput);
   const syncDate = () => {
     sentInput.disabled = status.control.value === 'draft';
