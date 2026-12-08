@@ -297,7 +297,8 @@ export function attachEditing(element, ctx) {
   function splitLetterItem(field, type, path) {
     const id = field.dataset.path.split('.')[type === 'splitLine' ? 2 : 1];
     const offsets = rich.selectionOffsets(field) || { start: field.textContent.length, end: field.textContent.length };
-    const clean = (text) => text.replace(/\n+$/, '').replace(/ /g, ' ').replace(/\n/g, ' ');
+    // A trailing <br> is the browser's caret holder, not text. (French no-break spaces stay.)
+    const clean = (text) => text.replace(/\n+$/, '').replace(/\n/g, ' ');
     const before = isRich(field) ? rich.textBefore(field, offsets.start) : field.textContent.slice(0, offsets.start);
     const after = isRich(field) ? rich.textAfter(field, offsets.end) : field.textContent.slice(offsets.end);
     const result = state.apply({ type, id, before: clean(before).replace(/ +$/, ''), after: clean(after).replace(/^ +/, '') });
@@ -362,7 +363,7 @@ export function attachEditing(element, ctx) {
     }
     if (key === 'Enter') {
       event.preventDefault();
-      if (kind === 'multiline' && !mod) {
+      if ((kind === 'multiline' || (kind === 'paragraph' && event.shiftKey)) && !mod) {
         insertLineBreak(field);
         commit(field);
       } else if (kind === 'bullet' && !event.shiftKey && !mod) {

@@ -708,3 +708,42 @@
 .ty-option:hover { background: var(--hover); }
 .ty-option:focus { outline: none; background: var(--hover); box-shadow: inset 0 0 0 2px var(--accent); }
 .ty-option[aria-selected="true"] { color: var(--accent-ink); background: var(--accent-soft); }
+
+/* ---------- Cover Letter Editor ---------- */
+
+/* The body's word count, beside the save state (quiet, never announced on each keystroke). */
+.ed-status-extra {
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ed-status-extra[hidden] { display: none; }
+
+/* The structure panel: a row's name is a button (it puts the caret in the block's text). */
+.lt-row-name {
+  height: 100%;
+  margin: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.lt-row-name:focus { outline: none; }
+.lt-row-name:focus-visible { border-radius: 4px; box-shadow: inset 0 0 0 2px var(--accent); }
+.lt-tree > .ed-row-entry > .ed-row-line .ed-row-label { color: var(--ink-2); }
+
+/* New letter: a blank letter, or the header of one of my résumés. */
+.lt-new-start { display: flex; flex-direction: column; gap: 6px; }
+.lt-new-choice { display: inline-flex; align-items: center; gap: 8px; }
+.lt-new-resume { margin-left: 24px; width: calc(100% - 24px); }
+.lt-new-resume:disabled { opacity: 0.55; }
+
+/* French at 1,100 px: Undo and Redo keep only their icons (their titles name them), so the
+   letter's tool row fits without wrapping (measured in tests/js/letter_tests.js). */
+@media (max-width: 1180px) {
+  .view-editor-letter .ed-tools .ed-group:first-child .ed-tool-label { display: none; }
+  .view-editor-letter .ed-tools .ed-group:first-child .ed-tool { padding: 0 7px; }
+}

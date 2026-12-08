@@ -130,3 +130,49 @@ def run_js_page(page: str, budget_ms: int = 20000) -> Dict[str, Any]:
     if not summary.get("done"):
         pytest.fail("%s did not finish its tests" % page)
     return summary
+
+
+def print_page_to_pdf(page: str, out_path: Path, budget_ms: int = 15000) -> Path:
+    """Print an interface page (``page`` is its path and query from src/tailored/ui, for example
+    ``print.html?kind=letter``) to a PDF with headless Chrome, as the browser mock draws it.
+    No Python bridge and no data folder: the page answers from bridge.js's mock."""
+    chrome = find_chrome()
+    if chrome is None:
+        pytest.skip("Google Chrome is not installed (set TAILORED_CHROME to its binary to run the JS tests)")
+    handler = partial(_Handler, directory=str(UI))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    profile = tempfile.mkdtemp(prefix="tailored-chrome-")
+    url = "http://127.0.0.1:%d/%s" % (server.server_address[1], page.lstrip("/"))
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [
+                chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions",
+                "--user-data-dir=%s" % profile, "--no-pdf-header-footer",
+                "--virtual-time-budget=%d" % budget_ms, "--print-to-pdf=%s" % out_path, url,
+            ],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        try:
+            proc.communicate(timeout=TIMEOUT)
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            proc.communicate()
+            pytest.fail("Chrome did not print %s within %d s" % (page, TIMEOUT))
+    finally:
+        if proc is not None:
+            _kill_group(proc)
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+        shutil.rmtree(profile, ignore_errors=True)
+    if not out_path.is_file():
+        pytest.fail("Chrome wrote no PDF for %s" % page)
+    return out_path

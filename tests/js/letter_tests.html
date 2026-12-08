@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>running</title>
+  <!-- Served by tests/test_js_letter.py: /tests/ is tests/js, everything else is src/tailored/ui.
+       No Python here: bridge.js answers with its in-memory mock (invented sample letters). -->
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/doc.css">
+  <link rel="stylesheet" href="/css/editor.css">
+  <script type="module" src="letter_tests.js"></script>
+</head>
+<body>
+  <div id="stage" style="width: 1000px; height: 700px; overflow: auto; position: relative"></div>
+  <main id="view" class="content" data-view="letter_editor" style="width: 1000px; height: 700px; position: relative"></main>
+</body>
+</html>

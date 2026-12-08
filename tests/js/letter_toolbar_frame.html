@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>frame</title>
+  <!-- Loaded by letter_tests.js in an iframe as wide as the app window (1,100 or 1,280 px), so
+       editor.css's media queries see that width: the Cover Letter Editor in French, beside a
+       sidebar as wide as the app's, and its top bar and tool row measured. -->
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/doc.css">
+  <link rel="stylesheet" href="/css/editor.css">
+  <link rel="stylesheet" href="/css/data.css">
+  <link rel="stylesheet" href="/css/tailor.css">
+  <link rel="stylesheet" href="/css/analytics.css">
+  <style>
+    html, body { margin: 0; height: 100%; }
+    body { display: flex; }
+    #side { flex: none; width: var(--sidebar-w); }
+  </style>
+  <script type="module">
+    import { call } from '/js/bridge.js';
+    import * as i18n from '/js/i18n.js';
+    import { renderLetterEditor } from '/js/editor/letter_editor.js';
+    import { renderResumeEditor } from '/js/editor/resume_editor.js';
+
+    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+    async function until(check) {
+      for (let i = 0; i < 150 && !check(); i += 1) await sleep(40);
+      return check();
+    }
+
+    function measure(root) {
+      const problems = [];
+      const rect = (el) => el.getBoundingClientRect();
+      const visible = (el) => !el.hidden && rect(el).width > 0;
+      const tools = root.querySelector('.ed-tools');
+      const groups = Array.from(tools.querySelectorAll(':scope > .ed-group'));
+      const tops = new Set(groups.map((g) => Math.round(rect(g).top)));
+      if (tops.size !== 1) problems.push(`the tool row wraps (${[...tops].join(', ')})`);
+      if (tools.scrollWidth > tools.clientWidth + 1) problems.push(`the tool row overflows (${tools.scrollWidth} > ${tools.clientWidth})`);
+      const items = Array.from(tools.querySelectorAll('.ed-group > *')).filter(visible);
+      for (let i = 1; i < items.length; i += 1) {
+        const a = rect(items[i - 1]);
+        const b = rect(items[i]);
+        if (Math.round(a.top) === Math.round(b.top) && a.right > b.left + 0.5) problems.push(`tools overlap: ${items[i - 1].className} / ${items[i].className}`);
+      }
+      for (const el of tools.querySelectorAll('button, .segmented label')) {
+        if (visible(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`clipped: ${el.textContent.trim()}`);
+      }
+      const doc = root.querySelector('.ed-doc');
+      const actions = root.querySelector('.ed-actions');
+      if (rect(doc).right > rect(actions).left + 0.5) problems.push('the title runs under the actions');
+      const shown = Array.from(actions.children).filter(visible);
+      const barTops = new Set(shown.map((el) => Math.round(rect(el).top + rect(el).height / 2)));
+      if (barTops.size !== 1) problems.push('the top bar wraps');
+      for (let i = 1; i < shown.length; i += 1) {
+        if (rect(shown[i - 1]).right > rect(shown[i]).left + 0.5) problems.push(`top bar overlap: ${shown[i - 1].className} / ${shown[i].className}`);
+      }
+      return {
+        problems,
+        toolsWidth: tools.clientWidth,
+        labels: items.map((el) => `${el.textContent.trim() || el.className}:${Math.round(rect(el).width)}`),
+        groups: groups.map((g) => Math.round(rect(g).width)),
+        window: window.innerWidth,
+      };
+    }
+
+    window.__measure = (async () => {
+      await i18n.load('fr');
+      const profile = await call('profile_create', 'Mesure');
+      await call('profile_open', profile.id);
+      const out = {};
+      for (const [name, renderView] of [['letter', renderLetterEditor], ['resume', renderResumeEditor]]) {
+        const main = document.getElementById('view');
+        main.replaceChildren(renderView({ state: { active: profile }, params: {}, setParams: () => {}, go: () => {} }));
+        await until(() => main.querySelector('.ed-page .doc-sheet') && main.querySelector('.ed-sent:not([hidden])'));
+        await sleep(100);
+        out[name] = measure(main);
+      }
+      return out;
+    })();
+  </script>
+</head>
+<body>
+  <div id="side"></div>
+  <main id="view" class="content" style="flex: 1; min-width: 0; height: 100vh; position: relative"></main>
+</body>
+</html>
