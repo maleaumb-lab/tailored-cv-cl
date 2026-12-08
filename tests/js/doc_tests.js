@@ -449,6 +449,103 @@ test('render: links in reading mode keep only safe hrefs', () => {
   assert(hrefs.includes('https://example.com/harbourline'), 'entry link');
 });
 
+// ---------- compact entries whose text sits in one field ----------
+
+// A skills section of one compact entry (invented data), alone on a sheet in the stage.
+function compactSheet(key, entry, { editable = false, type = 'skills' } = {}) {
+  const content = copy(sample);
+  const base = { id: 'kx1', visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', tags: [], bullets: [] };
+  content.sections = [{ id: 'sx', type, title: 'Skills', visible: true, entries: [{ ...base, ...entry }] }];
+  const sheet = render.renderDocument(content, key, { editable, showHidden: false });
+  const stage = document.getElementById('stage');
+  stage.textContent = '';
+  stage.appendChild(sheet);
+  return sheet;
+}
+
+// The editor hides an empty field of an entry that has content (editor.css, .has-content).
+function hideEmptyFields(sheet) {
+  for (const el of sheet.querySelectorAll('.doc-compact [data-path]')) if (!el.textContent) el.style.display = 'none';
+}
+
+function contentWidth(el) {
+  const style = getComputedStyle(el);
+  return el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+
+const LONG_LIST = 'Coordination of sales and marketing, project management, cross-team work, customer relations, CRM pipeline and forecasts, contract negotiation, market development, entry strategies, structural analysis, B2B prospecting, event coordination.';
+
+for (const { key } of templates.list()) {
+  test(`compact ${key}: an untitled entry's text spans the whole width (reading and editing)`, () => {
+    for (const editable of [false, true]) {
+      const sheet = compactSheet(key, { text: `**Technical:** ${LONG_LIST}` }, { editable });
+      if (editable) hideEmptyFields(sheet);
+      const entry = sheet.querySelector('[data-id="kx1"]');
+      const text = entry.querySelector('.doc-entry-text');
+      assert(entry.classList.contains('is-untitled'), `${key} editable=${editable}: marked untitled`);
+      const ratio = text.getBoundingClientRect().width / contentWidth(entry);
+      assert(ratio > 0.95, `${key} editable=${editable}: text is ${Math.round(ratio * 100)} % of the entry width`);
+      assert(Math.abs(text.getBoundingClientRect().left - entry.getBoundingClientRect().left - parseFloat(getComputedStyle(entry).paddingLeft)) < 2, `${key} editable=${editable}: text starts at the left edge`);
+    }
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: a label with no value spans the whole width (reading and editing)`, () => {
+    for (const editable of [false, true]) {
+      const sheet = compactSheet(key, { title: 'Excellent command of written and spoken French' }, { editable, type: 'languages' });
+      if (editable) hideEmptyFields(sheet);
+      const entry = sheet.querySelector('[data-id="kx1"]');
+      const title = entry.querySelector('.doc-entry-title');
+      assert(entry.classList.contains('is-bare'), `${key} editable=${editable}: marked bare`);
+      const ratio = title.getBoundingClientRect().width / contentWidth(entry);
+      assert(ratio > 0.95, `${key} editable=${editable}: label is ${Math.round(ratio * 100)} % of the entry width`);
+    }
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: a long label goes on its own line above its values`, () => {
+    const sheet = compactSheet(key, { title: 'Software, data and automation tools used daily', tags: ['Python', 'SQL', 'Excel', 'Playwright'] });
+    const entry = sheet.querySelector('[data-id="kx1"]');
+    const title = entry.querySelector('.doc-entry-title');
+    const list = entry.querySelector('.doc-tags');
+    assert(entry.classList.contains('is-long-label'), 'marked long');
+    assert(title.getBoundingClientRect().width / contentWidth(entry) > 0.95, 'the label takes the whole line');
+    assert(list.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1, 'the values follow under the label');
+    // A short label keeps its column beside the values.
+    const short = compactSheet(key, { title: 'Tools', tags: ['Python', 'SQL'] }).querySelector('[data-id="kx1"]');
+    assert(!short.classList.contains('is-long-label') && !short.classList.contains('is-bare') && !short.classList.contains('is-untitled'), 'a short label with values is a plain entry');
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: "Label: values" typed in the label prints as a label and its values`, () => {
+    const sheet = compactSheet(key, { title: 'Languages: French, English, German' });
+    const entry = sheet.querySelector('[data-id="kx1"]');
+    const title = entry.querySelector('[data-path="sections.sx.entries.kx1.title"]');
+    assertEqual(title.textContent, 'Languages: French, English, German', 'the field keeps its whole text');
+    assertEqual(entry.querySelector('.doc-split-label').textContent, 'Languages');
+    assertEqual(entry.querySelector('.doc-split-value').textContent, 'French, English, German');
+    assert(!entry.classList.contains('is-bare'), 'a split label has a value');
+    const label = entry.querySelector('.doc-split-label').getBoundingClientRect();
+    const value = entry.querySelector('.doc-split-value').getBoundingClientRect();
+    if (!templates.get(key).sideTypes) assert(value.left > label.right, `${key}: the values sit beside the label`);
+    else assert(value.top >= label.top - 1, `${key}: the values follow the label`);
+    // Only the first ": " splits; a long or empty label, or editing, does not.
+    const twice = compactSheet(key, { title: 'Tools: Excel: pivot tables' }).querySelector('[data-id="kx1"]');
+    assertEqual(twice.querySelector('.doc-split-value').textContent, 'Excel: pivot tables');
+    for (const [title2, why] of [['A label far too long to be a label at all, really: values', 'long label'], [': values', 'empty label'], ['No colon here', 'no colon'], ['Time 10:30 sharp', 'no space after the colon']]) {
+      const e = compactSheet(key, { title: title2 }).querySelector('[data-id="kx1"]');
+      assertEqual(e.querySelectorAll('.doc-split-label').length, 0, why);
+    }
+    const edited = compactSheet(key, { title: 'Languages: French, English' }, { editable: true }).querySelector('[data-id="kx1"]');
+    assertEqual(edited.querySelectorAll('.doc-split-label').length, 0, 'not split while editing');
+    assertEqual(edited.querySelector('.doc-entry-title').textContent, 'Languages: French, English');
+    // A label with text or tags is never split.
+    const withText = compactSheet(key, { title: 'Languages: French', text: 'native' }).querySelector('[data-id="kx1"]');
+    assertEqual(withText.querySelectorAll('.doc-split-label').length, 0, 'with text');
+    document.getElementById('stage').textContent = '';
+  });
+}
+
 // ---------- page layout on screen ----------
 
 // The blocks that never break (.doc-keep not inside another one), in document order.

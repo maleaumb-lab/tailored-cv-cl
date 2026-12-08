@@ -234,10 +234,46 @@
 
 .doc-compact .doc-entry-title {
   font-size: var(--doc-size-entry-title, 9.5pt);
+  overflow-wrap: break-word;
 }
 
 .doc-compact .doc-entry-text {
   color: var(--doc-soft);
+}
+
+/* The label column only when there are a short label and values (render.js compactShape):
+   with no label, a label alone, or a long label, every part takes the whole line (the editor
+   hides an empty label field, so :only-child cannot tell). */
+.doc-compact.is-untitled > *,
+.doc-compact.is-bare > *,
+.doc-compact.is-long-label > * {
+  grid-column: 1 / -1;
+}
+
+.doc-compact.is-long-label > .doc-entry-title + * {
+  padding-top: 0.5mm;
+}
+
+/* "Label: values" typed in the label (read-only): the label in its column, the values beside. */
+.doc-compact.is-split > .doc-entry-title {
+  display: contents;
+}
+
+.doc-split-label,
+.doc-split-value {
+  display: block;
+}
+
+.doc-split-sep {
+  display: none;
+}
+
+.doc-compact .doc-split-value {
+  grid-column: 2;
+  color: var(--doc-soft);
+  font-family: var(--doc-font-body, var(--doc-sans));
+  font-size: var(--doc-size-body, 9.5pt);
+  font-weight: var(--doc-weight-body, 400);
 }
 
 /* ---------- Classic ---------- */
@@ -442,7 +478,8 @@
   font-size: calc(var(--doc-size-entry-title, 10pt) * 8.8 / 10);
 }
 
-.doc-tpl-modern .doc-side .doc-compact .doc-entry-text {
+.doc-tpl-modern .doc-side .doc-compact .doc-entry-text,
+.doc-tpl-modern .doc-side .doc-compact .doc-split-value {
   display: block;
   color: var(--doc-muted);
   font-size: calc(var(--doc-size-body, 9.5pt) * 8.4 / 9.5);
@@ -962,6 +999,7 @@
 }
 
 .doc-tpl-contrast .doc-side .doc-compact .doc-entry-text,
+.doc-tpl-contrast .doc-side .doc-compact .doc-split-value,
 .doc-tpl-contrast .doc-side .doc-contact-label,
 .doc-tpl-contrast .doc-side .doc-tag::after {
   color: #DCE7EC;

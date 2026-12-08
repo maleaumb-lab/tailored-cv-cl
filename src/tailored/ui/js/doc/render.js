@@ -212,6 +212,33 @@ function bulletList(items, className = 'doc-bullets') {
   return items.length ? h('ul', { class: className }, items) : null;
 }
 
+// A compact entry is drawn as a label column and a value column only when it has both and
+// the label is short; otherwise one class says how its parts take the whole width (doc.css):
+// is-untitled (no label: the values span the line, also in the editor, which hides the empty
+// label field), is-bare (a label and nothing else), is-long-label (the label on its own line,
+// the values under it), is-labelled (the two columns).
+export const LONG_LABEL = 28; // characters: a longer label wraps badly in the label column
+
+function compactShape(entry) {
+  const hasValue = Boolean(entry.text) || entry.tags.some(Boolean) || entry.bullets.some((b) => Boolean(b.text));
+  if (!entry.title) return 'is-untitled';
+  if (!hasValue) return 'is-bare';
+  return Array.from(entry.title).length > LONG_LABEL ? 'is-long-label' : 'is-labelled';
+}
+
+// "Label: values" -> [label, separator, values], split on the first ": " only, when the label
+// is a short word or two; null otherwise.
+export const SPLIT_LABEL_MAX = 30;
+
+export function splitLabel(title) {
+  const at = typeof title === 'string' ? title.indexOf(': ') : -1;
+  if (at < 0) return null;
+  const label = title.slice(0, at).replace(/\s+$/, '');
+  const value = title.slice(at + 2).replace(/^\s+/, '');
+  if (!label || !value || Array.from(label).length > SPLIT_LABEL_MAX) return null;
+  return [label, title.slice(label.length, title.length - value.length), value];
+}
+
 function renderEntry(section, entry, ctx) {
   if (!entry.visible && !ctx.showHidden) return null;
   const fields = templates.entryFields(section.type);
@@ -227,6 +254,19 @@ function renderEntry(section, entry, ctx) {
   const text = show('text') ? field(compact ? 'span' : 'div', 'doc-entry-text', `${base}.text`, 'text', entry.text, ctx, 'doc.field.text', true) : null;
   if (compact) {
     const title = show('title') ? field('span', 'doc-entry-title', `${base}.title`, 'title', entry.title, ctx, 'doc.field.title') : null;
+    const shape = compactShape(entry);
+    const split = shape === 'is-bare' && !ctx.editable ? splitLabel(entry.title) : null;
+    if (split && title) {
+      // "Languages: French, English" typed in the label: printed as a label and its values;
+      // the field keeps its whole text (the ": " is there, not drawn).
+      title.textContent = '';
+      title.append(
+        h('span', { class: 'doc-split-label', text: split[0] }),
+        h('span', { class: 'doc-split-sep', text: split[1] }),
+        h('span', { class: 'doc-split-value', text: split[2] })
+      );
+    }
+    el.classList.add(split ? 'is-split' : shape);
     el.append(...[title, text, tagList(entry, base, ctx), bulletList(bulletItems(entry, base, ctx))].filter(Boolean));
     return el;
   }
