@@ -1,0 +1,113 @@
+{
+  "_note": "Invented: a Standard-length answer of the AI for the invented Nordvik Pumps ad, and the letter the app makes from it (sender from the invented sample résumé, dated 8 December 2026).",
+  "answer": {
+    "letter": {
+      "subject": "Application: Export Sales Manager, Southern Europe",
+      "greeting": "Dear Mr Berg,",
+      "paragraphs": [
+        "I am applying for the position of Export Sales Manager, Southern Europe, at Nordvik Pumps. Your plan to grow the distributor network in Spain and Italy is exactly the work I have done for the last nine years, and I would like to do it for equipment that installers trust.",
+        "At Harbourline Logistics I grew export revenue from 6.2 to 9.4 million euros in three years (**+52 %**) by opening Spain, Italy and the Gulf region through eleven new distributors. I set up a partner portal with quarterly training sessions, and partners trained in the programme closed 40 % more deals than the others. Before that, at Brightfield Instruments, I managed a portfolio of 24 industrial customers worth 7 million euros a year, with a renewal rate of 94 % over three years.",
+        "Your ad asks for someone who can run a weekly pipeline review and coach a small team. I lead five account managers across three time zones, and the weekly pipeline review I introduced cut forecast error from 28 % to 9 %. Salesforce is my daily tool, and I negotiated multi-year framework contracts with our five largest customers, lifting the average contract length from 12 to 30 months. I also rebuilt the quoting process with finance and operations, reducing the time from request to offer from nine days to two.",
+        "I speak French, English and Spanish, and I spent an exchange semester in Valencia. I would welcome the chance to discuss how I could help Nordvik Pumps build lasting partnerships in Southern Europe. I am available for an interview at your convenience."
+      ],
+      "closing": "Yours sincerely,",
+      "recipient_lines": [
+        "Nordvik Pumps",
+        "Attn: Jonas Berg",
+        "12 Harbour Road, 41101 Gothenburg"
+      ]
+    },
+    "gaps": [
+      "SAP is a plus; the résumé does not show it."
+    ],
+    "changes": [
+      "The letter leads with the distributor network in Spain and Italy."
+    ]
+  },
+  "letter": {
+    "schema": 1,
+    "kind": "letter",
+    "language": "en",
+    "sender": {
+      "name": "Camille Durand",
+      "title": "International Sales Manager",
+      "contacts": [
+        {
+          "id": "f2db186b",
+          "type": "email",
+          "label": "camille.durand@example.com",
+          "url": "mailto:camille.durand@example.com"
+        },
+        {
+          "id": "fec70d15",
+          "type": "phone",
+          "label": "+33 6 00 00 00 00",
+          "url": ""
+        },
+        {
+          "id": "6a14c39e",
+          "type": "city",
+          "label": "Lyon, France",
+          "url": ""
+        },
+        {
+          "id": "eb7a4c71",
+          "type": "linkedin",
+          "label": "linkedin.com/in/camille-durand",
+          "url": "https://example.com/in/camille-durand"
+        },
+        {
+          "id": "375eab18",
+          "type": "website",
+          "label": "camille-durand.example.com",
+          "url": "https://camille-durand.example.com"
+        }
+      ]
+    },
+    "recipient": {
+      "lines": [
+        {
+          "id": "r1",
+          "text": "Nordvik Pumps"
+        },
+        {
+          "id": "r2",
+          "text": "Attn: Jonas Berg"
+        },
+        {
+          "id": "r3",
+          "text": "12 Harbour Road, 41101 Gothenburg"
+        }
+      ]
+    },
+    "place_date": "Lyon, 8 December 2026",
+    "subject": "Application: Export Sales Manager, Southern Europe",
+    "greeting": "Dear Mr Berg,",
+    "paragraphs": [
+      {
+        "id": "p1",
+        "text": "I am applying for the position of Export Sales Manager, Southern Europe, at Nordvik Pumps. Your plan to grow the distributor network in Spain and Italy is exactly the work I have done for the last nine years, and I would like to do it for equipment that installers trust.",
+        "hidden": false
+      },
+      {
+        "id": "p2",
+        "text": "At Harbourline Logistics I grew export revenue from 6.2 to 9.4 million euros in three years (**+52 %**) by opening Spain, Italy and the Gulf region through eleven new distributors. I set up a partner portal with quarterly training sessions, and partners trained in the programme closed 40 % more deals than the others. Before that, at Brightfield Instruments, I managed a portfolio of 24 industrial customers worth 7 million euros a year, with a renewal rate of 94 % over three years.",
+        "hidden": false
+      },
+      {
+        "id": "p3",
+        "text": "Your ad asks for someone who can run a weekly pipeline review and coach a small team. I lead five account managers across three time zones, and the weekly pipeline review I introduced cut forecast error from 28 % to 9 %. Salesforce is my daily tool, and I negotiated multi-year framework contracts with our five largest customers, lifting the average contract length from 12 to 30 months. I also rebuilt the quoting process with finance and operations, reducing the time from request to offer from nine days to two.",
+        "hidden": false
+      },
+      {
+        "id": "p4",
+        "text": "I speak French, English and Spanish, and I spent an exchange semester in Valencia. I would welcome the chance to discuss how I could help Nordvik Pumps build lasting partnerships in Southern Europe. I am available for an interview at your convenience.",
+        "hidden": false
+      }
+    ],
+    "closing": "Yours sincerely,",
+    "signature": {
+      "name": "Camille Durand"
+    }
+  }
+}

@@ -10,7 +10,7 @@ from .copy_paste import parse_answer
 
 MODES = ("auto", "copy_paste")
 # Tasks whose answer is long (a whole résumé) get more time than claude_code's default.
-TIMEOUTS = {"tailor_resume": 600}
+TIMEOUTS = {"tailor_resume": 600, "tailor_letter": 600, "tailor_both": 600}
 
 
 def timeout_for(task_name: str) -> int:

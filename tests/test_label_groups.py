@@ -45,7 +45,7 @@ def test_migration_008_on_a_database_at_version_7(data_dir, tmp_path_factory):
     conn = db.connect()
     assert db.migrate(conn, migrations_dir=old) == 7
     pid = profiles.create(conn, "Camille")["id"]
-    assert db.migrate(conn) == 8
+    assert db.migrate(conn) >= 8  # 008 and any later migration
     assert (data_dir / "app.db.bak-7").exists()
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(label_groups)")]
     assert cols == ["id", "profile_id", "name", "name_key", "color", "position", "created_at"]

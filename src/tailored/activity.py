@@ -37,6 +37,8 @@ KINDS = (
     # Analytics: an application recorded (by hand or by a tailoring), a change of its status
     "application_recorded",
     "application_status",
+    # Write a cover letter for a job ad
+    "letter_tailored",
 )
 PAGE_SIZE = 100
 

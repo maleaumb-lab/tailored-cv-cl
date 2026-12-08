@@ -193,14 +193,18 @@ _OPENERS = {
 _OPENER_ENDINGS = ("ed", "ing", "ly", "é", "ée", "és", "ées", "ait", "aient")
 
 
-def _opener(token: str) -> bool:
+def _opener(token: str, extra: frozenset = frozenset()) -> bool:
+    """``extra``: more words that start a sentence without being a name (a letter's prose:
+    "Your", "Thank", "J'ai"); none for a résumé."""
     if _is_acronym(token):
         return False
     word = token.casefold()
+    if extra and (word in extra or word.replace("’", "'").split("'")[0] in extra):
+        return True
     return word in _OPENERS or (len(word) >= 4 and word.endswith(_OPENER_ENDINGS))
 
 
-def _names(text: str) -> Iterator[str]:
+def _names(text: str, openers: frozenset = frozenset()) -> Iterator[str]:
     """Capitalised names (one or more words, joined by "of", "de", "&"...) and acronyms. A verb
     or a small word that starts a sentence is left out of the name it starts."""
     tokens = [(m.group(0), m.start(), m.end()) for m in _TOKEN_RE.finditer(text)]
@@ -225,7 +229,7 @@ def _names(text: str) -> Iterator[str]:
     for group in groups:
         while group and group[-1][0].casefold() in _CONNECTORS:
             group = group[:-1]
-        if group and _sentence_start(text, group[0][1]) and _opener(group[0][0]):
+        if group and _sentence_start(text, group[0][1]) and _opener(group[0][0], openers):
             group = group[1:]
             while group and group[0][0].casefold() in _CONNECTORS:
                 group = group[1:]
@@ -234,7 +238,9 @@ def _names(text: str) -> Iterator[str]:
         yield text[group[0][1]:group[-1][2]].rstrip(".")
 
 
-def check_fields(fields: Iterable[Tuple[str, str, str]], sources: Sequence[str]) -> List[Dict[str, str]]:
+def check_fields(
+    fields: Iterable[Tuple[str, str, str]], sources: Sequence[str], openers: frozenset = frozenset()
+) -> List[Dict[str, str]]:
     """Facts of the tailored text that the sources do not hold, each with where it is.
 
     Numbers (with their % sign or "million"), years, capitalised names and acronyms, degrees,
@@ -264,7 +270,7 @@ def check_fields(fields: Iterable[Tuple[str, str, str]], sources: Sequence[str])
             if src.number_problem(value, percent, magnitude):
                 kind = "year" if re.fullmatch(r"(19|20)\d\d", value) and not percent and not magnitude else "number"
                 flag(path, shown, kind, text)
-        for name in _names(text):
+        for name in _names(text, openers):
             if not src.has_phrase(name):
                 flag(path, name, "name", text)
         for word in set(_WORD_RE.findall(_fold(text))):
@@ -281,3 +287,17 @@ def check_fields(fields: Iterable[Tuple[str, str, str]], sources: Sequence[str])
                     match = re.search(r"(?i)\b%s\b" % re.escape(level), unicodedata.normalize("NFKD", text))
                     flag(path, match.group(0) if match else level, "language", text)
     return out
+
+
+# Public names for the cover letter's check (letter_tailoring.py).
+Sources = _Sources
+names = _names
+snippet = _snippet
+strip_markup = _strip_markup
+WORD_RE = _WORD_RE
+
+
+def fold(text: str) -> str:
+    """Lower case, no accents, one space between words, digit groups and decimal commas read
+    as numbers: the form every lookup of the check compares."""
+    return _fold(text)

@@ -358,8 +358,10 @@ def delete(conn: sqlite3.Connection, profile_id: str, application_id: Any) -> No
 
 
 def _upsert_for_job_ad(
-    conn: sqlite3.Connection, profile_id: str, job_ad: Dict[str, Any], document_id: str
+    conn: sqlite3.Connection, profile_id: str, job_ad: Dict[str, Any], document_id: str, kind: str = "resume"
 ) -> Dict[str, Any]:
+    # One job, one application: a letter written for the ad joins the résumé's application.
+    column = "letter_document_id" if kind == "letter" else "resume_document_id"
     with db.LOCK:
         row = conn.execute(
             "SELECT id FROM applications WHERE profile_id = ? AND job_ad_id = ?", (profile_id, job_ad["id"])
@@ -367,7 +369,7 @@ def _upsert_for_job_ad(
         now = _now()
         if row is not None:
             conn.execute(
-                "UPDATE applications SET resume_document_id = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
+                "UPDATE applications SET %s = ?, updated_at = ? WHERE id = ? AND profile_id = ?" % column,
                 (document_id, now, row["id"], profile_id),
             )
             return get(conn, profile_id, row["id"])
@@ -381,8 +383,8 @@ def _upsert_for_job_ad(
         }
         conn.execute(
             "INSERT INTO applications (id, profile_id, job_ad_id, company, role, industry, language, "
-            "resume_document_id, status, sent_on, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?)",
+            "%s, status, sent_on, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', NULL, ?, ?)" % column,
             (
                 record["id"], profile_id, job_ad["id"], record["company"], record["role"], record["industry"],
                 record["language"], document_id, now, now,
@@ -399,12 +401,13 @@ def _short(value: Any) -> Optional[str]:
 
 
 def record_tailoring(
-    conn: sqlite3.Connection, profile_id: str, job_ad: Dict[str, Any], document_id: str
+    conn: sqlite3.Connection, profile_id: str, job_ad: Dict[str, Any], document_id: str, kind: str = "resume"
 ) -> Optional[Dict[str, Any]]:
     """Called when a tailoring completes: the job ad's application, made as a draft or pointed
-    at the new résumé. Never raises: a missing application is not worth failing the tailoring."""
+    at the new résumé (or, ``kind`` "letter", the new cover letter). Never raises: a missing
+    application is not worth failing the tailoring."""
     try:
-        return _upsert_for_job_ad(conn, profile_id, job_ad, document_id)
+        return _upsert_for_job_ad(conn, profile_id, job_ad, document_id, kind)
     except Exception as exc:
         _logger.warning("the application for a tailored résumé was not recorded: %s", exc)
         return None

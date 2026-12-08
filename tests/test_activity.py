@@ -24,6 +24,7 @@ def test_kinds():
         "data_exported", "data_imported", "source_added", "source_deleted",
         "job_ad_added", "resume_tailored",
         "application_recorded", "application_status",  # Analytics
+        "letter_tailored",  # Write a cover letter for a job ad
     )
 
 

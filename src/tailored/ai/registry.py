@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Dict, Tuple
 
-from .. import label_suggest, notes, tailoring
+from .. import label_suggest, letter_tailoring, notes, tailoring
 
 
 @dataclass(frozen=True)
@@ -104,6 +104,23 @@ _TAILOR_RESUME = AITask(
     sent_labels=dict(tailoring.SENT_LABELS),
 )
 
+# ---------- Write a cover letter for a job ad (letter_tailoring.py): the letter alone, or both ----------
+
+_TAILOR_LETTER = AITask(
+    name=letter_tailoring.TASK_LETTER,
+    instructions=letter_tailoring.LETTER_INSTRUCTIONS,
+    schema=letter_tailoring.ANSWER_SCHEMA_LETTER,
+    untrusted_fields=letter_tailoring.LETTER_UNTRUSTED,
+    sent_labels=dict(tailoring.SENT_LABELS, resume="ai.sent.resume_facts", **letter_tailoring.LETTER_SENT_LABELS),
+)
+_TAILOR_BOTH = AITask(
+    name=letter_tailoring.TASK_BOTH,
+    instructions=letter_tailoring.both_instructions(tailoring.INSTRUCTIONS),
+    schema=letter_tailoring.ANSWER_SCHEMA_BOTH,
+    untrusted_fields=letter_tailoring.LETTER_UNTRUSTED,
+    sent_labels=dict(tailoring.SENT_LABELS, **letter_tailoring.LETTER_SENT_LABELS),
+)
+
 # ---------- Keyword labels: suggest labels for the open document (label_suggest.py) ----------
 
 _SUGGEST_LABELS = AITask(
@@ -118,6 +135,8 @@ TASKS: Dict[str, AITask] = {
     _PING.name: _PING,
     _LABEL_NOTES.name: _LABEL_NOTES,
     _TAILOR_RESUME.name: _TAILOR_RESUME,
+    _TAILOR_LETTER.name: _TAILOR_LETTER,
+    _TAILOR_BOTH.name: _TAILOR_BOTH,
     _SUGGEST_LABELS.name: _SUGGEST_LABELS,
 }
 

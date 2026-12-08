@@ -40,6 +40,10 @@ from .notes import NotesError
 from . import job_ads, tailoring
 from .job_ads import JobAdError
 from .tailoring import TailoringError
+from . import letter_tailoring  # Write a cover letter for a job ad
+
+# The AI tasks of a tailoring: the résumé, the cover letter, or both in one request.
+TAILOR_TASKS = (tailoring.TASK, letter_tailoring.TASK_LETTER, letter_tailoring.TASK_BOTH)
 
 from . import analytics, applications  # Analytics
 from .applications import ApplicationError
@@ -1234,6 +1238,10 @@ class Api:
             "topics": [{"key": key, "blocks": counts.get(key, 0)} for key in tailoring.TAILOR_TOPICS],
             "open": tailoring.list_open(self._conn, profile_id),
             "job_ads": job_ads.list_all(self._conn, profile_id),
+            # Write a cover letter: the letters for the layout and as examples of tone, and
+            # what "What do you want?" starts on
+            "letters": documents.list_all(self._conn, profile_id, "letter"),
+            "default_choice": tailoring.default_choice(self._conn, profile_id),
         }
 
     @_endpoint()
@@ -1276,11 +1284,12 @@ class Api:
         if mode == "none":
             raise ApiError("no_ai", "No AI is connected")
         provider = "claude_code" if mode == "connected" else "copy_paste"
-        definition = registry.get(tailoring.TASK)
         with db.LOCK:
             if self._active_id != profile_id:
                 raise ApiError("no_profile", "The profile changed")
             request = tailoring.prepare(self._conn, profile_id, tailoring_id, user_language=language)
+            task = request["task"]  # the résumé, the letter or both (a "Both" asking again for one part)
+            definition = registry.get(task)
             if request["fresh"]:  # what the user typed also goes to the Your Data inbox, once
                 for key in ("emphasis", "angle", "notes"):
                     try:
@@ -1297,21 +1306,28 @@ class Api:
                     previous = proposals.get(self._conn, before["proposal_id"])
                 except KeyError:
                     previous = None
-            proposal_id = proposals.create(self._conn, profile_id, tailoring.TASK, provider, request["payload"])
+            proposal_id = proposals.create(self._conn, profile_id, task, provider, request["payload"])
             tailoring.set_proposal(self._conn, profile_id, tailoring_id, proposal_id)
-            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": tailoring.TASK, "provider": provider})
+            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": task, "provider": provider})
         prompt = prompting.build_prompt(definition, request["payload"])
         if mode == "copy_paste" and previous is not None and previous.get("raw_answer"):
             errors = [line for line in (before["error"] or "").split("\n") if line] or ["The answer could not be used."]
-            prompt = correction_request(definition, str(previous["raw_answer"]), errors)
+            raw = str(previous["raw_answer"])
+            parsed = previous.get("parsed")
+            if previous.get("task") != task and isinstance(parsed, dict):
+                # "Both" with one part made: the correction echoes only the part asked again
+                raw = json.dumps({k: parsed[k] for k in request["parts"] if k in parsed}, ensure_ascii=False)
+            prompt = correction_request(definition, raw, errors)
         sent = prompting.sent_summary(definition, request["payload"])
         sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
+        if task != tailoring.TASK:
+            sent.append({"label_key": "ai.sent.letters_not_sent", "chars": None})
         return {
             "proposal_id": proposal_id,
             "prompt": prompt,
             "sent": sent,
             "mode": mode,
-            "task": tailoring.TASK,
+            "task": task,
             "tailoring_id": tailoring_id,
         }
 
@@ -1327,7 +1343,7 @@ class Api:
         # one is made), of this profile.
         if (
             proposal["profile_id"] != profile_id
-            or proposal["task"] != tailoring.TASK
+            or proposal["task"] not in TAILOR_TASKS
             or proposal["id"] != record["proposal_id"]
         ):
             raise ApiError("not_found", "This answer is not for this job ad")
@@ -1341,21 +1357,34 @@ class Api:
             if exc.code != "bad_answer":
                 raise
             proposals.decide(self._conn, str(proposal["id"]), "rejected")
-            definition = registry.get(tailoring.TASK)
+            definition = registry.get(str(proposal["task"]))
             raw = proposal["raw_answer"] or json.dumps(proposal["parsed"], ensure_ascii=False)
             raise ApiError(
                 "bad_answer", str(exc),
                 {"errors": exc.errors, "correction": correction_request(definition, str(raw), exc.errors)},
             )
+        # Accepted also when "Both" made one part and asks again for the other (a new request).
         proposals.decide(self._conn, str(proposal["id"]), "accepted")
-        activity.log(
-            self._conn, profile_id, "resume_tailored", done["result_document_id"],
-            {
-                "title": activity.document_title(self._conn, profile_id, done["result_document_id"]),
-                "company": (done["job_ad"] or {}).get("company"),
-                "checks": len(done["checks"]),
-            },
-        )
+        made = done.pop("made", None) or ["resume"]
+        company = (done["job_ad"] or {}).get("company")
+        if "resume" in made:
+            activity.log(
+                self._conn, profile_id, "resume_tailored", done["result_document_id"],
+                {
+                    "title": activity.document_title(self._conn, profile_id, done["result_document_id"]),
+                    "company": company,
+                    "checks": len(done["checks"]),
+                },
+            )
+        if "letter" in made:
+            activity.log(
+                self._conn, profile_id, "letter_tailored", done["letter_document_id"],
+                {
+                    "title": activity.document_title(self._conn, profile_id, done["letter_document_id"]),
+                    "company": company,
+                    "checks": len((done["letter"] or {}).get("checks") or []),
+                },
+            )
         return done
 
     @_endpoint()

@@ -289,10 +289,15 @@ class _Withholder:
                 withhold(_digit_run(part))
 
     @classmethod
-    def for_content(cls, content: Dict[str, Any], taken: Sequence[str] = ()) -> "_Withholder":
+    def for_content(
+        cls, content: Dict[str, Any], taken: Sequence[str] = (), extra_contacts: Sequence[Dict[str, Any]] = ()
+    ) -> "_Withholder":
+        """``extra_contacts``: more contact items to withhold after the header's (the sender
+        contacts of the user's letters, for a cover letter); none for a résumé."""
         w = cls(taken)
         places: List[str] = []  # the location, and "Other" contacts that are not links
-        for contact in content.get("header", {}).get("contacts", []):
+        contacts = list(content.get("header", {}).get("contacts", [])) + [c for c in extra_contacts if isinstance(c, dict)]
+        for contact in contacts:
             kind = contact.get("type")
             label = str(contact.get("label") or "")
             url = str(contact.get("url") or "")
