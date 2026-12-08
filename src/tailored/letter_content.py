@@ -14,7 +14,8 @@ of paragraphs.
      "paragraphs": [{"id", "text", "hidden"}],          # 1 to 12
      "closing": str, "signature": {"name": str},
      "hidden_blocks": ["recipient", "subject"],          # optional: blocks left off the page
-     "style": {"fonts": {...}}}                          # optional: content.py's typography
+     "style": {"fonts": {...}},                          # optional: content.py's typography
+     "labels": [...]}                                    # optional: keyword labels (labels.py)
 
 The résumé model (content.py) is untouched by this module; content.validate_kind and
 content.repair_kind choose between the two.
@@ -40,7 +41,7 @@ MAX_TITLE = base.MAX_TITLE  # every other text
 
 TOP_KEYS = (
     "schema", "kind", "language", "sender", "recipient", "place_date", "subject", "greeting",
-    "paragraphs", "closing", "signature", "hidden_blocks", "style",
+    "paragraphs", "closing", "signature", "hidden_blocks", "style", "labels",
 )
 SENDER_KEYS = ("name", "title", "contacts")
 RECIPIENT_KEYS = ("lines",)
@@ -191,6 +192,8 @@ def validate(value: Any) -> List[str]:
                 check.add("hidden_blocks", "must not repeat a block")
     if "style" in value:
         base._check_style(check, value["style"], FONT_PARTS)
+    if "labels" in value:
+        base.labels_model.check(check.add, value["labels"], value, KIND)
     return check.errors
 
 
@@ -307,6 +310,7 @@ def repair(value: Any) -> Tuple[Dict[str, Any], List[str]]:
         style = base._fix_style(fx, _split_old_sender_part(value["style"]), FONT_PARTS)
         if style is not None:
             out["style"] = style
+    base.fix_labels(fx, value, out, KIND)
     return out, fx.notes.lines()
 
 

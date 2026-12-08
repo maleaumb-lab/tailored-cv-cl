@@ -266,7 +266,7 @@ export function createLetterPanel(ctx) {
   });
 
   const unsubscribe = state.subscribe(({ op, changedSectionId }) => {
-    if (changedSectionId === 'style') return; // the typography tab's business
+    if (changedSectionId === 'style' || changedSectionId === 'labels') return; // the typography and labels tabs' business
     // Typing on the page changes only a row's preview: drawn again once the typing pauses.
     if (op.type === 'setText' && op.source === 'page') {
       clearTimeout(timer);

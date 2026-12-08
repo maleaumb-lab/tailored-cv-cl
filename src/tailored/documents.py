@@ -116,6 +116,68 @@ def _check_content(value: Any, kind: str) -> None:
         raise DocumentError("invalid_content", shown, errors)
 
 
+def _whole_characters(value: Any) -> Any:
+    """``value`` with every lone half of a surrogate pair dropped from its texts (SQLite cannot
+    store one: the save would fail with an internal error). The same object when it had none;
+    never changed in place."""
+    if isinstance(value, str):
+        if not any("\ud800" <= c <= "\udfff" for c in value):
+            return value
+        # a pair written as two code points is joined; a lone half goes
+        return value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "ignore")
+    if isinstance(value, list):
+        items = [_whole_characters(v) for v in value]
+        return items if any(a is not b for a, b in zip(items, value)) else value
+    if isinstance(value, dict):
+        pairs = [(_whole_characters(k), _whole_characters(v)) for k, v in value.items()]
+        changed = any(k2 is not k or v2 is not v for (k2, v2), (k, v) in zip(pairs, value.items()))
+        return dict(pairs) if changed else value
+    return value
+
+
+class _Count:
+    """labels.repair's notes, counted."""
+
+    def __init__(self) -> None:
+        self.counts: Dict[str, int] = {}
+
+    def add(self, kind: str, n: int = 1) -> None:
+        if n > 0:
+            self.counts[kind] = self.counts.get(kind, 0) + n
+
+
+def _ready_to_save(value: Any, kind: str) -> Tuple[Any, int]:
+    """The content as it can be stored, and how many labels were left out or moved.
+
+    A save never fails because of a lone surrogate or because of labels: texts lose their lone
+    halves of a pair, and when only the labels keep the content from validating, the labels that
+    can be kept are (labels.repair); when even those do not validate, none."""
+    try:
+        value = _whole_characters(value)
+    except RecursionError:  # nested beyond reason: validation refuses it
+        return value, 0
+    if not isinstance(value, dict) or not isinstance(value.get("labels"), list):
+        return value, 0
+    errors = content_model.validate_kind(value, kind)
+    if not errors or not all(e.startswith("labels") for e in errors):
+        return value, 0
+    raw = value["labels"]
+    rest = {k: v for k, v in value.items() if k != "labels"}
+    notes = _Count()
+    fixed = content_model.labels_model.repair(raw, rest, kind, notes, content_model.new_id) or []
+    out = dict(rest, labels=fixed)
+    if content_model.validate_kind(out, kind):
+        out = dict(rest, labels=[])
+        fixed = []
+    by_id = {label["id"]: label for label in fixed}
+    changed = 0
+    for label in raw:
+        lid = label.get("id") if isinstance(label, dict) else None
+        if not (isinstance(lid, str) and by_id.get(lid) == label):
+            changed += 1
+    return out, max(changed, 1)
+
+
 def _dump(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -168,6 +230,7 @@ def create(
     clean_title = _clean_title(title)
     clean_template = _clean_template(template)
     meta = _clean_meta(category=category, company=company, role=role, industry=industry)
+    content, _ = _ready_to_save(content, kind)
     _check_content(content, kind)
     if content["language"] != language:
         raise DocumentError("invalid_content", "language: must match the document language")
@@ -226,6 +289,7 @@ def save(
 ) -> Dict[str, Any]:
     with db.LOCK:
         kind = _fetch(conn, profile_id, document_id, "kind")["kind"]
+    content, labels_changed = _ready_to_save(content, kind)
     _check_content(content, kind)
     clean_template = _clean_template(template)
     clean_note = _clean_note(note)
@@ -251,7 +315,12 @@ def save(
             (document_id, document_id, profile_id, document_id),
         )
     with db.LOCK:
-        return _summary_of(conn, profile_id, document_id)
+        summary = _summary_of(conn, profile_id, document_id)
+    if labels_changed:
+        # the editor takes these labels, so it and the file agree
+        summary["labels_changed"] = labels_changed
+        summary["labels"] = content["labels"]
+    return summary
 
 
 def rename(

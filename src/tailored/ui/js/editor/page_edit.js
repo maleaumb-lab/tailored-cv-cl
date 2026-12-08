@@ -232,6 +232,8 @@ export function cleanUrl(raw) {
 
 export function attachEditing(element, ctx) {
   const { state } = ctx;
+  // A field drawn from its stored text (with its keyword labels when they are shown).
+  const nodesFor = (field, value) => (ctx.fieldNodes ? ctx.fieldNodes(field, value) : fieldNodes(field, value));
   let active = [];
   let lastNotice = 0;
 
@@ -251,7 +253,7 @@ export function attachEditing(element, ctx) {
   // Draw the field from what is stored, keeping the selection where it was.
   function redraw(field, value) {
     const offsets = document.activeElement === field ? rich.selectionOffsets(field) : null;
-    field.replaceChildren(...fieldNodes(field, value));
+    field.replaceChildren(...nodesFor(field, value));
     if (offsets) rich.setSelectionOffsets(field, offsets.start, offsets.end);
   }
 
@@ -479,7 +481,7 @@ export function attachEditing(element, ctx) {
     // Tidy the field it leaves: drawn again from its stored text (the surname in bold,
     // formatting as the renderer makes it).
     const value = valueAt(state.get(), field.dataset.path);
-    if (typeof value === 'string' && field.isConnected) field.replaceChildren(...fieldNodes(field, value));
+    if (typeof value === 'string' && field.isConnected) field.replaceChildren(...nodesFor(field, value));
     syncField(field);
     if (fieldKind(field) === 'tag' && value === '') {
       // after the focus has moved, so the element it moved to is known
@@ -517,7 +519,7 @@ export function attachEditing(element, ctx) {
       notice(result.reason, result.vars);
       return false;
     }
-    field.replaceChildren(...fieldNodes(field, text));
+    field.replaceChildren(...nodesFor(field, text));
     rich.setSelectionOffsets(field, offsets.start, offsets.end);
     ctx.layoutSoon();
     updateBar();

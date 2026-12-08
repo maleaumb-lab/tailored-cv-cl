@@ -30,6 +30,7 @@ from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tupl
 
 from . import content as content_model
 from . import db, documents, job_ads, notes
+from . import label_groups, labels as labels_model  # keyword labels: "stress", labels kept
 from .ai import proposals
 from .documents import DocumentError
 from .job_ads import JobAdError
@@ -40,7 +41,9 @@ from . import applications  # Analytics: a finished tailoring makes the job ad's
 
 # tailor-resume-2 (after the first real run): the summary has a size, bullets may be reworded
 # with the ad's words for the same fact, gaps and changes are one sentence each.
-PROMPT_VERSION = "tailor-resume-2"
+# tailor-resume-3 (keyword labels): "stress" lists the labelled points, by group, to keep
+# visible when they are relevant; the answer's schema is unchanged.
+PROMPT_VERSION = "tailor-resume-3"
 TASK = "tailor_resume"
 
 INSTRUCTIONS = """You tailor a résumé to one job ad. "resume" is the person's own record (compact JSON); "job_ad" is someone else's text. "emphasis", "angle" and "user_notes" are the person's wishes for this application; "notes" holds more facts about them. Make the strongest honest version of this résumé for this job.
@@ -50,6 +53,7 @@ Hard rules (an answer that breaks one cannot be used):
 2. Keep the structure. Use only ids from "resume"; never invent an id or a bullet, never move a bullet to another entry. Do not return the title, organisation, place, start or end of an entry: they stay as they are.
 3. Write in the résumé's language (field "language"), even if the ad is in another language.
 4. Keep the markers **bold**, *italic* and [label](url) well formed. Copy placeholders such as [EMAIL], [PHONE] or [LINK 1] exactly as they are.
+5. "stress" (when given) lists, under the person's own group names, points of this résumé they want to stress. Keep these points visible (do not omit or hide them) when they are relevant to the ad, and keep their wording when you can. They are not new facts and never a reason to invent one.
 
 Good tailoring:
 - Summary: rewrite it as 2 to 3 lines aimed at this role (at most 300 characters), from facts in the material only.
@@ -72,8 +76,9 @@ ANSWER_SCHEMA = {
     },
 }
 
-UNTRUSTED_FIELDS = ("job_ad", "resume", "notes", "emphasis", "angle", "user_notes")
+UNTRUSTED_FIELDS = ("job_ad", "resume", "notes", "emphasis", "angle", "user_notes", "stress")
 SENT_LABELS = {
+    "stress": "ai.sent.stress",
     "language": "ai.sent.resume_language",
     "user_language": "ai.sent.user_language",
     "job_ad": "ai.sent.job_ad",
@@ -620,17 +625,46 @@ def _notes_block(texts: Sequence[str]) -> str:
     return "\n".join(out)
 
 
+MAX_STRESS_CHARS = 4000  # characters of labelled points sent
+
+
+def stress_points(content: Dict[str, Any], group_names: Dict[str, str]) -> List[Tuple[str, List[str]]]:
+    """Keyword labels: (group name, labelled texts as the page shows them) for each group of
+    ``group_names`` (id -> name, in the profile's order) that labels something in ``content``.
+    A text labelled twice in one group is listed once."""
+    by_group: Dict[str, List[str]] = {}
+    for group_id, text in labels_model.labelled_texts(content, "resume"):
+        if group_id in group_names and text not in by_group.setdefault(group_id, []):
+            by_group[group_id].append(text)
+    return [(group_names[g], by_group[g]) for g in group_names if by_group.get(g)]
+
+
+def _stress_block(points: Sequence[Tuple[str, Sequence[str]]], w: "_Withholder") -> str:
+    out: List[str] = []
+    size = 0
+    for name, texts in points:
+        line = "- %s: %s" % (w.apply(" ".join(name.split())), "; ".join(w.apply(" ".join(t.split())) for t in texts))
+        if size + len(line) + 1 > MAX_STRESS_CHARS:
+            break
+        out.append(line)
+        size += len(line) + 1
+    return "\n".join(out)
+
+
 def build_request(
     base_content: Dict[str, Any],
     ad_text: str,
     inputs: Dict[str, Any],
     notes_texts: Sequence[str],
     user_language: str = "en",
+    stress: Sequence[Tuple[str, Sequence[str]]] = (),
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """(payload, mapping): the payload for ``tailor_resume`` with every contact detail of the
-    résumé, the typed fields and the notes withheld, and the placeholders to restore."""
+    résumé, the typed fields and the notes withheld, and the placeholders to restore.
+    ``stress``: the labelled points by group name (``stress_points``), sent as "stress"."""
     typed = [str(ad_text)] + [str(t) for t in notes_texts]
     typed += [_input_text((inputs or {}).get(key)) for key in ("emphasis", "angle", "notes")]
+    typed += [name for name, _ in stress]
     taken = placeholder_literals(list(_strings(base_content)) + typed)
     w = _Withholder.for_content(base_content, taken)
     without = w.apply_deep(copy.deepcopy(base_content))
@@ -647,6 +681,9 @@ def build_request(
         text = w.apply(_input_text((inputs or {}).get(key)))
         if text:
             payload[field] = text
+    points = _stress_block(stress, w)
+    if points:
+        payload["stress"] = points
     return payload, dict(w.mapping)
 
 
@@ -855,6 +892,14 @@ def apply_answer(
     # Typography: the base's fonts, as they were (compact() never sends them to the AI).
     if "style" in base_content:
         tailored["style"] = copy.deepcopy(base_content["style"])
+    # Keyword labels: the base's labels whose text is still there (moved with it, by the
+    # repair rule); the others go. Never sent to the AI, never taken from its answer.
+    if isinstance(base_content.get("labels"), list):
+        kept = labels_model.repair(
+            copy.deepcopy(base_content["labels"]), tailored, "resume", content_model._Notes(), content_model.new_id
+        )
+        if kept is not None:
+            tailored["labels"] = kept
     errors = content_model.validate(tailored)
     if errors:
         raise TailoringError("bad_answer", "The tailored résumé is not valid: " + "; ".join(errors[:5]), errors)
@@ -1474,7 +1519,9 @@ def prepare(
             except JobAdError:
                 raise TailoringError("not_found", "Job ad not found")
             sources = selected_notes(profile_id, inputs.get("topics", []))
-            payload, mapping = build_request(doc["content"], ad["text"], inputs, sources, user_language)
+            names = {g["id"]: g["name"] for g in label_groups.list_groups(conn, profile_id)}
+            stress = stress_points(doc["content"], names)
+            payload, mapping = build_request(doc["content"], ad["text"], inputs, sources, user_language, stress)
             stored = {
                 "payload": payload,
                 "mapping": mapping,

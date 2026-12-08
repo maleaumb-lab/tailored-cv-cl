@@ -44,6 +44,9 @@ from .tailoring import TailoringError
 from . import analytics, applications  # Analytics
 from .applications import ApplicationError
 from . import import_ai, imports  # Import a file into an editable document
+# Keyword labels: the profile's groups, the view switches, AI suggestions
+from . import label_groups, label_suggest
+from .label_groups import LabelGroupError
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +62,7 @@ EXTERNAL_TARGETS = {
 }
 
 MAX_PAGE = 5000  # the most applications one applications_list call returns
+MAX_LABEL_REQUESTS = 20  # keyword labels: "Suggest labels" requests kept in memory
 
 # Every code an envelope can carry; the UI has an "error.<code>" message for each.
 ERROR_CODES = (
@@ -138,6 +142,10 @@ ERROR_CODES = (
     "import_cancelled",
     "import_timeout",
     "check_failed",
+    # Keyword labels: label_groups.LabelGroupError (name_empty, name_too_long, name_taken,
+    # not_found and bad_request are listed above)
+    "bad_color",
+    "too_many_groups",
 )
 
 
@@ -201,7 +209,7 @@ def _endpoint(locked: bool = True) -> Callable:
                 return _error(exc.code, str(exc), exc.data)
             except DocumentError as exc:
                 return _error(exc.code, str(exc), {"errors": exc.errors} if exc.errors else None)
-            except (ProfileError, ClaudeError, SourceFileError, NotesError, ArchiveError) as exc:
+            except (ProfileError, ClaudeError, SourceFileError, NotesError, ArchiveError, LabelGroupError) as exc:
                 return _error(exc.code, str(exc))
             except Exception as exc:
                 log.exception("Api.%s failed", fn.__name__)
@@ -280,6 +288,8 @@ class Api:
         self._active_id: Optional[str] = None
         self._ai_cache: Optional[dict] = None
         self._window: Any = None
+        # Keyword labels: proposal id -> {mapping, kind} of a "Suggest labels" request
+        self._label_requests: Dict[str, Dict[str, Any]] = {}
         # task kind -> factory(input) -> fn(report), used by task_retry
         self._task_factories: Dict[str, Callable[[Any], Callable]] = {
             "ai": self._ai_task_fn,
@@ -399,6 +409,7 @@ class Api:
     @_endpoint()
     def profile_delete(self, profile_id: Any, typed_name: Any) -> None:
         profiles.delete(self._conn, _text(profile_id), _text(typed_name))
+        label_groups.forget_profile(self._conn, _text(profile_id))  # its groups went with it
         if profile_id == self._active_id:
             self._active_id = None
 
@@ -598,6 +609,8 @@ class Api:
     def ai_prepare(self, task: Any, payload: Any) -> Dict[str, Any]:
         if not isinstance(task, str) or task not in registry.TASKS:
             raise ApiError("bad_task", "Unknown AI task")
+        if task == label_suggest.TASK:  # only through labels_suggest_prepare (contacts withheld)
+            raise ApiError("bad_task", "Use labels_suggest_prepare for this task")
         if not isinstance(payload, dict):
             raise ApiError("bad_payload", "The request data must be an object")
         if task == "label_notes":  # Your Data: the user's text, within the Add info limit
@@ -1649,3 +1662,122 @@ class Api:
         return self._imports.pending(self._profile_id())
 
     del _import_errors  # a decorator for the methods above, not a method of the bridge
+
+    # ---------- Keyword labels (label_groups.py, labels.py, label_suggest.py) ----------
+    # The profile's groups and its view switches ("Show labels", experience bands). The labels
+    # themselves travel in each document's content and are saved with it.
+
+    @_endpoint()
+    def label_groups_list(self) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        return {
+            "groups": label_groups.list_groups(self._conn, profile_id),
+            "view": label_groups.get_view(self._conn, profile_id),
+            "colors": list(label_groups.COLORS),
+        }
+
+    @_endpoint()
+    def label_group_create(self, name: Any, color: Any = None) -> Dict[str, Any]:
+        return label_groups.create(self._conn, self._profile_id(), name, color)
+
+    @_endpoint()
+    def label_group_update(self, group_id: Any, fields: Any) -> Dict[str, Any]:
+        return label_groups.update(self._conn, self._profile_id(), group_id, fields)
+
+    @_endpoint()
+    def label_groups_reorder(self, ids: Any) -> List[Dict[str, Any]]:
+        return label_groups.reorder(self._conn, self._profile_id(), ids)
+
+    @_endpoint()
+    def label_group_delete(self, group_id: Any) -> None:
+        label_groups.delete(self._conn, self._profile_id(), group_id)
+
+    @_endpoint()
+    def label_groups_add_starters(self) -> List[Dict[str, Any]]:
+        """Skills, Results, Leadership, Tools, Languages, in the interface language."""
+        return label_groups.add_starters(self._conn, self._profile_id(), self._language())
+
+    @_endpoint()
+    def labels_set_view(self, view: Any) -> Dict[str, bool]:
+        return label_groups.set_view(self._conn, self._profile_id(), view)
+
+    @_endpoint(locked=False)
+    def labels_suggest_prepare(self, content: Any, kind: Any) -> Dict[str, Any]:
+        """The AI request for "Suggest labels" on the open document (unsaved changes
+        included), contacts withheld: proposal id, prompt, what is sent, mode."""
+        if kind not in documents.KINDS:
+            raise ApiError("bad_request", "Unknown document kind")
+        with db.LOCK:
+            profile_id = self._profile_id()
+            errors = content_model.validate_kind(content, kind)
+            if errors:
+                raise DocumentError("invalid_content", "; ".join(errors[:5]), errors)
+            groups = label_groups.list_groups(self._conn, profile_id)
+        if not groups:
+            raise ApiError("bad_request", "Make a label group first")
+        state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()  # may run claude
+        mode = state["mode"]
+        if mode == "none":
+            raise ApiError("no_ai", "No AI is connected")
+        provider = "claude_code" if mode == "connected" else "copy_paste"
+        payload, mapping = label_suggest.build_request(content, kind, [g["name"] for g in groups])
+        definition = registry.get(label_suggest.TASK)
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed")
+            proposal_id = proposals.create(self._conn, profile_id, label_suggest.TASK, provider, payload)
+            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": label_suggest.TASK, "provider": provider})
+            self._label_requests[proposal_id] = {"mapping": mapping, "kind": kind}
+            # Bounded: the oldest requests go first (a forgotten one is rebuilt from the content).
+            while len(self._label_requests) > MAX_LABEL_REQUESTS:
+                self._label_requests.pop(next(iter(self._label_requests)))
+        sent = prompting.sent_summary(definition, payload)
+        sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
+        return {
+            "proposal_id": proposal_id,
+            "prompt": prompting.build_prompt(definition, payload),
+            "sent": sent,
+            "mode": mode,
+            "task": label_suggest.TASK,
+        }
+
+    @_endpoint()
+    def labels_suggest_check(self, proposal_id: Any, content: Any) -> Dict[str, Any]:
+        """The usable suggestions of the answer to ``proposal_id``, placed in ``content`` (the
+        open document as it is now): {"suggestions": [...], "dropped": n}. Nothing is stored."""
+        profile_id = self._profile_id()
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id or proposal["task"] != label_suggest.TASK:
+            raise ApiError("not_found", "This answer is not a label suggestion")
+        if proposal["parsed"] is None:
+            raise ApiError("not_pending", "There is no answer to use yet")
+        known = self._label_requests.get(str(proposal["id"]))
+        if known:
+            kind = known["kind"]
+        else:
+            kind = "letter" if isinstance(content, dict) and content.get("kind") == "letter" else "resume"
+        errors = content_model.validate_kind(content, kind)
+        if errors:
+            raise DocumentError("invalid_content", "; ".join(errors[:5]), errors)
+        groups = label_groups.list_groups(self._conn, profile_id)
+        # After a restart the placeholders are made again from the same document.
+        if known:
+            mapping = known["mapping"]
+        else:
+            mapping = label_suggest.build_request(content, kind, [g["name"] for g in groups])[1]
+        # Still pending: the person accepts or rejects the suggestions afterwards
+        # (labels_suggest_decide).
+        return label_suggest.check_answer(proposal["parsed"], content, kind, groups, mapping)
+
+    @_endpoint()
+    def labels_suggest_decide(self, proposal_id: Any, accepted: Any) -> None:
+        """The suggestions are resolved: accepted (at least one kept) or rejected (none)."""
+        if type(accepted) is not bool:
+            raise ApiError("bad_request", "accepted must be true or false")
+        profile_id = self._profile_id()
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id or proposal["task"] != label_suggest.TASK:
+            raise ApiError("not_found", "This answer is not a label suggestion")
+        if proposal["status"] == "pending":
+            proposals.decide(self._conn, str(proposal["id"]), "accepted" if accepted else "rejected")
+        self._label_requests.pop(str(proposal["id"]), None)
