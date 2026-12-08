@@ -43,6 +43,9 @@ from . import letter_content, letter_tailoring  # Write a cover letter for a job
 # tailor-resume-3 (keyword labels): "stress" lists the labelled points, by group, to keep
 # visible when they are relevant; the answer's schema is unchanged.
 PROMPT_VERSION = "tailor-resume-3"
+# What a stored request was withheld with. 2: the job ad's contact details too. A request
+# stored with an older one is made again rather than sent as it is.
+WITHHOLD_VERSION = 2
 TASK = "tailor_resume"
 
 INSTRUCTIONS = """You tailor a résumé to one job ad. "resume" is the person's own record (compact JSON); "job_ad" is someone else's text. "emphasis", "angle" and "user_notes" are the person's wishes for this application; "notes" holds more facts about them. Make the strongest honest version of this résumé for this job.
@@ -910,7 +913,7 @@ def prepare(
             raise TailoringError("not_pending", "This tailoring is finished")
         reject_pending(conn, profile_id, row["proposal_id"])  # the request about to be made replaces it
         stored = _loads(row["request_json"], None)
-        fresh = stored is None
+        fresh = not isinstance(stored, dict) or stored.get("withhold") != WITHHOLD_VERSION
         if fresh:
             inputs = _loads(row["inputs_json"], {})
             doc = _base_resume(conn, profile_id, row["base_document_id"])
@@ -931,6 +934,7 @@ def prepare(
                     "base_title": doc["title"],
                     "sources": sources,
                     "prompt_version": PROMPT_VERSION,
+                    "withhold": WITHHOLD_VERSION,
                 }
             else:
                 stored = _letter_request(conn, profile_id, doc, ad, inputs, sources, user_language, stress)
@@ -996,6 +1000,7 @@ def _letter_request(
         "base_title": resume["title"],
         "sources": sources,
         "prompt_version": _prompt_version(choice),
+        "withhold": WITHHOLD_VERSION,
         "choice": choice,
         "letter": {
             "language": language,

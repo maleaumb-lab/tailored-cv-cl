@@ -1310,3 +1310,25 @@ def test_a_failed_record_update_leaves_no_document(setup):
     assert not conn.in_transaction
     done = tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
     assert done["status"] == "done" and len(documents.list_all(conn, pid, "resume")) == before + 1
+
+
+@pytest.mark.parametrize("choice", ["resume", "letter"])
+def test_a_request_stored_before_job_ad_withholding_is_made_again(conn, choice):
+    """A tailoring prepared by an older version kept its job ad as pasted: asking again builds a
+    new request with the ad's contact details withheld."""
+    pid = profiles.create(conn, "Camille")["id"]
+    base = documents.create(conn, pid, "resume", "Sample résumé", "en", sample(), template="modern")
+    ad = job_ads.add(conn, pid, AD + "\n\nApply to jobs@example.com or call +33 6 11 22 33 44.")
+    inputs = dict(INPUTS, choice=choice) if choice != "resume" else INPUTS
+    record = tailoring.start(conn, pid, ad["id"], base["id"], inputs)
+    tailoring.prepare(conn, pid, record["id"])
+    row = conn.execute("SELECT request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()
+    stored = json.loads(row["request_json"])
+    stored.pop("withhold", None)  # as an older version stored it
+    stored["payload"]["job_ad"] = "Apply to jobs@example.com or call +33 6 11 22 33 44."
+    conn.execute("UPDATE tailorings SET request_json = ? WHERE id = ?", (json.dumps(stored), record["id"]))
+    again = tailoring.prepare(conn, pid, record["id"])
+    sent = json.dumps(again["payload"], ensure_ascii=False)
+    assert again["fresh"] is True
+    assert "jobs@example.com" not in sent and "+33 6 11 22 33 44" not in sent
+    assert tailoring.prepare(conn, pid, record["id"])["fresh"] is False, "a current request is kept as before"
