@@ -13,9 +13,9 @@
 //   hover(el)    show the inline controls of an item (what the pointer does)
 //   layoutSoon(), destroy()
 // }
-// Performance (a 2015 MacBook): typing re-renders nothing; a change of structure re-renders
-// the one section it touched (render.updateBlock); page breaks are measured again once the
-// typing pauses.
+// Performance (a 2015 MacBook): typing re-renders nothing (except the section of an entry
+// whose paragraph it fills or empties); a change of structure re-renders the one section it
+// touched (render.updateBlock); page breaks are measured again once the typing pauses.
 
 import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
@@ -27,6 +27,7 @@ import * as rich from './rich_text.js';
 
 const GUTTER = 48; // px left and right of the sheet: room for the hover controls
 const LAYOUT_DELAY_MS = 300;
+const ENTRY_TEXT = /^sections\.([^.]+)\.entries\.([^.]+)\.text$/;
 
 export function createPage(options) {
   const { state, scroller } = options;
@@ -91,13 +92,32 @@ export function createPage(options) {
     }
     const el = sheet.querySelector(`[data-path="${path}"]`);
     if (!el) return;
+    editing.activate(el); // an empty field of a redrawn entry is hidden until its entry is active
     el.focus({ preventScroll: true });
     if (saved.offsets) rich.setSelectionOffsets(el, saved.offsets.start, saved.offsets.end);
   }
 
+  // An entry's lead holds its first bullet only while the entry has no paragraph (render.js),
+  // so typing that fills or empties a paragraph moves a possible page break: that section is
+  // drawn again, or the screen's page guides would not match the PDF.
+  function sectionWithStaleLead(op) {
+    const m = op.type === 'setText' && typeof op.path === 'string' ? ENTRY_TEXT.exec(op.path) : null;
+    if (!m) return null;
+    const section = state.get().sections.find((s) => s.id === m[1]);
+    const entry = section ? section.entries.find((e) => e.id === m[2]) : null;
+    const el = find(m[2]);
+    const lead = el ? el.querySelector('.doc-entry-lead') : null;
+    if (!entry || !lead) return null; // compact entries have no lead
+    const wantsBullet = !entry.text && entry.bullets.length > 0;
+    return wantsBullet === Boolean(lead.querySelector('.doc-bullet')) ? null : section.id;
+  }
+
   function onChange({ op, cause, changedSectionId }) {
     if (!sheet || destroyed) return;
-    if (cause === 'apply' && op.source === 'page') return; // the page already shows it
+    if (cause === 'apply' && op.source === 'page') {
+      changedSectionId = sectionWithStaleLead(op);
+      if (!changedSectionId) return; // the page already shows it
+    }
     const focus = captureFocus();
     if (changedSectionId === null) renderSheet();
     else if (changedSectionId === 'header') refreshHeader();

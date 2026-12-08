@@ -514,6 +514,38 @@ test('page: typing changes the state and re-renders nothing', () => {
   page.destroy();
 });
 
+for (const tpl of ['classic', 'modern']) {
+  test(`page ${tpl}: an entry's paragraph going from empty to filled and back re-renders its section, so the page breaks match print`, () => {
+    const { state, page, field } = setup(tpl);
+    // e2 (Experience) has no paragraph: its first bullet travels with the heading in the lead.
+    const leadBullets = () => Array.from(page.element.querySelectorAll('[data-id="e2"] .doc-entry-lead .doc-bullet')).map((b) => b.dataset.id);
+    assertEqual(entry(state.get(), 's2', 'e2').text, '');
+    assertEqual(leadBullets(), ['b1'], 'no paragraph: the first bullet is in the lead');
+    const other = page.element.querySelector('[data-id="s3"]');
+    // The empty paragraph shows (as a placeholder) once its entry is being edited.
+    assert(page.focusPath('sections.s2.entries.e2.text'), 'the empty paragraph can be focused');
+    let text = field('sections.s2.entries.e2.text');
+    assertEqual(document.activeElement, text, 'the paragraph is focused');
+    typeInto(text, 'A');
+    assertEqual(entry(state.get(), 's2', 'e2').text, 'A');
+    assertEqual(leadBullets(), [], 'with a paragraph: no bullet in the lead, as printed');
+    assert(page.element.querySelector('[data-id="s3"]') === other, 'other sections untouched');
+    text = field('sections.s2.entries.e2.text');
+    assertEqual(document.activeElement, text, 'the paragraph keeps the focus after the re-render');
+    assertEqual(text.textContent, 'A');
+    // More typing changes nothing in the structure: no further re-render.
+    const s2 = page.element.querySelector('[data-id="s2"]');
+    typeInto(text, 'A short paragraph');
+    assert(page.element.querySelector('[data-id="s2"]') === s2, 'typing more re-renders nothing');
+    // Emptied again: the first bullet goes back into the lead.
+    typeInto(text, '');
+    assertEqual(entry(state.get(), 's2', 'e2').text, '');
+    assertEqual(leadBullets(), ['b1'], 'empty again: the first bullet is back in the lead');
+    assertEqual(document.activeElement && document.activeElement.dataset.path, 'sections.s2.entries.e2.text', 'focus kept');
+    page.destroy();
+  });
+}
+
 test('page: a structural change re-renders only its section; undo puts the old text back', () => {
   const { state, page, field } = setup();
   const s3 = page.element.querySelector('[data-id="s3"]');
