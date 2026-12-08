@@ -19,6 +19,7 @@ import { openAiPanel } from '../ai_panel.js';
 import { openDialog } from '../editor/dialogs.js';
 import { registerQuitGuard } from '../editor/editor_shell.js';
 import * as render from '../doc/render.js';
+import { list as listTemplates } from '../doc/templates.js';
 import { toNodes } from '../doc/inline.js';
 import * as logic from './import_logic.js';
 
@@ -297,7 +298,7 @@ export function renderImport(ctx) {
     const choices = [
       select(t('import.kind'), 'kind', [['resume', 'import.kind.resume'], ['letter', 'import.kind.letter']], view.kind),
       select(t('import.language'), 'language', [['en', 'import.language.en'], ['fr', 'import.language.fr']], view.language),
-      select(t('import.template'), 'template', [['classic', 'import.template.classic'], ['modern', 'import.template.modern']], view.template),
+      select(t('import.template'), 'template', listTemplates().map(({ key, nameKey }) => [key, nameKey]), view.template),
     ];
     if (view.photo_url && view.kind === 'resume') {
       const box = h('input', { type: 'checkbox', props: { checked: view.use_photo } });

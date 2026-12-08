@@ -1099,8 +1099,6 @@
   "import.language.en": "English",
   "import.language.fr": "French",
   "import.template": "Template",
-  "import.template.classic": "Classic",
-  "import.template.modern": "Modern",
   "import.use_photo": "Use the photo from the file",
   "import.guessed_letter": "This file reads like a cover letter.",
   "import.guessed_resume": "This file reads like a résumé.",

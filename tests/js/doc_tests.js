@@ -162,10 +162,17 @@ test('inline: fromNode keeps spaces outside the markers', () => {
 
 // ---------- templates ----------
 
-test('templates: list has classic and modern with name keys', () => {
+test('templates: built-in choices have unique keys and translated names', async () => {
   const list = templates.list();
-  assertEqual(list.map((t) => t.key), ['classic', 'modern']);
-  for (const t of list) assert(typeof t.nameKey === 'string' && t.nameKey.startsWith('doc.template.'), t.key);
+  assertEqual(list.slice(0, 2).map((tpl) => tpl.key), ['classic', 'modern']);
+  assertEqual(new Set(list.map((tpl) => tpl.key)).size, list.length);
+  for (const lang of ['en', 'fr']) {
+    const words = await (await fetch(`/i18n/${lang}.json`)).json();
+    for (const { key, nameKey } of list) {
+      assertEqual(nameKey, `doc.template.${key}`);
+      assert(words[nameKey], `${lang}: ${key}`);
+    }
+  }
 });
 
 test('templates: get falls back to classic', () => {
@@ -228,7 +235,7 @@ function checkPaths(sheet, content, label) {
   }
 }
 
-for (const key of ['classic', 'modern']) {
+for (const { key } of templates.list()) {
   test(`render ${key}: the sample gives 6 sections, 12 entries, 20 bullets`, () => {
     const sheet = render.renderDocument(copy(sample), key, { editable: false, showHidden: false });
     assertEqual(counts(sheet), { sections: 6, entries: 12, bullets: 20 });
@@ -465,7 +472,7 @@ test('layout: @page margins match the sheet page margins', () => {
   assertEqual(page.style.getPropertyValue('margin-left'), '0px');
 });
 
-for (const key of ['classic', 'modern']) {
+for (const { key } of templates.list()) {
   test(`layout ${key}: page count, guides, and no unit crossing a page edge`, () => {
     const stage = document.getElementById('stage');
     stage.textContent = '';
@@ -482,6 +489,12 @@ for (const key of ['classic', 'modern']) {
       }
     }
     s2.entries.push(...extra);
+    // An entry long enough to span pages makes the bullet-break case independent of
+    // the template's natural alignment of shorter entries with the page edges.
+    const long = s2.entries[0];
+    for (let n = 0; n < 36; n += 1) {
+      long.bullets.push({ ...long.bullets[0], id: `long-${n}` });
+    }
     const sheet = render.renderDocument(content, key, { editable: false, showHidden: false });
     stage.appendChild(sheet);
     const { pages } = render.layoutPages(sheet);

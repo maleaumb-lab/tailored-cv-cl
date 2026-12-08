@@ -1099,8 +1099,6 @@
   "import.language.en": "Anglais",
   "import.language.fr": "Français",
   "import.template": "Modèle",
-  "import.template.classic": "Classique",
-  "import.template.modern": "Moderne",
   "import.use_photo": "Utiliser la photo du fichier",
   "import.guessed_letter": "Ce fichier ressemble à une lettre de motivation.",
   "import.guessed_resume": "Ce fichier ressemble à un CV.",

@@ -11,6 +11,8 @@ import pytest
 from sample_content import sample
 from tailored import content, db, doc_io, documents, paths, profiles
 
+from tailored.doc_templates import TEMPLATES
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -187,12 +189,13 @@ def test_failed_import_removes_the_copied_photo(conn, profile, source, photo, ca
     assert list(paths.profile_photos_dir(profile["id"]).iterdir()) == []
 
 
-def test_template_option(conn, profile, source, capsys):
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_template_option(conn, profile, source, capsys, template):
     code, _, _ = run(
-        ["import", "--profile", profile["id"], "--title", "T", "--template", "modern", str(source)],
+        ["import", "--profile", profile["id"], "--title", "T", "--template", template, str(source)],
         capsys,
     )
-    assert code == 0 and only_document(conn, profile["id"])["template"] == "modern"
+    assert code == 0 and only_document(conn, profile["id"])["template"] == template
 
 
 # ---------- export ----------

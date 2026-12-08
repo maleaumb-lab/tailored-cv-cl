@@ -12,6 +12,7 @@ import pytest
 
 from sample_content import sample
 from tailored import applications, documents, job_ads, letter_content, letter_tailoring, profiles, tailoring
+from tailored.doc_templates import TEMPLATES
 from tailored.ai import prompting, registry
 from tailored.tailoring import TailoringError
 
@@ -314,6 +315,18 @@ def test_both_makes_a_resume_and_a_letter(conn, setup, monkeypatch):
     again = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"]))
     assert again["letter_document_id"] == done["letter_document_id"]
     assert len(documents.list_all(conn, s["pid"], "letter")) == 4
+
+
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_tailoring_preserves_the_base_templates(conn, setup, template):
+    pid = setup["pid"]
+    for key in ("resume", "base"):
+        doc = documents.get(conn, pid, setup[key]["id"])
+        documents.save(conn, pid, doc["id"], doc["content"], template)
+    record, request = start(conn, setup, "both", base_letter_id=setup["base"]["id"])
+    done = tailoring.complete(conn, pid, record["id"], both_answer(request["payload"]))
+    for key in ("result_document_id", "letter_document_id"):
+        assert documents.get(conn, pid, done[key])["template"] == template
 
 
 def test_letter_without_base_uses_the_resume_header_and_classic(conn, setup):

@@ -1,9 +1,10 @@
-// The Cover Letter Editor: the letter's renderer (both templates, both languages), its state
+// The Cover Letter Editor: the letter's renderer (all templates, both languages), its state
 // operations and their undo, Enter and Backspace on the page, its typography parts, and the
 // view against the browser mock (panel, word count, the second-page notice, New letter, Mark
 // as sent, the unsaved question).
 import { test, assert, assertEqual, run } from './harness.js';
 import { call } from '/js/bridge.js';
+import { list as listTemplates } from '/js/doc/templates.js';
 import * as render from '/js/doc/render.js';
 import { LETTER_BLOCKS, wordCount } from '/js/doc/render_letter.js';
 import * as typo from '/js/doc/typography.js';
@@ -44,7 +45,7 @@ const blockIds = (sheet) => Array.from(sheet.querySelector('.lt-body').children)
 
 // ---------- the renderer ----------
 
-for (const tpl of ['classic', 'modern']) {
+for (const { key: tpl } of listTemplates()) {
   for (const lang of ['en', 'fr']) {
     test(`render ${tpl} ${lang}: the blocks in order, on one A4 page, the recipient on the ${lang === 'fr' ? 'right' : 'left'}`, () => {
       const content = copy(SAMPLES[lang]);

@@ -8,8 +8,7 @@ number the answer leaves out goes to "To sort"; an unknown one or one given twic
 and ignored. The words of the file are compared with the words of the result, as for the
 local parser.
 
-``recreate the layout`` adds a choice among what the app can draw: the template (Classic or
-Modern) and the fonts and sizes of the typography allow-list. Anything else is dropped.
+``recreate the layout`` adds a choice among what the app can draw: a built-in template and the fonts and sizes of the typography allow-list. Anything else is dropped.
 """
 from __future__ import annotations
 
@@ -19,12 +18,12 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import content as model
 from . import import_parse, letter_content, withholding  # the withholding rules shared with tailoring
+from .doc_templates import TEMPLATE_DESCRIPTIONS, TEMPLATES
 
 TASK = "import_structure"
 LAYOUT_TASK = "import_layout"
 TASKS = (TASK, LAYOUT_TASK)
 PROMPT_VERSION = "import-1"
-TEMPLATES = ("classic", "modern")
 # The model asked for in Connected mode when the layout is recreated: the most capable one the
 # user's `claude` program offers (ai/service.py falls back to its default when it is refused).
 LAYOUT_MODEL = "opus"
@@ -147,9 +146,10 @@ LAYOUT_INSTRUCTIONS = INSTRUCTIONS + """
 
 Also recreate the layout, as closely as the app can draw it, in "layout":
 - If the original file is attached to this conversation, look at it; otherwise judge from the hints.
-- "template": "classic" (one column, centred or left header) or "modern" (a tinted side column with contacts, skills, languages and interests).
+- "template": choose from %s.
 - "fonts" (optional): for each part that clearly differs from a plain document, a "family" among %s, a "size" in points (in steps of 0.5) and a "weight" (400, 500 or 700). Résumé parts and their sizes: %s. Letter parts: %s.
 - Put the sections in the order the file shows them.""" % (
+    ", ".join('"%s" (%s)' % item for item in TEMPLATE_DESCRIPTIONS.items()),
     ", ".join(model.FONT_FAMILIES),
     ", ".join("%s %g to %g" % (p, lo, hi) for p, (lo, hi) in model.FONT_PARTS.items()),
     ", ".join("%s %g to %g" % (p, lo, hi) for p, (lo, hi) in letter_content.FONT_PARTS.items()),

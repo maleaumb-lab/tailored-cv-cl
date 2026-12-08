@@ -27,9 +27,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from . import activity, documents, import_ai, import_extract, import_moves, import_parse, paths, source_files
 from . import content as model
+from .doc_templates import TEMPLATES
 
 KINDS = ("resume", "letter")
-TEMPLATES = ("classic", "modern")
 MAX_KEPT = 6  # imports kept in memory per profile (the least recently used is dropped, never the one shown)
 MAX_UNDO = 50
 PHOTO_PLACEHOLDER = "imported-photo.png"  # in the review only; confirm writes the real file

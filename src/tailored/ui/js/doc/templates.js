@@ -1,4 +1,4 @@
-// The built-in résumé templates and what each section type shows.
+// The built-in document templates and what each résumé section type shows.
 //
 // A template is data: its key, the i18n key of its name and its layout. The look itself,
 // colours included, lives only in css/doc.css under .doc-tpl-<key> (the accent is the

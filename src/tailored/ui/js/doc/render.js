@@ -399,7 +399,7 @@ function pagesFilled(bottom, stride, usable) {
   return bottom - page * stride > usable + 1 ? page + 2 : page + 1;
 }
 
-export function layoutPages(sheet) {
+export function layoutPages(sheet, paper = PAGE) {
   for (const el of sheet.querySelectorAll('[data-pushed]')) {
     el.style.marginTop = '';
     delete el.dataset.pushed;
@@ -408,9 +408,9 @@ export function layoutPages(sheet) {
   sheet.style.setProperty('--doc-pages', '1');
 
   const scale = scaleOf(sheet);
-  const stride = PAGE.heightMm * PX_PER_MM;
-  const usable = (PAGE.heightMm - PAGE.marginTopMm - PAGE.marginBottomMm - SLACK_MM) * PX_PER_MM;
-  const origin = sheet.getBoundingClientRect().top + PAGE.marginTopMm * PX_PER_MM * scale;
+  const stride = paper.heightMm * PX_PER_MM;
+  const usable = (paper.heightMm - paper.marginTopMm - paper.marginBottomMm - SLACK_MM) * PX_PER_MM;
+  const origin = sheet.getBoundingClientRect().top + paper.marginTopMm * PX_PER_MM * scale;
   const box = new Map();
   for (const el of sheet.querySelectorAll('.doc-keep')) {
     const r = el.getBoundingClientRect();

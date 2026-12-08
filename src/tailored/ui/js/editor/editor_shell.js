@@ -124,10 +124,6 @@ function segmented(name, label, value, options, onChange) {
   return group;
 }
 
-function setChecked(group, value) {
-  for (const input of group.querySelectorAll('input')) input.checked = input.value === value;
-}
-
 export function toolButton(iconName, label, onClick, extra = {}) {
   return h('button', { type: 'button', class: 'btn btn-quiet ed-tool', title: label, 'aria-label': label, on: { click: onClick }, ...extra }, icon(iconName), h('span', { class: 'ed-tool-label', text: label }));
 }
@@ -520,8 +516,12 @@ export function createDocumentEditor(kind) {
     // ---- tool row ----
     const undoButton = toolButton('undo', t('editor.undo'), () => state.undo(), { 'aria-keyshortcuts': 'Meta+Z' });
     const redoButton = toolButton('redo', t('editor.redo'), () => state.redo(), { 'aria-keyshortcuts': 'Shift+Meta+Z' });
-    const templatePicker = segmented('ed-template', t('editor.template'), state.template(),
-      templates.list().map((tpl) => [tpl.key, t(tpl.nameKey)]), (key) => apply({ type: 'setTemplate', key }));
+    const templatePicker = h('select', {
+      class: 'field ed-template',
+      'aria-label': t('editor.template'),
+      on: { change: (event) => apply({ type: 'setTemplate', key: event.currentTarget.value }) },
+    }, templates.list().map(({ key, nameKey }) => h('option', { value: key, text: t(nameKey) })));
+    templatePicker.value = state.template();
     const zoomPicker = segmented('ed-zoom', t('editor.zoom'), ui.zoom, [['fit', t('editor.zoom.fit')], ['100', t('editor.zoom.full')]], (value) => {
       ui.zoom = value;
       page.setZoom(value);
@@ -638,7 +638,7 @@ export function createDocumentEditor(kind) {
       saveButton.disabled = Boolean(s.saving);
       undoButton.disabled = !state.canUndo();
       redoButton.disabled = !state.canRedo();
-      setChecked(templatePicker, state.template());
+      templatePicker.value = state.template();
       if (title.textContent !== s.doc.title) {
         title.textContent = s.doc.title;
         title.title = s.doc.title;

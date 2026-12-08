@@ -766,7 +766,8 @@ function createMock() {
       if (!doc || doc.kind !== 'resume' || !doc.content.header.photo) return fail('not_found'); // a letter has none
       return ok({ data_url: mockPortrait() });
     },
-    document_export_pdf(id) {
+    document_export_pdf(id, paper = 'A4') {
+      if (!['A4', 'Letter'].includes(paper)) return fail('bad_request', 'Unknown paper size');
       if (needProfile()) return needProfile();
       const doc = ownDocument(id);
       if (!doc) return fail('not_found');

@@ -11,6 +11,7 @@ import import_fixtures as F
 from tailored import activity, api as api_module, documents, import_ai, paths
 from tailored.ai import claude_code, proposals, service
 from tailored.api import Api
+from tailored.doc_templates import TEMPLATES
 
 COPY_PASTE = {"mode": "copy_paste", "claude": {}, "can_connect": False}
 CONNECTED = {"mode": "connected", "claude": {}, "can_connect": True}
@@ -105,14 +106,15 @@ def test_word_resume_review_then_confirm(api, tmp_path):
     assert ok(api.imports_open()) == []
 
 
-def test_without_the_photo_and_with_a_title(api, tmp_path):
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_without_the_photo_and_with_a_title(api, tmp_path, template):
     profile = open_new(api)
     _, import_id = started(api, F.resume_en_docx(tmp_path / "cv.docx", photo=True))
-    view = ok(api.import_update(import_id, {"use_photo": False, "template": "modern"}))
-    assert view["content"]["header"]["photo"] is None and view["template"] == "modern"
+    view = ok(api.import_update(import_id, {"use_photo": False, "template": template}))
+    assert view["content"]["header"]["photo"] is None and view["template"] == template
     created = ok(api.import_confirm(import_id, "My imported CV"))
     full = documents.get(api._conn, profile["id"], created["id"])
-    assert created["title"] == "My imported CV" and full["template"] == "modern"
+    assert created["title"] == "My imported CV" and full["template"] == template
     assert full["content"]["header"]["photo"] is None
     assert list(paths.profile_photos_dir(profile["id"]).iterdir()) == []
 

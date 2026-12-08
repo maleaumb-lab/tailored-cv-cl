@@ -273,6 +273,7 @@
 .ed-tool { height: 30px; padding: 0 10px; color: var(--ink-2); }
 .ed-tool:hover { color: var(--ink); }
 .ed-tool:disabled { opacity: 0.4; }
+.ed-template { width: auto; height: 30px; font-size: var(--fs-sm); }
 .ed-seg label { padding: 3px 11px; font-size: var(--fs-sm); }
 .ed-panel-toggle[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent-soft); }
 

@@ -4,6 +4,8 @@
 // file without its preview), ?import=sort (three lines left "To sort"), ?import=check (the words
 // differ: saving needs the second confirmation; so does a file whose name holds "differs").
 
+import { list as listTemplates } from '../doc/templates.js';
+
 const RESUME_LINES = [
   ['Camille Durand', 'header.name'],
   ['Responsable export', 'header.title'],
@@ -226,7 +228,7 @@ export function installImportMock(api, env) {
     if (!item) return fail('not_found');
     if (!item.ready) return fail('not_pending');
     const next = { kind: item.kind, language: item.language, template: item.template, ...(choices || {}) };
-    if (!['resume', 'letter'].includes(next.kind) || !['en', 'fr'].includes(next.language) || !['classic', 'modern'].includes(next.template)) {
+    if (!['resume', 'letter'].includes(next.kind) || !['en', 'fr'].includes(next.language) || !listTemplates().some(({ key }) => key === next.template)) {
       return fail('bad_request');
     }
     if (next.kind !== item.kind) item.ai = null;

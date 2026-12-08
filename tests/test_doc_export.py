@@ -187,7 +187,7 @@ def fake_export(monkeypatch):
     def export_page(html_path, out_path, query="", js_api=None, wait_ready=False, **kw):
         calls.append(
             {"html_path": Path(html_path), "out_path": Path(out_path), "query": query,
-             "js_api": js_api, "wait_ready": wait_ready, "lock_free": lock_is_free()}
+             "js_api": js_api, "wait_ready": wait_ready, "lock_free": lock_is_free(), "paper": kw.get("paper")}
         )
         write_pdf(out_path)
         return Path(out_path)
@@ -210,6 +210,16 @@ def test_export_writes_into_the_profile_exports_folder(api, conn, fake_export):
     assert call["query"] == "?doc=%s&template=modern#desktop" % doc["id"]
     assert call["js_api"] is api and call["wait_ready"] is True
     assert call["lock_free"], "the export must not hold db.LOCK"
+
+
+def test_export_passes_letter_paper_to_the_print_page_and_native_writer(api, conn, fake_export):
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+    assert err(api.document_export_pdf(doc["id"], "unknown"))["code"] == "bad_request"
+    assert fake_export == []
+    ok(api.document_export_pdf(doc["id"], "Letter"))
+    assert fake_export[0]["query"] == "?doc=%s&template=modern&paper=Letter#desktop" % doc["id"]
+    assert fake_export[0]["paper"] == "Letter"
 
 
 def test_export_of_another_profiles_document_is_not_found(api, conn, fake_export):

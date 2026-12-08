@@ -10,6 +10,7 @@ from tailored import import_ai as A
 from tailored import import_extract as X
 from tailored import import_parse as P
 from tailored.ai import copy_paste, prompting, registry
+from tailored.doc_templates import TEMPLATES
 from test_import_parse import assert_nothing_lost
 
 
@@ -125,6 +126,15 @@ def test_a_letter_answer(tmp_path):
     assert result["kind"] == "letter"
     assert result["content"]["signature"]["name"] == lines[-1]["text"]
     assert_nothing_lost(lines, result)
+
+
+@pytest.mark.parametrize("template", TEMPLATES)
+def test_layout_accepts_each_built_in_template(cv, template):
+    extracted, _ = cv
+    answer = resume_answer(extracted, layout={"template": template})
+    parsed, errors = copy_paste.parse_answer(registry.get(A.LAYOUT_TASK), json.dumps(answer))
+    assert not errors
+    assert A.apply_answer(extracted, parsed)["ai"]["template"] == template
 
 
 def test_layout_keeps_only_what_the_app_can_draw(cv):

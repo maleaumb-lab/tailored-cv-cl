@@ -12,6 +12,7 @@ import { call, isMock } from './bridge.js';
 import * as render from './doc/render.js';
 import * as templates from './doc/templates.js';
 
+const LETTER_PAGE = { ...render.PAGE, widthMm: 215.9, heightMm: 279.4 };
 const SETTLE_MS = 60; // one more layout pass after fonts and images (no rAF: the window is hidden)
 
 async function loadDocument(id, kind) {
@@ -55,6 +56,15 @@ async function main() {
       showHidden: false,
       photoUrl: await photoUrl(doc),
     });
+    const usLetter = params.get('paper') === 'Letter';
+    const paper = usLetter ? LETTER_PAGE : render.PAGE;
+    if (usLetter) {
+      const rule = document.createElement('style');
+      rule.textContent = '@page { size: letter; }';
+      document.head.appendChild(rule);
+      document.documentElement.style.setProperty('--doc-paper-width', `${paper.widthMm}mm`);
+      document.documentElement.style.setProperty('--doc-paper-height', `${paper.heightMm}mm`);
+    }
     document.documentElement.lang = doc.content.language;
     // The root's Modern tint (doc.css, print) is the résumé's side column: a letter has none.
     if (doc.content.kind === 'letter') document.documentElement.dataset.docKind = 'letter';
@@ -64,7 +74,7 @@ async function main() {
     await settle(sheet);
     // The page count the screen layout predicts (doc.css sizes the Modern tint with it; the
     // screen-only pushes are ignored in print, where WebKit breaks the pages itself).
-    const { pages } = render.layoutPages(sheet);
+    const { pages } = render.layoutPages(sheet, paper);
     document.documentElement.style.setProperty('--doc-print-pages', String(pages));
     window.__tailoredPrintPages = pages;
     window.__tailoredPrintReady = true;

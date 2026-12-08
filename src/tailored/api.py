@@ -775,12 +775,14 @@ class Api:
             raise ApiError(exc.code, str(exc))
 
     @_endpoint(locked=False)
-    def document_export_pdf(self, document_id: Any) -> Dict[str, Any]:
+    def document_export_pdf(self, document_id: Any, paper: Any = "A4") -> Dict[str, Any]:
         """Print the saved document to files/<profile>/exports/ and show it in Finder.
 
         The hidden print window asks for the document through this same Api, so db.LOCK is
         held only to look the document up and to record the export, never during the export.
         """
+        if not isinstance(paper, str) or paper not in pdf_export.PAPERS:
+            raise ApiError("bad_request", "Unknown paper size")
         with db.LOCK:
             profile_id = self._profile_id()
             doc = documents.get(self._conn, profile_id, document_id)
@@ -788,14 +790,17 @@ class Api:
             doc_export.sweep_stale_exports(profile_id)  # what a killed export left behind
         except Exception:
             log.exception("Sweeping old export files failed")
-        query = "?%s#desktop" % urlencode({"doc": doc["id"], "template": doc["template"]})
+        query_params = {"doc": doc["id"], "template": doc["template"]}
+        if paper != "A4":
+            query_params["paper"] = paper
+        query = "?%s#desktop" % urlencode(query_params)
         try:
             # The file name is reserved before printing; a failure removes only this export's file.
             report: Dict[str, Any] = {}
             fallback = "letter" if doc.get("kind") == "letter" else "resume"  # a title with no usable characters
             with doc_export.reserved_export(profile_id, doc["title"], datetime.now(), fallback) as (out, printed):
                 pdf_export.export_page(
-                    doc_export.PRINT_PAGE, printed, query=query, js_api=self, wait_ready=True, report=report
+                    doc_export.PRINT_PAGE, printed, query=query, js_api=self, wait_ready=True, paper=paper, report=report
                 )
                 pages = pdf_export.measure(printed)["pages"]
         except pdf_export.ExportError as exc:

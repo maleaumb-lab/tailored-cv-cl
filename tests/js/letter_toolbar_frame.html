@@ -48,7 +48,7 @@
         if (visible(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`clipped: ${el.textContent.trim()}`);
       }
       // every tool stays on screen, in the tab order and named, even with its label hidden
-      for (const el of tools.querySelectorAll('button, input')) {
+      for (const el of tools.querySelectorAll('button, input, select')) {
         if (el.closest('[hidden]') || el.type === 'radio') continue;
         const label = el.querySelector('.ed-tool-label');
         const named = el.getAttribute('aria-label') || (label ? label.getClientRects().length > 0 && label.textContent.trim() : el.textContent.trim());

@@ -1,5 +1,6 @@
 // Tests for "Import a file": the review rules (import_logic.js) and the review screen
 // (import_view.js) against the browser mock. Invented data only.
+import { list as listTemplates } from '/js/doc/templates.js';
 import { test, assert, assertEqual, run } from './harness.js';
 import { call } from '/js/bridge.js';
 import * as i18n from '/js/i18n.js';
@@ -163,6 +164,20 @@ test('a PDF shows the warning and its three choices', async () => {
   Array.from(warning.querySelectorAll('button'))[1].click();
   await until(() => !view.querySelector('.import-warning'), 'the warning gone');
   assertEqual(view.querySelectorAll('.import-choices select')[2].value, 'classic');
+});
+
+test('the file import picker previews each built-in template', async () => {
+  await newProfile();
+  const row = await keptFile('cv.docx');
+  open({ fileId: row.id });
+  await until(() => view.querySelector('.import-preview .doc-sheet'), 'the review');
+  const select = () => view.querySelectorAll('.import-choices select')[2];
+  assertEqual(Array.from(select().options, (option) => option.value), listTemplates().map(({ key }) => key));
+  for (const { key } of listTemplates()) {
+    select().value = key;
+    select().dispatchEvent(new Event('change'));
+    await until(() => view.querySelector(`.import-preview .doc-tpl-${key}`), key);
+  }
 });
 
 test('another kind parses again', async () => {

@@ -3,6 +3,7 @@
 // page (no re-render, the highlighted part) and the Typography tab.
 import { test, assert, assertEqual, run } from './harness.js';
 import * as typo from '/js/doc/typography.js';
+import { list as listTemplates } from '/js/doc/templates.js';
 import * as render from '/js/doc/render.js';
 import { createEditorState } from '/js/editor/state.js';
 import { createPage } from '/js/editor/page.js';
@@ -109,13 +110,13 @@ test('typography: styleErrors says what content.validate says', () => {
 // ---------- the sheet ----------
 
 test('render: a document without style sets no custom property and draws each part at the template size', () => {
-  for (const template of ['classic', 'modern']) {
+  for (const { key: template } of listTemplates()) {
     const sheet = sheetOf(copy(sample), template);
     assert(!/--doc-(font|size|weight)-/.test(sheet.getAttribute('style') || ''), `${template}: no override on the sheet`);
     for (const p of typo.PARTS) {
       const el = main(sheet, p.key);
       assert(el, `${template}: the sample shows ${p.key}`);
-      near(parseFloat(getComputedStyle(el).fontSize), p.defaults[template] * PT, `${template} ${p.key} size`);
+      near(parseFloat(getComputedStyle(el).fontSize), (p.defaults[template] || p.defaults.classic) * PT, `${template} ${p.key} size`);
     }
   }
 });

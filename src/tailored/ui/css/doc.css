@@ -36,7 +36,7 @@
   --doc-sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, sans-serif;
   position: relative;
   box-sizing: border-box;
-  width: 210mm;
+  width: var(--doc-paper-width, 210mm);
   padding: 12mm 0;
   color: var(--doc-ink);
   font: 400 9.5pt/1.42 var(--doc-sans);
@@ -671,7 +671,7 @@
   .doc-sheet {
     display: inline-block;
     vertical-align: top;
-    min-height: calc(var(--doc-pages, 1) * 297mm);
+    min-height: calc(var(--doc-pages, 1) * var(--doc-paper-height, 297mm));
     background: #FFFFFF;
     box-shadow: 0 1px 2px rgba(42, 30, 21, 0.08), 0 10px 30px rgba(42, 30, 21, 0.10);
   }
@@ -679,7 +679,7 @@
   /* The side column's tint, inside each page's margins, as it prints. */
   .doc-sheet.doc-tpl-modern {
     background-image:
-      repeating-linear-gradient(to bottom, #FFFFFF 0, #FFFFFF 12mm, rgba(255, 255, 255, 0) 12mm, rgba(255, 255, 255, 0) 285mm, #FFFFFF 285mm, #FFFFFF 297mm),
+      repeating-linear-gradient(to bottom, #FFFFFF 0, #FFFFFF 12mm, rgba(255, 255, 255, 0) 12mm, rgba(255, 255, 255, 0) calc(var(--doc-paper-height, 297mm) - 12mm), #FFFFFF calc(var(--doc-paper-height, 297mm) - 12mm), #FFFFFF var(--doc-paper-height, 297mm)),
       linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, var(--doc-tint) 12mm, var(--doc-tint) 70mm, #FFFFFF 70mm);
   }
 
@@ -734,9 +734,9 @@
   }
 
   /* WebKit paints the root background only as far as the document goes: make the document
-     reach the last page's bottom margin. Each page's content area is 273 mm (297 - 2 x 12);
+     reach the last page's bottom margin. Subtract the margins (2 x 12 mm) from the page height;
      0.5 mm less per page keeps it inside the pages WebKit makes, never one more. */
   html[data-doc-template="modern"] body {
-    min-height: calc(var(--doc-print-pages, 1) * 272.5mm);
+    min-height: calc(var(--doc-print-pages, 1) * (var(--doc-paper-height, 297mm) - 24.5mm));
   }
 }
