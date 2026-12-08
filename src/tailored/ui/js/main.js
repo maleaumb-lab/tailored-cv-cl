@@ -14,6 +14,7 @@ import { leaveLetterEditor, renderLetterEditor } from './editor/letter_editor.js
 import { renderYourData } from './data/your_data.js';
 import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a résumé to a job ad
 import { renderAnalytics } from './analytics/analytics.js'; // Analytics
+import { confirmLeaveImport, leaveImport, renderImport } from './import/import_view.js'; // Import a file
 
 const t = i18n.t;
 
@@ -71,6 +72,7 @@ window.addEventListener('drop', (event) => {
 function renderView(view, params) {
   const go = (target, targetParams) => router.go(target, targetParams);
   if (view !== 'tailor') leaveTailor();
+  if (view !== 'import') leaveImport();
   if (view === 'resume_editor') {
     leaveHome();
     leaveLetterEditor();
@@ -94,6 +96,8 @@ function renderView(view, params) {
   if (view === 'history') {
     return renderYourData({ state, go: (target, targetParams) => router.go(target, targetParams) });
   }
+  // Import a file into an editable document (Home's "Make it editable", the editors' "From a file…")
+  if (view === 'import') return renderImport({ state, params: params || {}, setParams: (next) => router.setParams(next), go });
   // Analytics: the day calendar, rankings and applications
   if (view === 'analytics') return renderAnalytics({ state, go });
   return renderPlaceholder(view);
@@ -224,7 +228,7 @@ async function start() {
   router = createRouter({ container: $('view'), sidebar: $('sidebar'), render: renderView });
   // Unsaved résumé changes are saved or discarded before another profile can be opened.
   $('profile-chip').addEventListener('click', async () => {
-    if (await confirmLeaveEditor()) showPicker();
+    if ((await confirmLeaveEditor()) && (await confirmLeaveImport())) showPicker();
   });
   router.go('home', {}, { focus: false });
 

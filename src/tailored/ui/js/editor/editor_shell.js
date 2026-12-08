@@ -748,7 +748,12 @@ export function createDocumentEditor(kind) {
             close({ restoreFocus: false });
             if (await guard('editor.unsaved.switch')) openNewDialog(ctx, root);
           } } }, icon('plus'), h('span', { text: t(k('editor.new.button')) }));
-          return [h('p', { class: 'ed-pop-title', text: t(k('editor.docs.title')) }), h('ul', { class: 'ed-doc-list' }, rows), add];
+          // Import a file: a Word, PDF or Pages file made editable (import/import_view.js)
+          const fromFile = h('button', { type: 'button', class: 'btn btn-quiet ed-small ed-docs-new', on: { click: async () => {
+            close({ restoreFocus: false });
+            if (await guard('editor.unsaved.switch')) ctx.go('import', { kind: kind.kind });
+          } } }, icon('upload'), h('span', { text: t('import.from_file') }));
+          return [h('p', { class: 'ed-pop-title', text: t(k('editor.docs.title')) }), h('ul', { class: 'ed-doc-list' }, rows), add, fromFile];
         },
       });
       return popover;

@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <title>running</title>
+  <!-- Served by tests/test_js_import.py: /tests/ is tests/js, everything else is src/tailored/ui.
+       No Python here: bridge.js answers with its in-memory mock (an invented sample import). -->
+  <link rel="stylesheet" href="/css/app.css">
+  <link rel="stylesheet" href="/css/doc.css">
+  <link rel="stylesheet" href="/css/import.css">
+  <script type="module" src="import_tests.js"></script>
+</head>
+<body>
+  <nav id="sidebar"><button type="button" data-view="settings">Settings</button></nav>
+  <main id="view" class="content" data-view="import" style="width: 1100px; height: 800px; position: relative"></main>
+</body>
+</html>

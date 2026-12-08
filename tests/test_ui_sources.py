@@ -43,7 +43,7 @@ def test_the_progress_stage_is_a_translated_key():
 
 def test_home_uses_the_source_zones():
     home = (UI / "js" / "home.js").read_text(encoding="utf-8")
-    assert "from './home_sources.js'" in home and "sourceZones()" in home
+    assert "from './home_sources.js'" in home and "sourceZones(" in home  # Import: sourceZones({ go })
     assert "coming" not in home.lower()
 
 

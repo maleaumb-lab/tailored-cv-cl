@@ -28,6 +28,7 @@
 import { installYourDataMock } from './data/mock_your_data.js';
 import { installTailorMock } from './tailor/mock_tailor.js'; // Tailor a résumé to a job ad
 import { installAnalyticsMock } from './analytics/mock_analytics.js'; // Analytics
+import { installImportMock } from './import/mock_import.js'; // Import a file
 import { styleErrors } from './doc/typography.js'; // Typography: content.style
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
@@ -820,6 +821,8 @@ function createMock() {
   installTailorMock(api, { db, params, ok, fail, now, uid, copy, needProfile, aiState, addDocument, ownDocument, summary });
   // Analytics: applications and figures (its option: analytics/mock_analytics.js)
   installAnalyticsMock(api, { db, params, ok, fail, now, uid, copy, needProfile, addDocument });
+  // Import a file into an editable document (its options: import/mock_import.js)
+  installImportMock(api, { db, params, ok, fail, uid, copy, needProfile, aiState, addDocument, summary });
 
   // Every mock answer arrives a moment later, like the real bridge.
   const delayed = {};

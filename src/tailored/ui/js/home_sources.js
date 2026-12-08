@@ -149,7 +149,7 @@ function showMenu(button, name, entries) {
 
 // ---------- one zone ----------
 
-function createZone(info) {
+function createZone(info, go) {
   const label = t(info.label);
   let files = [];
   let busy = false;
@@ -159,7 +159,7 @@ function createZone(info) {
   const progressHolder = h('div', { class: 'source-progress', hidden: true });
   const note = h('p', { class: 'source-note', role: 'status', hidden: true });
   const list = h('ul', { class: 'source-list' });
-  const next = h('p', { class: 'source-next', text: t('source.next_version') });
+  const next = h('p', { class: 'source-next', text: t('import.home_hint') }); // Import a file
   const filesBlock = h('div', { class: 'source-files', hidden: true }, list, next);
 
   const el = h(
@@ -221,6 +221,10 @@ function createZone(info) {
         h('span', { class: 'source-name', title: file.original_name, text: file.original_name }),
         h('span', { class: 'source-meta', text: [sizeText(file.size), dateText(file.created_at)].filter(Boolean).join(' · ') })
       ),
+      // Import a file: read it into an editable document (import/import_view.js)
+      go ? h('button', { type: 'button', class: 'btn btn-quiet source-editable', text: t('import.make_editable'),
+        'aria-label': t('import.make_editable_named', { name: file.original_name }),
+        on: { click: () => go('import', { fileId: file.id, kind: info.kind }) } }) : null,
       more
     );
     more.addEventListener('click', () =>
@@ -361,9 +365,9 @@ function createZone(info) {
 }
 
 // The zones for Home. They fill in with the profile's files once Python has listed them.
-export function sourceZones() {
+export function sourceZones({ go } = {}) {
   closeMenu();
-  const zones = ZONES.map((info) => ({ info, zone: createZone(info) }));
+  const zones = ZONES.map((info) => ({ info, zone: createZone(info, go) }));
   const holder = h('div', { class: 'zones' }, ...zones.map((z) => z.zone.el));
   call('source_list')
     .then((rows) => {

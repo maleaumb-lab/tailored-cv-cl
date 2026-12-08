@@ -46,7 +46,7 @@ export function renderHome(ctx) {
       { class: 'home-body', id: 'home-body' },
       state.ai.mode === 'none' ? banner(ctx) : null,
       ctx.go ? jobAdCard(ctx) : null, // the main action once the profile has a résumé
-      documents(),
+      documents(ctx),
       aiCard(ctx),
       state.interrupted && state.interrupted.length ? interrupted(ctx) : null
     )
@@ -196,8 +196,8 @@ function banner(ctx) {
 
 // ---------- (b) import zones (home_sources.js) ----------
 
-function documents() {
-  return block(t('home.documents'), sourceZones());
+function documents(ctx) {
+  return block(t('home.documents'), sourceZones({ go: ctx.go }));
 }
 
 // ---------- (c) AI connection test ----------
