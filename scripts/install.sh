@@ -311,7 +311,10 @@ EOF
     cp "$RUNTIME/launch.py" "$RUNTIME/launch.py.previous"
   fi
   cp "$SRC/bootstrap/launch.py" "$RUNTIME/launch.py.new" || die "cannot write the launcher"
-  "$VPY" "$RUNTIME/launch.py.new" --check >/dev/null 2>&1 || die "the launcher in this download does not start"
+  if ! CHECK_OUT=$(TAILORED_DATA_DIR="$DATA" "$VPY" "$RUNTIME/launch.py.new" --check 2>>"$LOG") ||
+     [ "$CHECK_OUT" != "Tailored launcher checks passed" ]; then
+    die "the launcher in this download does not start (details: $LOG)"
+  fi
   mv "$RUNTIME/launch.py.new" "$RUNTIME/launch.py" || die "cannot write the launcher"
   rm -rf "$RUNTIME/previous"
   if [ -d "$RUNTIME/current" ]; then

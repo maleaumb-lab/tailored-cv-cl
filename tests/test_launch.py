@@ -558,12 +558,12 @@ def test_update_refreshes_launcher_copy(launch, tmp_path, monkeypatch):
     runtime = make_runtime(tmp_path)
     (runtime / "launch.py").write_text("# old launcher\n")
     tree = make_release_tree(tmp_path / "tree", "0.2.0")
-    (tree / "bootstrap" / "launch.py").write_text("# new launcher\nx = 1\n")
+    (tree / "bootstrap" / "launch.py").write_text(LAUNCH_PATH.read_text())
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
     monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True
-    assert (runtime / "launch.py").read_text() == "# new launcher\nx = 1\n"
+    assert (runtime / "launch.py").read_text() == LAUNCH_PATH.read_text()
 
 
 def test_update_does_not_install_a_broken_launcher_copy(launch, tmp_path, monkeypatch):
@@ -838,12 +838,12 @@ def test_old_launcher_is_kept_as_previous_after_self_replace(launch, tmp_path, m
     runtime = make_runtime(tmp_path)
     (runtime / "launch.py").write_text("# old launcher\n")
     tree = make_release_tree(tmp_path / "tree", "0.2.0")
-    (tree / "bootstrap" / "launch.py").write_text("# new launcher\n")
+    (tree / "bootstrap" / "launch.py").write_text(LAUNCH_PATH.read_text())
     tar = make_tarball(tmp_path / "r.tgz", tree)
     rel = write_release_json(tmp_path / "rel.json", "v0.2.0", tar.as_uri())
     monkeypatch.setenv("TAILORED_UPDATE_URL", rel.as_uri())
     assert launch.update_if_newer(runtime, "o/r") is True
-    assert (runtime / "launch.py").read_text() == "# new launcher\n"
+    assert (runtime / "launch.py").read_text() == LAUNCH_PATH.read_text()
     assert (runtime / "launch.py.previous").read_text() == "# old launcher\n"
 
 
@@ -896,3 +896,41 @@ def test_failure_after_startup_window_keeps_updated_release(launch, tmp_path, mo
     assert exc.value.code == 2
     assert launch.installed_version(runtime / "current") == (0, 2, 0)
     assert not launch._bad_release(runtime)
+
+
+@pytest.mark.parametrize("function", ["venv_is_stale", "installed_version", "parse_version", "latest_release"])
+def test_refresh_rejects_launcher_that_breaks_during_preflight(launch, tmp_path, function):
+    runtime = make_runtime(tmp_path)
+    (runtime / "launch.py").write_text("# previous working launcher\n")
+    text = LAUNCH_PATH.read_text()
+    broken = f'def {function}(*args, **kwargs):\n    raise RuntimeError("broken preflight")\n\n'
+    entry = 'if __name__ == "__main__":'
+    (runtime / "current/bootstrap/launch.py").write_text(text.replace(entry, broken + entry))
+    assert not launch.refresh_launcher(runtime)
+    assert (runtime / "launch.py").read_text() == "# previous working launcher\n"
+
+
+def test_check_uses_offline_release_metadata(launch, tmp_path, monkeypatch):
+    make_runtime(tmp_path)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("TAILORED_UPDATE_URL", "https://example.com/never-request")
+    monkeypatch.setattr(launch, "fetch", lambda *args: pytest.fail("self-check must stay offline"))
+    seen = []
+    real_latest = launch.latest_release
+
+    def latest(*args, **kwargs):
+        result = real_latest(*args, **kwargs)
+        seen.append(result)
+        return result
+
+    monkeypatch.setattr(launch, "latest_release", latest)
+    with pytest.raises(SystemExit) as exc:
+        launch.main(["--check"])
+    assert exc.value.code == 0
+    assert seen and seen[0]["tag"].startswith("v")
+
+
+def test_refresh_rejects_launcher_that_exits_without_running_checks(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    (runtime / "current/bootstrap/launch.py").write_text("raise SystemExit(0)\n")
+    assert not launch.refresh_launcher(runtime)

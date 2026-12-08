@@ -41,6 +41,7 @@ MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 MAX_UNPACKED_BYTES = 300 * 1024 * 1024
 PIP_TIMEOUT = 30 * 60
 STARTUP_TIMEOUT = 10.0
+CHECK_MARKER = "Tailored launcher checks passed"
 LOG_LIMIT_BYTES = 100 * 1024
 
 
@@ -75,14 +76,15 @@ def migrate_legacy_folder(support: Path) -> None:
         sys.stderr.write("warning: could not move %s to %s: %s\n" % (old, new, exc))
 
 
-def runtime_dir() -> Path:
+def runtime_dir(*, migrate: bool = True) -> Path:
     """Same rule as ``tailored.paths.runtime_dir()`` (which we cannot import)."""
     env = os.environ.get("TAILORED_DATA_DIR")
     if env:
         base = Path(env)
     else:
         support = Path.home() / "Library" / "Application Support"
-        migrate_legacy_folder(support)
+        if migrate:
+            migrate_legacy_folder(support)
         base = support / APP_FOLDER
     return base / "runtime"
 
@@ -242,12 +244,16 @@ def is_allowed_tarball_url(url: object, overridden: bool) -> bool:
     return overridden and scheme in ("http", "file")
 
 
-def latest_release(repo: str, timeout: float = CHECK_TIMEOUT) -> Optional[Dict[str, str]]:
+def latest_release(
+    repo: str, timeout: float = CHECK_TIMEOUT, *, metadata: Optional[bytes] = None,
+) -> Optional[Dict[str, str]]:
     """``{"tag": ..., "tarball_url": ...}`` for the latest release, or None on any problem."""
     override = os.environ.get("TAILORED_UPDATE_URL")
     url = override or (API_URL % repo)
     try:
-        data = json.loads(fetch(url, timeout, MAX_JSON_BYTES).decode("utf-8"))
+        if metadata is None:
+            metadata = fetch(url, timeout, MAX_JSON_BYTES)
+        data = json.loads(metadata.decode("utf-8"))
         tag = data.get("tag_name")
         tarball = data.get("tarball_url")
     except Exception:
@@ -531,12 +537,14 @@ def refresh_launcher(runtime: Path) -> bool:
         staging.write_text(text, encoding="utf-8")
         done = subprocess.run(
             [str(venv_python(runtime)), str(staging), "--check"],
-            stdout=subprocess.DEVNULL,
+            env=dict(os.environ, TAILORED_DATA_DIR=str(runtime.parent)),
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=60,
             check=False,
+            text=True,
         )
-        if done.returncode != 0:
+        if done.returncode != 0 or done.stdout.strip() != CHECK_MARKER:
             raise ValueError("the new launcher failed its own check (exit %s)" % done.returncode)
         target = runtime / "launch.py"
         if target.exists():
@@ -682,27 +690,26 @@ def launch_after_update(runtime: Path) -> Optional[int]:
     return child.wait() if status is None else status
 
 
-def check() -> None:
-    """Self-test used before this file replaces the installed launcher (``--check``)."""
-    runtime = runtime_dir()
-    build_launch(runtime, os.environ)
-
-
 def main(argv: Optional[List[str]] = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if len(args) == 2 and args[0] == "--check-ui":
         sys.exit(0 if ui_syntax_ok(Path(args[1])) else 1)
-    if "--check" in args:
-        check()
+
+    checking = "--check" in args
+    runtime = runtime_dir(migrate=not checking)
+    python = venv_python(runtime)
+    stale = venv_is_stale(runtime)
+    if checking:
+        installed_version(runtime / "current")
+        metadata = b'{"tag_name":"v0.1.0","tarball_url":"https://example.com/release.tgz"}'
+        release = latest_release(REPO, metadata=metadata)
+        if release is None or parse_version(release["tag"]) != (0, 1, 0):
+            raise UpdateError("launcher could not read release metadata")
+        build_launch(runtime, os.environ)
+        print(CHECK_MARKER)
         sys.exit(0)
 
-    runtime = runtime_dir()
-    python = venv_python(runtime)
-    if (
-        not python.exists()
-        or venv_is_stale(runtime)
-        or not (runtime / "current" / "src" / "tailored").is_dir()
-    ):
+    if not python.exists() or stale or not (runtime / "current" / "src" / "tailored").is_dir():
         show_error(
             "Tailored CV + CL is not installed correctly.\n\n"
             "Please run the install line from the README again (it keeps your data)."
