@@ -710,6 +710,7 @@ _SKILL_SUFFIX = re.compile(r"\s+(?:skills?|experience|expertise)$", re.IGNORECAS
 _SKILL_CONTEXT = re.compile(
     r"\b(?:uses?|needs?|requires?|utilise|recherche|compétences|skills in)\s+$", re.IGNORECASE,
 )
+_SKILL_JOIN = re.compile(r"\s+(?:and|et)\s+$", re.IGNORECASE)
 _REQUESTED_SPEAKER = re.compile(r"\byou (?:need|seek) (?:a|an) (\w+) speaker\s*$", re.IGNORECASE)
 _CAPITAL_WORD = re.compile(r"(?<![\w'’])[A-ZÀ-ÖØ-Þ][\w'’-]*")
 # Level words a letter's prose uses beside the résumé check's ("je parle couramment"); for the
@@ -785,13 +786,22 @@ def _reported_parts(segment: str, employer_keys: Sequence[str]) -> Tuple[str, st
     return segment[:reported.end() + boundary].rstrip(), body[claim:].lstrip()
 
 
-def _named_qualification(segment: str) -> str:
-    """Find the preceding skill's name without attaching the employer's other facts."""
+def _named_qualifications(segment: str) -> List[str]:
+    """Find the named skills at the end of the employer's requirement."""
     target = _SKILL_SUFFIX.sub("", segment.rstrip(" .!?"))
-    names = list(truth_check.names(target, LETTER_OPENERS))
-    if names and target.endswith(names[-1]) and _SKILL_CONTEXT.search(target[:-len(names[-1])]):
-        return names[-1]
-    return ""
+    skills = []
+    for name in reversed(list(truth_check.names(target, LETTER_OPENERS))):
+        if not target.endswith(name):
+            break
+        skills.append(name)
+        prefix = target[:-len(name)]
+        if _SKILL_CONTEXT.search(prefix):
+            return skills[::-1]
+        connector = _SKILL_JOIN.search(prefix)
+        if connector is None:
+            break
+        target = prefix[:connector.start()]
+    return []
 
 
 def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) -> List[Tuple[str, bool]]:
@@ -825,9 +835,7 @@ def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) ->
             continue
         if not about_employer and i and (parts[i - 1][1] or main) == "employer":
             if _CLAIMED_QUALIFICATION.match(" ".join(_words(segment))):
-                qualification = _named_qualification(parts[i - 1][0])
-                if qualification:
-                    units.append((qualification, False))
+                units.extend((skill, False) for skill in _named_qualifications(parts[i - 1][0]))
         units.append((segment, about_employer))
     return units
 

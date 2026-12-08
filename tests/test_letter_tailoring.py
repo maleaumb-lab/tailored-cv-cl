@@ -1027,3 +1027,12 @@ def test_the_resume_choice_checks_exactly_what_it_always_did(conn):
     answer["sections"][0]["entries"][0]["text"] = frozen["summary_text"]
     done = tailoring.complete(conn, pid, record["id"], {"resume": answer, "gaps": [], "changes": []})
     assert [{k: c[k] for k in sorted(c)} for c in done["checks"]] == frozen["checks"]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team uses SAP and Salesforce, which I know well.",
+    "Your team needs SAP and Salesforce skills, which I bring.",
+    "Votre équipe recherche des compétences SAP et Salesforce, que j'apporte.",
+])
+def test_candidate_reference_checks_each_named_skill(sentence):
+    assert truth(sentence) == [("from_ad", "SAP"), ("from_ad", "Salesforce")]
