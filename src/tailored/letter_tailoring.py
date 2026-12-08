@@ -691,6 +691,11 @@ SECOND_PERSON = frozenset({"you", "your", "yours", "vous", "votre", "vos"})
 _CLAUSE_SPLIT = re.compile(r"\s*;\s*|:\s+|\s+[—–]\s+")
 _LOWER_WORD = re.compile(r"(?<![\w'’])[a-zà-ÿœæ][\w'’-]*")
 _COMMA_SPLIT = re.compile(r",\s+")
+_REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j ai lu que) (.+)")
+_REPORTED_EMPLOYER = re.compile(r"^(?:(?:the|this) (?:company|employer|team)|l entreprise|la societe|l equipe)\b")
+_CLAIMED_QUALIFICATION = re.compile(
+    r"^(?:which i (?:bring|have|offer|possess)|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
+)
 _CAPITAL_WORD = re.compile(r"(?<![\w'’])[A-ZÀ-ÖØ-Þ][\w'’-]*")
 # Level words a letter's prose uses beside the résumé check's ("je parle couramment"); for the
 # letter's check only, so a résumé's check is exactly what it always was.
@@ -730,6 +735,11 @@ def _owner(segment: str, employer_keys: Sequence[str]) -> Optional[str]:
     """Who a part of a sentence speaks of, by the first marker in it: "user" (I, my, je...),
     "employer" (your, vous, the company or the role), or None (a fragment)."""
     folded = " ".join(_words(segment))
+    reported = _REPORTED_FACT.match(folded)
+    if reported:
+        folded = reported[1]
+        if _REPORTED_EMPLOYER.match(folded):
+            return "employer"
     at: Dict[str, int] = {}
     for i, word in enumerate(folded.split()):
         if word in FIRST_PERSON and "user" not in at:
@@ -750,16 +760,30 @@ def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) ->
     except when it also speaks of the user (I, my, je...): it is then cut at its commas, each
     part going by the first of these markers in it, and a part without any (a fragment such as
     "As a German speaker" or "Founded in 1952") going by the first part that has one."""
-    words = set(_words(clause))
-    folded = " ".join(_words(clause))
+    word_list = _words(clause)
+    words = set(word_list)
+    folded = " ".join(word_list)
     names_employer = any(re.search(r"(?<!\w)%s(?!\w)" % re.escape(k), folded) for k in employer_keys)
     about_employer = speaks_to_reader or bool(words & SECOND_PERSON) or names_employer
-    if speaks_to_reader or not about_employer or not words & FIRST_PERSON:
+    if speaks_to_reader or not words & FIRST_PERSON:
         return [(clause, about_employer)]
     segments = [p for p in _COMMA_SPLIT.split(clause) if p.strip()]
     owners = [_owner(p, employer_keys) for p in segments]
+    if not about_employer and "employer" not in owners:
+        return [(clause, False)]
     main = next((o for o in owners if o), "employer")
-    return [(p, (o or main) == "employer") for p, o in zip(segments, owners)]
+    units = []
+    for i, (segment, owner) in enumerate(zip(segments, owners)):
+        about_employer = (owner or main) == "employer"
+        folded_segment = " ".join(_words(segment))
+        if owner == "employer" and _REPORTED_FACT.match(folded_segment):
+            continue
+        if not about_employer and i and (owners[i - 1] or main) == "employer":
+            if _CLAIMED_QUALIFICATION.match(folded_segment):
+                # The relative clause claims the qualifications named just before it.
+                units.append((segments[i - 1], False))
+        units.append((segment, about_employer))
+    return units
 
 
 def letter_checks(

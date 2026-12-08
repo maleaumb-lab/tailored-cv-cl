@@ -683,6 +683,34 @@ def test_facts_about_the_employer_are_not_checked():
     assert truth("Your ad asks for 10 years of experience; I bring six.") == [("number", "6")]
 
 
+@pytest.mark.parametrize("sentence", [
+    "I read that your company opened a new site in 2024.",
+    "I know that Nordvik Pumps was founded in 1952.",
+    "I know that the company opened a new site in 2024.",
+    "Je sais que votre entreprise utilise Oracle.",
+    "J’ai lu que votre équipe a ouvert un site en 2024.",
+    "J’ai lu que l’entreprise utilise Oracle.",
+])
+def test_reported_employer_facts_are_not_candidate_claims(sentence):
+    assert truth(sentence) == []
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team needs SAP skills, which I bring to the role.",
+    "I read that your team needs SAP skills, which I bring to the role.",
+    "Votre équipe recherche des compétences SAP, que j’apporte à ce poste.",
+])
+def test_candidate_skill_claim_can_refer_back_to_the_job_requirement(sentence):
+    assert truth(sentence) == [("from_ad", "SAP")]
+
+
+def test_reporting_an_employer_fact_does_not_hide_a_separate_candidate_claim():
+    assert truth("I read that your team opened a site in 2024, and I bring SAP skills.") == [("from_ad", "SAP")]
+    assert truth("I know that my Oracle certification would help your team.") == [
+        ("fact", "certification"), ("name", "Oracle"),
+    ]
+
+
 def test_ordinary_words_starting_a_sentence_are_not_names():
     assert truth("Revenue grew by a third. Ten years later I still love export.") == [("from_ad", "10")]
     assert truth("Revenue grew by a third at Calvane Pumps.") == []
