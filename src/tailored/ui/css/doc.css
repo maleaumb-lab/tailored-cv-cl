@@ -801,6 +801,102 @@
   padding-bottom: 5mm;
 }
 
+/* ---------- Timeline ---------- */
+
+.doc-tpl-timeline {
+  --doc-accent: #2F5D46;
+  --doc-rule: #C4D4C9;
+}
+
+.doc-tpl-timeline .doc-body {
+  padding: 0 18mm;
+}
+
+.doc-tpl-timeline .doc-header {
+  display: flex;
+  align-items: center;
+  gap: 5mm;
+  padding: 2mm 0 3mm 4mm;
+  border-left: 1.5mm solid var(--doc-accent);
+}
+
+.doc-tpl-timeline .doc-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-tpl-timeline .doc-name {
+  font: var(--doc-weight-name, 750) var(--doc-size-name, 25pt)/1.12 var(--doc-font-name, var(--doc-sans));
+  letter-spacing: -0.035em;
+}
+
+.doc-tpl-timeline .doc-headline {
+  padding-top: 1.5mm;
+  font: var(--doc-weight-headline, 500) var(--doc-size-headline, 11pt)/1.3 var(--doc-font-headline, var(--doc-sans));
+  color: var(--doc-accent);
+}
+
+.doc-tpl-timeline .doc-contacts:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1mm 4mm;
+  padding-top: 2mm;
+  font: var(--doc-weight-contacts, 400) var(--doc-size-contacts, 8.6pt)/1.4 var(--doc-font-contacts, var(--doc-sans));
+}
+
+.doc-tpl-timeline .doc-photo-frame {
+  width: 27mm;
+  height: 27mm;
+  border-radius: 0;
+}
+
+.doc-tpl-timeline .doc-section-title {
+  color: var(--doc-accent);
+  font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 12pt)/1.2 var(--doc-font-section-title, var(--doc-sans));
+}
+
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-lead,
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry > .doc-bullets {
+  padding-left: 4mm;
+  border-left: 0.65pt solid var(--doc-rule);
+}
+
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-head {
+  position: relative;
+}
+
+.doc-tpl-timeline .doc-section:is([data-type="experience"], [data-type="education"]) .doc-entry-head::before {
+  content: "";
+  position: absolute;
+  left: -5mm;
+  top: 1.5mm;
+  width: 1.75mm;
+  height: 1.75mm;
+  border-radius: 50%;
+  background: var(--doc-accent);
+}
+
+.doc-tpl-timeline .doc-dates {
+  white-space: normal;
+}
+
+.doc-letter.doc-tpl-timeline .lt-body {
+  padding: 0 22mm;
+}
+
+.doc-letter.doc-tpl-timeline .lt-sender {
+  display: block;
+}
+
+.doc-letter.doc-tpl-timeline .lt-date {
+  color: var(--doc-accent);
+}
+
+.doc-letter.doc-tpl-timeline .lt-subject {
+  padding-left: 4.5mm;
+  border-left: 1mm solid var(--doc-rule);
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {

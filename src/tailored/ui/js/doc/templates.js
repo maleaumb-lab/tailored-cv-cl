@@ -28,6 +28,11 @@ const TEMPLATES = [
     nameKey: 'doc.template.banner',
     layout: 'single',
   },
+  {
+    key: 'timeline',
+    nameKey: 'doc.template.timeline',
+    layout: 'single',
+  },
 ];
 
 export function list() {
