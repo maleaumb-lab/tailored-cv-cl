@@ -20,7 +20,6 @@ from . import labels as labels_model
 from . import tailoring
 
 TASK = "suggest_labels"
-PROMPT_VERSION = "suggest-labels-1"
 MAX_SUGGESTIONS = 80
 
 INSTRUCTIONS = """The person labels the words and phrases of their own résumé or cover letter with their own groups, to see what the document stresses. "fields" is the document's text fields (compact JSON, each with its "path" and "text"); "groups" is the person's group names. Propose labels for the points that clearly belong to a group.
@@ -85,7 +84,8 @@ def build_request(
         "language": content.get("language") if content.get("language") in ("en", "fr") else "en",
         "kind": kind,
         "fields": json.dumps(fields, ensure_ascii=False, separators=(",", ":")),
-        "groups": json.dumps(list(group_names), ensure_ascii=False),
+        # a group name is the person's own text too: contact details in it are withheld
+        "groups": json.dumps([w.apply(n) for n in group_names], ensure_ascii=False),
     }
     return payload, dict(w.mapping)
 
@@ -137,7 +137,7 @@ def _place(
     path, text, group = item.get("path"), item.get("text"), item.get("group")
     if not isinstance(path, str) or path not in texts or not isinstance(text, str) or not isinstance(group, str):
         return None
-    group_id = by_name.get(" ".join(group.split()).casefold())
+    group_id = by_name.get(" ".join(_restore(group, mapping).split()).casefold())
     if group_id is None:
         return None
     wanted = _restore(text, mapping)

@@ -287,6 +287,13 @@ def test_the_visible_text_follows_the_renderer(text, shown):
     assert labels.visible_text(text) == shown
 
 
+@pytest.mark.parametrize("space", ["\x1c", "\x1d", "\x1e", "\x1f", "\x85"])
+def test_a_link_url_with_a_character_js_does_not_call_a_space(space):
+    # JavaScript's \s has none of these (Python's has them): inline.js draws the link, so do we
+    # (the same texts are in tests/js/labels_tests.js)
+    assert labels.visible_text("[a](https://x.y/%sz)" % space) == "a"
+
+
 def test_labelled_texts_are_what_the_page_shows():
     doc = sample()
     b = bullet(doc)

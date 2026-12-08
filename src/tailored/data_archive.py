@@ -234,18 +234,26 @@ def _import_groups(conn, profile_id: str, manifest: Dict[str, Any], warnings: Li
     name (ignoring case) or made. Returns archive group id -> this profile's group id. An
     archive without groups gives {} (its documents' labels are then dropped on import)."""
     raw = manifest.get("label_groups")
+    raw = raw if isinstance(raw, list) else []
     out: Dict[str, str] = {}
-    for item in raw if isinstance(raw, list) else []:
+    # A profile holds at most MAX_GROUPS groups: a longer list is never read past that, and
+    # whatever is not imported is one summary warning (a hostile list costs nothing).
+    skipped = max(0, len(raw) - label_groups.MAX_GROUPS)
+    for i, item in enumerate(raw[: label_groups.MAX_GROUPS]):
         if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("name"), str):
+            skipped += 1
             continue
         try:
             group = label_groups.find_or_create(conn, profile_id, item["name"], item.get("color"))
         except LabelGroupError as exc:
-            warning = {"code": "label_group_skipped", "name": item["name"][:label_groups.MAX_NAME + 20]}
-            if exc.code != "name_taken" and warning not in warnings:
-                warnings.append(warning)
+            if exc.code == "too_many_groups":
+                skipped += label_groups.MAX_GROUPS - i
+                break
+            skipped += 1
             continue
         out[item["id"]] = group["id"]
+    if skipped:
+        warnings.append({"code": "label_groups_skipped", "name": str(skipped)})
     return out
 
 

@@ -209,3 +209,11 @@ def test_starters_follow_the_interface_language(api):
     open_new(api)
     ok(api.settings_set("language", "fr"))
     assert [g["name"] for g in ok(api.label_groups_add_starters())][0] == "Compétences"
+
+
+def test_names_are_compared_after_unicode_normalisation(conn):
+    pid = profiles.create(conn, "A")["id"]
+    label_groups.create(conn, pid, "Résultats")  # é as one character
+    with pytest.raises(LabelGroupError) as info:
+        label_groups.create(conn, pid, "résultats")  # e and a combining accent
+    assert info.value.code == "name_taken"

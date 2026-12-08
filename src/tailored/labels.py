@@ -126,7 +126,20 @@ _JS_SPACE = set(
     "\t\n\x0b\x0c\r            "
     "      　﻿"
 )
-_SAFE_URL = re.compile(r"^(?:https?://|mailto:)[^\s]+\Z", re.IGNORECASE)
+_URL_START = re.compile(r"^(?:https?://|mailto:)", re.IGNORECASE)
+
+
+class _SafeUrl:
+    """inline.js's SAFE_URL (/^(https?:\\/\\/|mailto:)[^\\s]+$/i) with JavaScript's \\s: Python's
+    differs (\\x1c-\\x1f, \\x85), and a link drawn by one must be drawn by the other."""
+
+    @staticmethod
+    def match(url: str) -> bool:
+        m = _URL_START.match(url)
+        return bool(m) and len(url) > m.end() and not any(c in _JS_SPACE for c in url)
+
+
+_SAFE_URL = _SafeUrl()
 
 
 def _space(text: str, i: int) -> bool:

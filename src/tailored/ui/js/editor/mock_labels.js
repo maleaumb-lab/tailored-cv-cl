@@ -30,7 +30,7 @@ export function installLabelsMock(api, env) {
   db.labelGroups = db.labelGroups || {}; // profile id -> [{id, name, color, position}]
   db.labelViews = db.labelViews || {};
   const mine = () => (db.labelGroups[db.active] = db.labelGroups[db.active] || []);
-  const key = (name) => String(name).trim().toLocaleLowerCase();
+  const key = (name) => String(name).trim().split(/\s+/).join(' ').normalize('NFC').toLowerCase(); // label_groups._key
 
   function nameError(name, except = null) {
     if (typeof name !== 'string' || !name.trim()) return fail('name_empty', 'Give the group a name');
@@ -134,6 +134,14 @@ export function installLabelsMock(api, env) {
       if (!proposal || proposal.profile_id !== db.active || proposal.task !== 'suggest_labels') return fail('not_found');
       if (!proposal.parsed) return fail('not_pending', 'No answer yet');
       return ok(check(proposal.parsed, content));
+    },
+    labels_suggest_decide(proposalId, accepted) {
+      if (needProfile()) return needProfile();
+      if (typeof accepted !== 'boolean') return fail('bad_request');
+      const proposal = db.proposals[proposalId];
+      if (!proposal || proposal.profile_id !== db.active || proposal.task !== 'suggest_labels') return fail('not_found');
+      if (proposal.status === 'pending') proposal.status = accepted ? 'accepted' : 'rejected';
+      return ok(null);
     },
   });
 

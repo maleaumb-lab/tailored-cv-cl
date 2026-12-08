@@ -61,6 +61,7 @@ EXTERNAL_TARGETS = {
 }
 
 MAX_PAGE = 5000  # the most applications one applications_list call returns
+MAX_LABEL_REQUESTS = 20  # keyword labels: "Suggest labels" requests kept in memory
 
 # Every code an envelope can carry; the UI has an "error.<code>" message for each.
 ERROR_CODES = (
@@ -1526,6 +1527,9 @@ class Api:
             proposal_id = proposals.create(self._conn, profile_id, label_suggest.TASK, provider, payload)
             activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": label_suggest.TASK, "provider": provider})
             self._label_requests[proposal_id] = {"mapping": mapping, "kind": kind}
+            # Bounded: the oldest requests go first (a forgotten one is rebuilt from the content).
+            while len(self._label_requests) > MAX_LABEL_REQUESTS:
+                self._label_requests.pop(next(iter(self._label_requests)))
         sent = prompting.sent_summary(definition, payload)
         sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
         return {
@@ -1560,8 +1564,19 @@ class Api:
             mapping = known["mapping"]
         else:
             mapping = label_suggest.build_request(content, kind, [g["name"] for g in groups])[1]
-        result = label_suggest.check_answer(proposal["parsed"], content, kind, groups, mapping)
+        # Still pending: the person accepts or rejects the suggestions afterwards
+        # (labels_suggest_decide).
+        return label_suggest.check_answer(proposal["parsed"], content, kind, groups, mapping)
+
+    @_endpoint()
+    def labels_suggest_decide(self, proposal_id: Any, accepted: Any) -> None:
+        """The suggestions are resolved: accepted (at least one kept) or rejected (none)."""
+        if type(accepted) is not bool:
+            raise ApiError("bad_request", "accepted must be true or false")
+        profile_id = self._profile_id()
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id or proposal["task"] != label_suggest.TASK:
+            raise ApiError("not_found", "This answer is not a label suggestion")
         if proposal["status"] == "pending":
-            proposals.decide(self._conn, str(proposal["id"]), "accepted")
+            proposals.decide(self._conn, str(proposal["id"]), "accepted" if accepted else "rejected")
         self._label_requests.pop(str(proposal["id"]), None)
-        return result

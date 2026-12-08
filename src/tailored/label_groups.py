@@ -13,6 +13,7 @@ table (key ``labels_view:<profile id>``).
 from __future__ import annotations
 
 import sqlite3
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
@@ -41,7 +42,7 @@ def _now() -> str:
 
 
 def _key(name: str) -> str:
-    return " ".join(name.split()).casefold()
+    return unicodedata.normalize("NFC", " ".join(name.split())).casefold()
 
 
 def _clean_name(name: Any) -> str:

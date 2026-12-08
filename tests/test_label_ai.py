@@ -273,3 +273,45 @@ def test_a_suggestion_answer_with_the_wrong_shape_is_refused(api):
     prepared = ok(api.labels_suggest_prepare(sample(), "resume"))
     bad = err(api.ai_submit_answer(prepared["proposal_id"], json.dumps({"labels": [{"path": "x", "text": "y"}]})))
     assert bad["code"] == "bad_answer"
+
+
+def test_the_proposal_stays_pending_until_the_suggestions_are_resolved(api, conn):
+    from tailored.ai import proposals
+
+    profile = ok(api.profile_create("Camille"))
+    ok(api.profile_open(profile["id"]))
+    ok(api.label_groups_add_starters())
+    doc = sample()
+    prepared = ok(api.labels_suggest_prepare(doc, "resume"))
+    pid = prepared["proposal_id"]
+    ok(api.ai_submit_answer(pid, json.dumps({"labels": [{"path": TAG, "text": "Salesforce", "group": "Tools"}]})))
+    ok(api.labels_suggest_check(pid, doc))
+    assert proposals.get(conn, pid)["status"] == "pending"
+    assert err(api.labels_suggest_decide(pid, "yes"))["code"] == "bad_request"
+    ok(api.labels_suggest_decide(pid, False))
+    assert proposals.get(conn, pid)["status"] == "rejected"
+    assert pid not in api._label_requests
+
+
+def test_suggestion_requests_kept_in_memory_are_bounded(api):
+    profile = ok(api.profile_create("Camille"))
+    ok(api.profile_open(profile["id"]))
+    ok(api.label_groups_add_starters())
+    for _ in range(api_module.MAX_LABEL_REQUESTS + 5):
+        ok(api.labels_suggest_prepare(sample(), "resume"))
+    assert len(api._label_requests) == api_module.MAX_LABEL_REQUESTS
+
+
+def test_contact_details_in_group_names_are_withheld():
+    doc = sample()
+    email = next(c["label"] for c in doc["header"]["contacts"] if c["type"] == "email")
+    payload, mapping = label_suggest.build_request(doc, "resume", [email, "Tools"])
+    assert email not in payload["groups"] and "[EMAIL]" in payload["groups"]
+    # an answer naming the group by its placeholder still finds it
+    answer = {"labels": [{"path": TAG, "text": "Salesforce", "group": "[EMAIL]"}]}
+    found = label_suggest.check_answer(answer, doc, "resume", [{"id": "gm", "name": email}], mapping)
+    assert [s["group_id"] for s in found["suggestions"]] == ["gm"]
+    base = labelled()
+    points = tailoring.stress_points(base, {"gres": email})
+    payload, _ = tailoring.build_request(base, AD, {}, [], "en", points)
+    assert email not in payload["stress"]

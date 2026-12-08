@@ -134,7 +134,7 @@ export function installTailorMock(api, env) {
       job_ad: ad ? { id: ad.id, company: ad.company, role: ad.role, industry: ad.industry, language: ad.language, source_name: ad.source_name } : null,
       base_document_id: x.base_document_id, base_title: base ? base.title : null, base_language: base ? base.language : null,
       result_document_id: x.result_document_id || null, inputs: x.inputs, gaps: x.gaps || [], checks: x.checks || [],
-      summary: x.summary || null, error: x.error || null, proposal_id: x.proposal_id || null, prompt_version: 'tailor-resume-2',
+      summary: x.summary || null, error: x.error || null, proposal_id: x.proposal_id || null, prompt_version: 'tailor-resume-3',
       answer_ready: Boolean(proposal && proposal.status === 'pending' && proposal.parsed && x.status !== 'done'),
       created_at: x.created_at, updated_at: x.updated_at,
     });

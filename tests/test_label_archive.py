@@ -80,11 +80,28 @@ def test_hostile_groups_in_a_manifest_are_skipped(conn, tmp_path):
         zf.writestr("manifest.json", json.dumps(manifest))
         zf.writestr("documents/Doc.json", json.dumps(labelled("g1", "g3")))
     result = data_archive.import_zip(conn, b, path)
-    assert [w["code"] for w in result["warnings"]] == ["label_group_skipped", "label_group_skipped"]
+    assert result["warnings"] == [{"code": "label_groups_skipped", "name": "4"}]  # one summary
     groups = label_groups.list_groups(conn, b)
     assert [(g["name"], g["color"]) for g in groups] == [("Good", "blue")]
     content = documents.get(conn, b, documents.list_all(conn, b, "resume")[0]["id"])["content"]
     assert [l["id"] for l in content["labels"]] == ["l1"]
+
+
+def test_an_archive_with_50000_groups_is_fast_and_capped(conn, tmp_path):
+    import time
+
+    b = profiles.create(conn, "B")["id"]
+    label_groups.create(conn, b, "Mine")
+    manifest = dict(MANIFEST, label_groups=[{"id": "g%d" % i, "name": "Group %d" % i, "color": "teal"} for i in range(50000)])
+    path = tmp_path / "many.zip"
+    with zipfile.ZipFile(str(path), "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest))
+        zf.writestr("documents/Doc.json", json.dumps(sample()))
+    started = time.monotonic()
+    result = data_archive.import_zip(conn, b, path)
+    assert time.monotonic() - started < 2.0
+    assert result["warnings"] == [{"code": "label_groups_skipped", "name": str(50000 - 39)}]
+    assert len(label_groups.list_groups(conn, b)) == label_groups.MAX_GROUPS
 
 
 def test_duplicate_and_versions_keep_the_labels(conn):

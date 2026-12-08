@@ -643,7 +643,7 @@ def _stress_block(points: Sequence[Tuple[str, Sequence[str]]], w: "_Withholder")
     out: List[str] = []
     size = 0
     for name, texts in points:
-        line = "- %s: %s" % (" ".join(name.split()), "; ".join(w.apply(" ".join(t.split())) for t in texts))
+        line = "- %s: %s" % (w.apply(" ".join(name.split())), "; ".join(w.apply(" ".join(t.split())) for t in texts))
         if size + len(line) + 1 > MAX_STRESS_CHARS:
             break
         out.append(line)
