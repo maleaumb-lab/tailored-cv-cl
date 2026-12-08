@@ -35,6 +35,7 @@ import * as rich from './rich_text.js';
 const GUTTER = 48; // px left and right of the sheet: room for the hover controls
 const LAYOUT_DELAY_MS = 300;
 const ENTRY_TEXT = /^sections\.([^.]+)\.entries\.([^.]+)\.text$/;
+const ENTRY_FIELD = /^sections\.([^.]+)\.entries\.([^.]+)\./;
 
 export function createPage(options) {
   const { state, scroller } = options;
@@ -118,9 +119,10 @@ export function createPage(options) {
     if (saved.offsets) rich.setSelectionOffsets(el, saved.offsets.start, saved.offsets.end);
   }
 
-  // An entry's lead holds its first bullet only while the entry has no paragraph (render.js),
-  // so typing that fills or empties a paragraph moves a possible page break: that section is
-  // drawn again, or the screen's page guides would not match the PDF.
+  // An entry's lead holds its first bullet only while the entry has no paragraph or a short
+  // one (render.js, SHORT_TEXT), so typing that makes a paragraph long or short again moves a
+  // possible page break: that section is drawn again, or the screen's page guides would not
+  // match the PDF.
   function sectionWithStaleLead(op) {
     const m = op.type === 'setText' && typeof op.path === 'string' ? ENTRY_TEXT.exec(op.path) : null;
     if (!m) return null;
@@ -129,8 +131,20 @@ export function createPage(options) {
     const el = find(m[2]);
     const lead = el ? el.querySelector('.doc-entry-lead') : null;
     if (!entry || !lead) return null; // compact entries have no lead
-    const wantsBullet = !entry.text && entry.bullets.length > 0;
+    const wantsBullet = entry.text.length <= render.SHORT_TEXT && entry.bullets.length > 0;
     return wantsBullet === Boolean(lead.querySelector('.doc-bullet')) ? null : section.id;
+  }
+
+  // A compact entry is drawn by its shape (render.compactShape: no label, a label alone, a
+  // long label, or label and values): typing that changes the shape draws its section again.
+  function sectionWithStaleShape(op) {
+    const m = op.type === 'setText' && typeof op.path === 'string' ? ENTRY_FIELD.exec(op.path) : null;
+    if (!m) return null;
+    const el = find(m[2]);
+    if (!el || !el.classList.contains('doc-compact')) return null;
+    const section = state.get().sections.find((s) => s.id === m[1]);
+    const entry = section ? section.entries.find((e) => e.id === m[2]) : null;
+    return entry && !el.classList.contains(render.compactShape(entry)) ? section.id : null;
   }
 
   function onChange({ op, cause, changedSectionId }) {
@@ -149,7 +163,13 @@ export function createPage(options) {
       return;
     }
     if (cause === 'apply' && op.source === 'page') {
-      changedSectionId = sectionWithStaleLead(op);
+      if (composing) {
+        // An input method is composing in the field (pinyin, a dead key): drawing it again
+        // would end the composition and corrupt the text. Once it ends.
+        deferredOp = op;
+        return;
+      }
+      changedSectionId = sectionWithStaleLead(op) || sectionWithStaleShape(op);
       if (!changedSectionId) return; // the page already shows it
     }
     const focus = captureFocus();
@@ -319,6 +339,21 @@ export function createPage(options) {
     chooseSectionType: options.chooseSectionType || (() => Promise.resolve('custom')),
   });
 
+  // Input-method compositions on the page: see onChange.
+  let composing = false;
+  let deferredOp = null;
+  const onCompositionStart = () => {
+    composing = true;
+  };
+  const onCompositionEnd = () => {
+    composing = false;
+    const op = deferredOp;
+    deferredOp = null;
+    if (op) onChange({ op, cause: 'apply', changedSectionId: null });
+  };
+  element.addEventListener('compositionstart', onCompositionStart);
+  element.addEventListener('compositionend', onCompositionEnd);
+
   const onScroll = () => {
     if (!selbar.element.hidden) editing.updateBar();
   };
@@ -369,6 +404,8 @@ export function createPage(options) {
       controls.destroy();
       if (resizeObserver) resizeObserver.disconnect();
       scroller.removeEventListener('scroll', onScroll);
+      element.removeEventListener('compositionstart', onCompositionStart);
+      element.removeEventListener('compositionend', onCompositionEnd);
       selbar.element.remove();
     },
   };

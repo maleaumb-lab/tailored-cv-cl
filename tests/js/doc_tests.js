@@ -8,6 +8,7 @@ import * as i18n from '/js/i18n.js';
 await i18n.load('en'); // placeholders and page labels are interface strings
 const sample = await (await fetch('/fixtures/sample_resume.json')).json();
 const copy = (value) => JSON.parse(JSON.stringify(value));
+const LONG_PARAGRAPH = Array.from({ length: 13 }, (_, i) => `Invented sentence number ${i + 1} about export sales, distributor networks, pricing reviews and trade fairs across several markets.`).join(' ');
 
 function wrap(nodes) {
   const span = document.createElement('span');
@@ -282,8 +283,12 @@ for (const { key } of templates.list()) {
       const sheet = render.renderDocument(content, key, { editable, showHidden: false });
       assertEqual(inline.fromNode(sheet.querySelector('[data-id="b1"]')), long);
       const empty = sheet.querySelector('[data-id="empty1"]');
-      assert(empty, 'empty section rendered');
-      assertEqual(empty.querySelectorAll('.doc-entry').length, 0);
+      if (editable) {
+        assert(empty, 'empty section rendered for editing');
+        assertEqual(empty.querySelectorAll('.doc-entry').length, 0);
+      } else {
+        assertEqual(empty, null, 'no title over nothing when reading');
+      }
       assertEqual(sheet.querySelector('[data-path="sections.only1.entries.ot1.title"]').textContent, 'Only a title');
     }
   });
@@ -358,7 +363,8 @@ for (const key of ['classic', 'modern']) {
   test(`render ${key}: page breaks may fall between an entry's bullets, never after its heading`, () => {
     for (const editable of [false, true]) {
       const content = copy(sample);
-      content.sections[1].entries[1].text = 'A short paragraph.'; // e3: heading + paragraph, then bullets
+      content.sections[1].entries[1].text = LONG_PARAGRAPH; // e3: heading + paragraph, then bullets
+      content.sections[1].entries[2].text = 'Lyon office, 4 people.'; // e4: a one-line paragraph
       const sheet = render.renderDocument(content, key, { editable, showHidden: false });
       const label = `${key} editable=${editable}`;
       // e2 is the first entry of Experience: the section title, the heading and the first bullet are one unit.
@@ -376,6 +382,11 @@ for (const key of ['classic', 'modern']) {
       const e3lead = sheet.querySelector('[data-id="e3"] .doc-entry-lead');
       assert(e3lead.querySelector('.doc-entry-text'), `${label}: paragraph in the lead`);
       assertEqual(e3lead.querySelectorAll('.doc-bullet').length, 0, `${label}: no bullet in a lead with a paragraph`);
+      // A paragraph of a line or two (a subtitle) does not stand at the bottom of a page alone:
+      // the first bullet comes with it.
+      const e4lead = sheet.querySelector('[data-id="e4"] .doc-entry-lead');
+      assert(e4lead.querySelector('.doc-entry-text'), `${label}: short paragraph in the lead`);
+      assertEqual(e4lead.querySelectorAll('.doc-bullet').length, 1, `${label}: the first bullet with a short paragraph`);
       assertEqual(e3lead.querySelectorAll('.doc-section-title').length, 0, `${label}: only the first entry carries the title`);
       // Compact entries (skills) stay whole, the title with the first one.
       const e7 = sheet.querySelector('[data-id="e7"]');
@@ -420,6 +431,26 @@ test('render: an empty bullet is left out when reading, kept when editing', () =
   assertEqual(edit.querySelector('[data-id="b1"]').dataset.path, 'sections.s2.entries.e2.bullets.b1.text');
 });
 
+test('render: a section with nothing to print is left out when reading, kept when editing', () => {
+  const blank = { id: 'bx', visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', tags: ['', ''], bullets: [{ id: 'bb', text: '' }] };
+  for (const { key } of templates.list()) {
+    const content = copy(sample);
+    content.sections.push(
+      { id: 'n1', type: 'skills', title: 'Professional skills', visible: true, entries: [] },
+      { id: 'n2', type: 'custom', title: 'Volunteering', visible: true, entries: [{ ...copy(sample.sections[1].entries[0]), id: 'hx', visible: false }] },
+      { id: 'n3', type: 'summary', title: 'About', visible: true, entries: [{ ...copy(blank), id: 'bz', bullets: [] }] },
+    );
+    content.sections[1].entries.push(copy(blank)); // a blank entry among real ones
+    const read = render.renderDocument(content, key, { editable: false, showHidden: false });
+    for (const id of ['n1', 'n2', 'n3']) assertEqual(read.querySelectorAll(`[data-id="${id}"]`).length, 0, `${key}: ${id} left out`);
+    assertEqual(read.querySelectorAll('[data-id="bx"]').length, 0, `${key}: the blank entry is left out`);
+    assertEqual(counts(read), { sections: 6, entries: 12, bullets: 20 }, key);
+    const edit = render.renderDocument(content, key, { editable: true, showHidden: false });
+    for (const id of ['n1', 'n2', 'n3', 'bx']) assertEqual(edit.querySelectorAll(`[data-id="${id}"]`).length, 1, `${key}: ${id} kept for editing`);
+    assertEqual(render.renderBlock(content, key, { editable: true, showHidden: false }, 'n1').dataset.id, 'n1');
+  }
+});
+
 test('render: unknown template falls back to classic', () => {
   const sheet = render.renderDocument(copy(sample), 'nope', { editable: false, showHidden: false });
   assertEqual(sheet.dataset.template, 'classic');
@@ -447,6 +478,143 @@ test('render: links in reading mode keep only safe hrefs', () => {
   assert(hrefs.includes('mailto:camille.durand@example.com'), 'email link');
   assert(hrefs.includes('https://example.com/export-forum'), 'inline link');
   assert(hrefs.includes('https://example.com/harbourline'), 'entry link');
+});
+
+// ---------- compact entries whose text sits in one field ----------
+
+// A skills section of one compact entry (invented data), alone on a sheet in the stage.
+function compactSheet(key, entry, { editable = false, type = 'skills' } = {}) {
+  const content = copy(sample);
+  const base = { id: 'kx1', visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', tags: [], bullets: [] };
+  content.sections = [{ id: 'sx', type, title: 'Skills', visible: true, entries: [{ ...base, ...entry }] }];
+  const sheet = render.renderDocument(content, key, { editable, showHidden: false });
+  const stage = document.getElementById('stage');
+  stage.textContent = '';
+  stage.appendChild(sheet);
+  return sheet;
+}
+
+// The editor hides an empty field of an entry that has content (editor.css, .has-content).
+function hideEmptyFields(sheet) {
+  for (const el of sheet.querySelectorAll('.doc-compact [data-path]')) if (!el.textContent) el.style.display = 'none';
+}
+
+function contentWidth(el) {
+  const style = getComputedStyle(el);
+  return el.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+}
+
+const LONG_LIST = 'Coordination of sales and marketing, project management, cross-team work, customer relations, CRM pipeline and forecasts, contract negotiation, market development, entry strategies, structural analysis, B2B prospecting, event coordination.';
+
+for (const { key } of templates.list()) {
+  test(`compact ${key}: an untitled entry's text spans the whole width (reading and editing)`, () => {
+    for (const editable of [false, true]) {
+      const sheet = compactSheet(key, { text: `**Technical:** ${LONG_LIST}` }, { editable });
+      if (editable) hideEmptyFields(sheet);
+      const entry = sheet.querySelector('[data-id="kx1"]');
+      const text = entry.querySelector('.doc-entry-text');
+      assert(entry.classList.contains('is-untitled'), `${key} editable=${editable}: marked untitled`);
+      const ratio = text.getBoundingClientRect().width / contentWidth(entry);
+      assert(ratio > 0.95, `${key} editable=${editable}: text is ${Math.round(ratio * 100)} % of the entry width`);
+      assert(Math.abs(text.getBoundingClientRect().left - entry.getBoundingClientRect().left - parseFloat(getComputedStyle(entry).paddingLeft)) < 2, `${key} editable=${editable}: text starts at the left edge`);
+    }
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: a label with no value spans the whole width (reading and editing)`, () => {
+    for (const editable of [false, true]) {
+      const sheet = compactSheet(key, { title: 'Excellent command of written and spoken French' }, { editable, type: 'languages' });
+      if (editable) hideEmptyFields(sheet);
+      const entry = sheet.querySelector('[data-id="kx1"]');
+      const title = entry.querySelector('.doc-entry-title');
+      assert(entry.classList.contains('is-bare'), `${key} editable=${editable}: marked bare`);
+      const ratio = title.getBoundingClientRect().width / contentWidth(entry);
+      assert(ratio > 0.95, `${key} editable=${editable}: label is ${Math.round(ratio * 100)} % of the entry width`);
+    }
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: a long label goes on its own line above its values`, () => {
+    const sheet = compactSheet(key, { title: 'Software, data and automation tools used daily', tags: ['Python', 'SQL', 'Excel', 'Playwright'] });
+    const entry = sheet.querySelector('[data-id="kx1"]');
+    const title = entry.querySelector('.doc-entry-title');
+    const list = entry.querySelector('.doc-tags');
+    assert(entry.classList.contains('is-long-label'), 'marked long');
+    assert(title.getBoundingClientRect().width / contentWidth(entry) > 0.95, 'the label takes the whole line');
+    assert(list.getBoundingClientRect().top >= title.getBoundingClientRect().bottom - 1, 'the values follow under the label');
+    // A short label keeps its column beside the values.
+    const short = compactSheet(key, { title: 'Tools', tags: ['Python', 'SQL'] }).querySelector('[data-id="kx1"]');
+    assert(!short.classList.contains('is-long-label') && !short.classList.contains('is-bare') && !short.classList.contains('is-untitled'), 'a short label with values is a plain entry');
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`compact ${key}: "Label: values" typed in the label prints as a label and its values`, () => {
+    const sheet = compactSheet(key, { title: 'Languages: French, English, German' });
+    const entry = sheet.querySelector('[data-id="kx1"]');
+    const title = entry.querySelector('[data-path="sections.sx.entries.kx1.title"]');
+    assertEqual(title.textContent, 'Languages: French, English, German', 'the field keeps its whole text');
+    assertEqual(entry.querySelector('.doc-split-label').textContent, 'Languages: ', 'the colon stays in the text (a PDF reader sees "Languages: French")');
+    assertEqual(entry.querySelector('.doc-split-value').textContent, 'French, English, German');
+    assert(!entry.classList.contains('is-bare'), 'a split label has a value');
+    const label = entry.querySelector('.doc-split-label').getBoundingClientRect();
+    const value = entry.querySelector('.doc-split-value').getBoundingClientRect();
+    if (!templates.get(key).sideTypes) assert(value.left > label.right, `${key}: the values sit beside the label`);
+    else assert(value.top >= label.top - 1, `${key}: the values follow the label`);
+    // The same length limit as a label column (render.LONG_LABEL): a label that fits is split.
+    const fits = 'x'.repeat(render.LONG_LABEL);
+    assertEqual(compactSheet(key, { title: `${fits}: v` }).querySelectorAll('.doc-split-label').length, 1, 'a label of LONG_LABEL characters');
+    assertEqual(compactSheet(key, { title: `${fits}x: v` }).querySelectorAll('.doc-split-label').length, 0, 'one character more');
+    // Only the first ": " splits; a long or empty label, or editing, does not.
+    const twice = compactSheet(key, { title: 'Tools: Excel: pivot tables' }).querySelector('[data-id="kx1"]');
+    assertEqual(twice.querySelector('.doc-split-value').textContent, 'Excel: pivot tables');
+    for (const [title2, why] of [['A label far too long to be a label at all, really: values', 'long label'], [': values', 'empty label'], ['No colon here', 'no colon'], ['Time 10:30 sharp', 'no space after the colon']]) {
+      const e = compactSheet(key, { title: title2 }).querySelector('[data-id="kx1"]');
+      assertEqual(e.querySelectorAll('.doc-split-label').length, 0, why);
+    }
+    const edited = compactSheet(key, { title: 'Languages: French, English' }, { editable: true }).querySelector('[data-id="kx1"]');
+    assertEqual(edited.querySelectorAll('.doc-split-label').length, 0, 'not split while editing');
+    assertEqual(edited.querySelector('.doc-entry-title').textContent, 'Languages: French, English');
+    // A label with text or tags is never split.
+    const withText = compactSheet(key, { title: 'Languages: French', text: 'native' }).querySelector('[data-id="kx1"]');
+    assertEqual(withText.querySelectorAll('.doc-split-label').length, 0, 'with text');
+    document.getElementById('stage').textContent = '';
+  });
+}
+
+// ---------- narrow columns: dates and ledger labels ----------
+
+for (const { key } of templates.list()) {
+  test(`render ${key}: a date never breaks inside itself, beside a long heading`, () => {
+    const content = copy(sample);
+    content.language = 'fr';
+    const e = content.sections[1].entries[0];
+    e.title = 'Regional Associate, Western Europe Inventco · Construction-tech (SaaS)';
+    e.organisation = 'Lyon, France & Geneva, Switzerland';
+    e.start = 'Déc. 2023';
+    e.end = 'Oct. 2025';
+    e.place = '';
+    const stage = document.getElementById('stage');
+    stage.textContent = '';
+    const sheet = render.renderDocument(content, key, { editable: false, showHidden: false });
+    stage.appendChild(sheet);
+    for (const date of sheet.querySelectorAll('[data-id="e2"] .doc-date')) {
+      const lh = parseFloat(getComputedStyle(date).lineHeight) || parseFloat(getComputedStyle(date).fontSize) * 1.4;
+      assert(date.getClientRects().length === 1 && date.getBoundingClientRect().height < lh * 1.5, `${key}: "${date.textContent}" is on one line`);
+    }
+    stage.textContent = '';
+  });
+}
+
+test('render ledger: a section title too long for the label column is hyphenated, not cut anywhere', () => {
+  const content = copy(sample);
+  content.language = 'fr';
+  content.sections[1].title = 'Responsabilités associatives';
+  const sheet = render.renderDocument(content, 'ledger', { editable: false, showHidden: false });
+  document.getElementById('stage').appendChild(sheet);
+  const title = sheet.querySelector('[data-path="sections.s2.title"]');
+  const style = getComputedStyle(title);
+  assertEqual(style.hyphens || style.webkitHyphens, 'auto');
+  document.getElementById('stage').textContent = '';
 });
 
 // ---------- page layout on screen ----------
@@ -567,6 +735,132 @@ test('layout modern: a side column ending 3 mm above the bottom margin prints on
   assertEqual(render.layoutPages(sheet).pages, 2, 'an overflowing column counts one more page');
   stage.textContent = '';
 });
+
+// ---------- a tall block near the end of a page breaks between its lines ----------
+
+
+// The line boxes of a field, as [top, bottom] in px from the sheet's top (one per line).
+function lineBoxes(el, sheet) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const top = sheet.getBoundingClientRect().top;
+  const lines = [];
+  for (const r of range.getClientRects()) {
+    if (!r.width || !r.height) continue;
+    const line = lines.find((l) => Math.abs(l[0] - (r.top - top)) < 3);
+    if (line) line[1] = Math.max(line[1], r.bottom - top);
+    else lines.push([r.top - top, r.bottom - top]);
+  }
+  return lines.sort((a, b) => a[0] - b[0]);
+}
+
+// Renders `content` and moves `section` down (padding) so that its top sits `leftMm` above
+// the end of page 1's content area; returns the laid-out sheet.
+function placeNearPageEnd(content, key, sectionId, leftMm) {
+  const mm = 96 / 25.4;
+  const stage = document.getElementById('stage');
+  stage.textContent = '';
+  const sheet = render.renderDocument(content, key, { editable: false, showHidden: false });
+  stage.appendChild(sheet);
+  render.layoutPages(sheet);
+  const section = sheet.querySelector(`[data-id="${sectionId}"]`);
+  const from = section.getBoundingClientRect().top - sheet.getBoundingClientRect().top;
+  const target = (297 - render.PAGE.marginBottomMm) * mm - leftMm * mm;
+  section.style.paddingTop = `${Math.max(0, target - from)}px`;
+  render.layoutPages(sheet);
+  return sheet;
+}
+
+function checkLinesInPages(el, sheet, label) {
+  const mm = 96 / 25.4;
+  const pageH = 297 * mm;
+  const pagesSeen = new Set();
+  for (const [top, bottom] of lineBoxes(el, sheet)) {
+    const page = Math.floor(top / pageH);
+    pagesSeen.add(page);
+    assert(top >= page * pageH + render.PAGE.marginTopMm * mm - 1, `${label}: a line starts in page ${page + 1}'s top margin (${(top / mm).toFixed(1)} mm)`);
+    assert(bottom <= page * pageH + (297 - render.PAGE.marginBottomMm) * mm + 1, `${label}: a line ends in page ${page + 1}'s bottom margin (${(bottom / mm).toFixed(1)} mm)`);
+  }
+  return pagesSeen;
+}
+
+for (const { key } of templates.list()) {
+  test(`layout ${key}: a tall compact entry near a page end breaks between its lines, its section title kept with the first lines`, () => {
+    const content = copy(sample);
+    const base = { visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', tags: [], bullets: [] };
+    content.sections = [{ id: 'sk', type: 'skills', title: 'Skills', visible: true, entries: [
+      { ...base, id: 'k1', text: `**Technical:** ${templates.get(key).layout === 'sidebar' ? LONG_PARAGRAPH.slice(0, 700) : LONG_PARAGRAPH}` },
+      { ...base, id: 'k2', title: 'Tools', tags: ['Excel', 'Salesforce'] },
+    ] }];
+    const sheet = placeNearPageEnd(content, key, 'sk', 60);
+    const mm = 96 / 25.4;
+    const pageH = 297 * mm;
+    const top = sheet.getBoundingClientRect().top;
+    const text = sheet.querySelector('[data-id="k1"] .doc-entry-text');
+    const title = sheet.querySelector('[data-path="sections.sk.title"]');
+    assertEqual(Math.floor((title.getBoundingClientRect().top - top) / pageH), 0, `${key}: the section title stays on page 1`);
+    assert(text.classList.contains('doc-cut'), `${key}: the text is cut between two lines`);
+    assert(title.closest('.doc-keep').classList.contains('doc-flowing'), `${key}: the unit may break in print`);
+    const seen = checkLinesInPages(text, sheet, key);
+    assert(seen.has(0) && seen.has(1), `${key}: the text runs from page 1 to page 2 (${Array.from(seen)})`);
+    const k2 = sheet.querySelector('[data-id="k2"]').getBoundingClientRect();
+    assertEqual(Math.floor((k2.top - top) / pageH), Math.floor((k2.bottom - 1 - top) / pageH), `${key}: the next entry does not cross a page edge`);
+    const pages = render.layoutPages(sheet).pages;
+    assertEqual(sheet.querySelectorAll('.doc-cut').length, 1, `${key}: a second layout gives one cut`);
+    assertEqual(render.layoutPages(sheet).pages, pages, `${key}: same page count`);
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`layout ${key}: a tall list of tags near a page end breaks between two rows`, () => {
+    const content = copy(sample);
+    const base = { visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', text: '', bullets: [] };
+    const tags = Array.from({ length: 20 }, (_, i) => `Invented skill number ${i + 1} with several words`);
+    content.sections = [{ id: 'sk', type: 'skills', title: 'Skills', visible: true, entries: [{ ...base, id: 'k1', title: 'Soft skills', tags }] }];
+    const sheet = placeNearPageEnd(content, key, 'sk', 45);
+    const pageH = 297 * (96 / 25.4);
+    const top = sheet.getBoundingClientRect().top;
+    const list = sheet.querySelector('[data-id="k1"] .doc-tags');
+    assert(list.classList.contains('doc-cut'), `${key}: the list is cut between two rows`);
+    const title = sheet.querySelector('[data-path="sections.sk.title"]');
+    assertEqual(Math.floor((title.getBoundingClientRect().top - top) / pageH), 0, `${key}: the section title stays on page 1`);
+    const seen = checkLinesInPages(list, sheet, key);
+    assert(seen.has(0) && seen.has(1), `${key}: the tags run from page 1 to page 2 (${Array.from(seen)})`);
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`layout ${key}: a block that would leave little room is moved whole, not cut`, () => {
+    const content = copy(sample);
+    const base = { visible: true, title: '', organisation: '', place: '', start: '', end: '', link: '', tags: [], bullets: [] };
+    content.sections = [{ id: 'sk', type: 'skills', title: 'Skills', visible: true, entries: [{ ...base, id: 'k1', text: `**Technical:** ${templates.get(key).layout === 'sidebar' ? LONG_PARAGRAPH.slice(0, 700) : LONG_PARAGRAPH}` }] }];
+    const sheet = placeNearPageEnd(content, key, 'sk', 12);
+    const pageH = 297 * (96 / 25.4);
+    const top = sheet.getBoundingClientRect().top;
+    assertEqual(sheet.querySelectorAll('.doc-cut, .doc-flowing').length, 0, `${key}: not cut`);
+    const title = sheet.querySelector('[data-path="sections.sk.title"]');
+    assertEqual(Math.floor((title.getBoundingClientRect().top - top) / pageH), 1, `${key}: moved to page 2`);
+    document.getElementById('stage').textContent = '';
+  });
+
+  test(`layout ${key}: a long paragraph under an entry heading near a page end breaks between its lines`, () => {
+    const content = copy(sample);
+    content.sections = content.sections.filter((s) => s.id === 's2');
+    const entry = content.sections[0].entries[0];
+    entry.text = LONG_PARAGRAPH;
+    const sheet = placeNearPageEnd(content, key, 's2', 70);
+    const text = sheet.querySelector('[data-path="sections.s2.entries.e2.text"]');
+    const head = sheet.querySelector('[data-id="e2"] .doc-entry-head');
+    const pageH = 297 * (96 / 25.4);
+    const top = sheet.getBoundingClientRect().top;
+    assertEqual(Math.floor((head.getBoundingClientRect().top - top) / pageH), 0, `${key}: the heading stays on page 1`);
+    const seen = checkLinesInPages(text, sheet, key);
+    assert(seen.has(0) && seen.has(1), `${key}: the paragraph runs on (${Array.from(seen)})`);
+    for (const unit of topUnits(sheet).filter((u) => !u.classList.contains('doc-flowing'))) {
+      const r = unit.getBoundingClientRect();
+      assertEqual(Math.floor((r.top - top) / pageH), Math.floor((r.bottom - 1 - top) / pageH), `${key}: ${describe(unit)} crosses a page edge`);
+    }
+    document.getElementById('stage').textContent = '';
+  });
+}
 
 test('layout: the sample fits two pages in both templates', () => {
   const stage = document.getElementById('stage');

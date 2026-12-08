@@ -9,6 +9,8 @@
 //     (data-placeholder, drawn by doc.css); links are not made live (no <a> outside rich text).
 //   - showHidden: hidden sections and entries are rendered, dimmed (class is-hidden);
 //     otherwise they are left out.
+//   When reading (not editable), an entry with no text at all and a section with no entry
+//   left to show are left out too (no title over nothing).
 //   - photoUrl: a data:image/png or data:image/jpeg URL (from Api.document_photo), shown when
 //     header.photo is set. Anything else is ignored.
 // Every text field carries data-path (ids, never indexes; tags use their index:
@@ -27,11 +29,13 @@
 //   (see the function: replaces, places, moves or removes one section, or the header).
 //
 // layoutPages(sheet) -> {pages}: the sheet must be in the page. Moves each unbreakable block
-//   (.doc-keep: the header; an entry's lead, that is its heading lines with its paragraph or,
-//   without one, its first bullet, plus the section title for a section's first entry; each
-//   other bullet; a whole compact entry) that would cross a page edge to the next page, as
-//   the printed PDF does, sizes the sheet to whole A4 pages and draws the page-break guides.
-//   A page may break between an entry's bullets. Call it after rendering and after edits
+//   (.doc-keep: the header; an entry's lead, that is its heading lines with its paragraph
+//   and, without one or when it is short, its first bullet, plus the section title for a
+//   section's first entry; each other bullet; a whole compact entry) that would cross a page
+//   edge to the next page, as the printed PDF does, sizes the sheet to whole A4 pages and
+//   draws the page-break guides. A page may break between an entry's bullets. A tall block
+//   that would leave much of a page empty breaks between two lines of its paragraph instead
+//   (.doc-flowing, .doc-cut: see findCut). Call it after rendering and after edits
 //   (debounced); it starts over each time.
 // The sheet carries the document's typography (content.style) as custom properties
 //   (typography.applyStyle); updateBlock leaves them, so call applyStyle after a font change.
@@ -212,8 +216,45 @@ function bulletList(items, className = 'doc-bullets') {
   return items.length ? h('ul', { class: className }, items) : null;
 }
 
+// A compact entry is drawn as a label column and a value column only when it has both and
+// the label is short; otherwise one class says how its parts take the whole width (doc.css):
+// is-untitled (no label: the values span the line, also in the editor, which hides the empty
+// label field), is-bare (a label and nothing else), is-long-label (the label on its own line,
+// the values under it), is-labelled (the two columns).
+export const LONG_LABEL = 28; // characters: a longer label wraps badly in the label column
+
+export function compactShape(entry) {
+  const hasValue = Boolean(entry.text) || entry.tags.some(Boolean) || entry.bullets.some((b) => Boolean(b.text));
+  if (!entry.title) return 'is-untitled';
+  if (!hasValue) return 'is-bare';
+  return Array.from(entry.title).length > LONG_LABEL ? 'is-long-label' : 'is-labelled';
+}
+
+// "Label: values" -> [label, separator, values], split on the first ": " only, when the label
+// fits a label column (LONG_LABEL); null otherwise.
+
+export function splitLabel(title) {
+  const at = typeof title === 'string' ? title.indexOf(': ') : -1;
+  if (at < 0) return null;
+  const label = title.slice(0, at).replace(/\s+$/, '');
+  const value = title.slice(at + 2).replace(/^\s+/, '');
+  if (!label || !value || Array.from(label).length > LONG_LABEL) return null;
+  return [label, title.slice(label.length, title.length - value.length), value];
+}
+
+// An entry paragraph of at most this many characters is a line or two: its first bullet
+// stays with it (a heading and a subtitle never end a page alone).
+export const SHORT_TEXT = 160;
+
+// An entry with no text at all: left out when reading (kept, with placeholders, when editing).
+function isBlank(entry) {
+  return !['title', 'organisation', 'place', 'start', 'end', 'link', 'text'].some((key) => entry[key])
+    && !entry.tags.some(Boolean) && !entry.bullets.some((b) => Boolean(b.text));
+}
+
 function renderEntry(section, entry, ctx) {
   if (!entry.visible && !ctx.showHidden) return null;
+  if (!ctx.editable && isBlank(entry)) return null;
   const fields = templates.entryFields(section.type);
   const base = `sections.${section.id}.entries.${entry.id}`;
   const has = (key) => (Array.isArray(entry[key]) ? entry[key].length > 0 : Boolean(entry[key]));
@@ -227,15 +268,29 @@ function renderEntry(section, entry, ctx) {
   const text = show('text') ? field(compact ? 'span' : 'div', 'doc-entry-text', `${base}.text`, 'text', entry.text, ctx, 'doc.field.text', true) : null;
   if (compact) {
     const title = show('title') ? field('span', 'doc-entry-title', `${base}.title`, 'title', entry.title, ctx, 'doc.field.title') : null;
+    const shape = compactShape(entry);
+    const split = shape === 'is-bare' && !ctx.editable ? splitLabel(entry.title) : null;
+    if (split && title) {
+      // "Languages: French, English" typed in the label: printed as a label (with its colon,
+      // so the PDF's text still reads "Languages: French, English") and its values; the
+      // field keeps its whole text.
+      title.textContent = '';
+      title.append(
+        h('span', { class: 'doc-split-label' }, split[0], h('span', { class: 'doc-split-sep', text: split[1] })),
+        h('span', { class: 'doc-split-value', text: split[2] })
+      );
+    }
+    el.classList.add(split ? 'is-split' : shape);
     el.append(...[title, text, tagList(entry, base, ctx), bulletList(bulletItems(entry, base, ctx))].filter(Boolean));
     return el;
   }
   const linkField = ctx.editable && show('link') ? field('div', 'doc-entry-link', `${base}.link`, 'link', entry.link, ctx, 'doc.field.link') : null;
-  // The lead never breaks: the heading lines travel with the paragraph or, without one, with
-  // the first bullet. The other bullets follow, each its own unit. (An empty paragraph shown
-  // only for editing does not count, so the page breaks match the printed ones.)
+  // The lead never breaks: the heading lines travel with the paragraph and, without one or
+  // when it is only a line or two (SHORT_TEXT), with the first bullet. The other bullets
+  // follow, each its own unit. (An empty paragraph shown only for editing does not count, so
+  // the page breaks match the printed ones.)
   const bullets = bulletItems(entry, base, ctx);
-  const first = entry.text ? [] : bullets.splice(0, 1);
+  const first = entry.text.length > SHORT_TEXT ? [] : bullets.splice(0, 1);
   const lead = h(
     'div',
     { class: 'doc-entry-lead doc-keep' },
@@ -254,6 +309,7 @@ function renderSection(section, ctx) {
   });
   const title = field('h2', 'doc-section-title', `sections.${section.id}.title`, 'title', section.title, ctx, 'doc.field.section_title');
   const entries = section.entries.map((entry) => renderEntry(section, entry, ctx)).filter(Boolean);
+  if (!entries.length && !ctx.editable) return null; // a title over nothing is not printed
   // The title travels with the first entry, never alone at the bottom of a page: inside the
   // entry's lead, or with the whole entry when it is compact (or when there is none). A hidden
   // first entry (drawn dimmed in the editor) takes the wrapper too, so the title is not dimmed.
@@ -399,11 +455,78 @@ function pagesFilled(bottom, stride, usable) {
   return bottom - page * stride > usable + 1 ? page + 2 : page + 1;
 }
 
+// A tall unit near a page end is not moved whole when that would leave much of the page
+// empty: it breaks between two lines of its paragraph (.doc-entry-text) or two rows of its
+// tags (.doc-tags) instead, keeping at least MIN_LINES lines on each side (the heading and
+// section title stay with the first ones).
+const FLOW_MIN_HEIGHT_MM = 30; // shorter units are always moved whole
+const FLOW_MIN_ROOM_MM = 25; // moving the unit would leave at least this much empty
+const MIN_LINES = 2; // the print rule (orphans and widows, doc.css) says the same
+// WebKit's print keeps a last line whose box ends within the page's whole 273 mm of content,
+// a little past `usable` (measured over 260 printed cuts in all templates: line boxes ending
+// at up to 273.04 mm always stayed, from 273.2 mm some went over; between, print's own line
+// wrapping decides, one line either way).
+const LINE_FIT_MM = 0.45;
+
+// The lines of a field: [top, bottom] of each line BOX (not of its glyphs) in unscaled px from
+// `origin`. Glyphs sit in the middle of their line box, so two lines meet halfway between the
+// glyphs of one and those of the next; the first and last lines get the same half-leading.
+function lineBoxes(el, origin, scale) {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const glyphs = [];
+  for (const r of range.getClientRects()) {
+    if (!r.width || !r.height) continue;
+    const top = (r.top - origin) / scale;
+    const bottom = (r.bottom - origin) / scale;
+    const line = glyphs.find((l) => Math.abs(l[0] - top) < 2);
+    if (line) line[1] = Math.max(line[1], bottom);
+    else glyphs.push([top, bottom]);
+  }
+  glyphs.sort((a, b) => a[0] - b[0]);
+  const lead = glyphs.length > 1 ? Math.max(0, (glyphs[1][0] - glyphs[0][1]) / 2) : 0;
+  return glyphs.map(([top, bottom], i) => [
+    i ? (glyphs[i - 1][1] + top) / 2 : top - lead,
+    i < glyphs.length - 1 ? (bottom + glyphs[i + 1][0]) / 2 : bottom + lead,
+  ]);
+}
+
+// Where a unit that crosses the end of the page (`limit`) may break: the paragraph and the
+// first line that goes to the next page, or null when it must move whole. A line stays when
+// its whole box fits. On screen (doc.css .doc-cut) the float's shape starts at the middle of
+// that line: WebKit checks a line against a float with the block's line height, which can
+// reach a little past the line's own box, so starting at its top would catch the line above
+// too. The line is pushed to the end of the shape: the next page's first line.
+function findCut(unit, limit, shift, origin, scale) {
+  for (const el of unit.querySelectorAll('.doc-entry-text, .doc-tags')) {
+    const lines = lineBoxes(el, origin, scale).map(([a, b]) => [a + shift, b + shift]);
+    const over = lines.findIndex(([, bottom]) => bottom > limit + LINE_FIT_MM * PX_PER_MM);
+    if (over < 0) continue; // this paragraph ends on the page
+    // As print does (widows): the last lines go over together, taking one more if needed.
+    const index = Math.min(over, lines.length - MIN_LINES);
+    if (index < MIN_LINES) return null;
+    const fieldTop = (el.getBoundingClientRect().top - origin) / scale + shift;
+    const middle = (lines[index][0] + lines[index][1]) / 2;
+    return { el, at: middle - fieldTop, shapeTop: middle, lineTop: lines[index][0] };
+  }
+  return null;
+}
+
+function clearCuts(sheet) {
+  for (const el of sheet.querySelectorAll('.doc-cut')) {
+    el.classList.remove('doc-cut');
+    el.style.removeProperty('--doc-cut-at');
+    el.style.removeProperty('--doc-cut-gap');
+  }
+  for (const el of sheet.querySelectorAll('.doc-flowing')) el.classList.remove('doc-flowing');
+}
+
 export function layoutPages(sheet, paper = PAGE) {
   for (const el of sheet.querySelectorAll('[data-pushed]')) {
     el.style.marginTop = '';
     delete el.dataset.pushed;
   }
+  clearCuts(sheet);
   for (const guide of sheet.querySelectorAll('.doc-page-guide')) guide.remove();
   sheet.style.setProperty('--doc-pages', '1');
 
@@ -418,6 +541,7 @@ export function layoutPages(sheet, paper = PAGE) {
   }
 
   const pushes = [];
+  const cuts = [];
   let pages = 1;
   for (const flow of sheet.querySelectorAll('.doc-flow')) {
     let shift = 0;
@@ -425,12 +549,24 @@ export function layoutPages(sheet, paper = PAGE) {
       for (const unit of units) {
         const { top: measured, height } = box.get(unit);
         const top = measured + shift;
-        if (height > usable) {
-          place(Array.from(unit.querySelectorAll('.doc-keep')).filter((el) => keepAncestor(el, flow) === unit));
-          continue;
-        }
         const page = Math.floor(top / stride);
-        if (top + height > page * stride + usable) {
+        const limit = page * stride + usable;
+        if (top + height > limit) {
+          // A unit taller than a page always breaks somewhere: between its lines, or else
+          // between the units inside it.
+          const cut = height > usable || (height > FLOW_MIN_HEIGHT_MM * PX_PER_MM && limit - top > FLOW_MIN_ROOM_MM * PX_PER_MM)
+            ? findCut(unit, limit, shift, origin, scale)
+            : null;
+          if (cut) {
+            // The shape ends at the next page; everything below moves as far as the line does.
+            cuts.push([unit, cut.el, cut.at, (page + 1) * stride - cut.shapeTop]);
+            shift += (page + 1) * stride - cut.lineTop;
+            continue;
+          }
+          if (height > usable) {
+            place(Array.from(unit.querySelectorAll('.doc-keep')).filter((el) => keepAncestor(el, flow) === unit));
+            continue;
+          }
           const push = (page + 1) * stride - top;
           pushes.push([unit, push]);
           shift += push;
@@ -444,6 +580,15 @@ export function layoutPages(sheet, paper = PAGE) {
   for (const [unit, push] of pushes) {
     unit.style.marginTop = `${push}px`;
     unit.dataset.pushed = '';
+  }
+  // A cut unit may break in print; on screen its paragraph skips the page edge (doc.css).
+  for (const [unit, el, at, gap] of cuts) {
+    for (let node = el; node && node !== unit.parentElement; node = node.parentElement) {
+      if (node.classList.contains('doc-keep')) node.classList.add('doc-flowing');
+    }
+    el.classList.add('doc-cut');
+    el.style.setProperty('--doc-cut-at', `${at}px`);
+    el.style.setProperty('--doc-cut-gap', `${gap}px`);
   }
 
   sheet.style.setProperty('--doc-pages', String(pages));

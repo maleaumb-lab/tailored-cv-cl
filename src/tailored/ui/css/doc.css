@@ -83,6 +83,32 @@
   page-break-inside: avoid;
 }
 
+/* A tall unit that render.layoutPages() lets break between two lines of its paragraph rather
+   than leave much of a page empty (or two rows of its tags): it may break in print, at least
+   two lines on each side. */
+.doc-keep.doc-flowing {
+  break-inside: auto;
+  page-break-inside: auto;
+}
+
+.doc-entry-text,
+.doc-tags {
+  orphans: 2;
+  widows: 2;
+}
+
+/* On screen the paragraph's lines skip the page edge as they do in print: a full-width float
+   whose shape covers only the band from the cut line down to the next page's first line. */
+@media screen {
+  .doc-cut::before {
+    content: "";
+    float: left;
+    width: 100%;
+    height: calc(var(--doc-cut-at) + var(--doc-cut-gap));
+    shape-outside: inset(var(--doc-cut-at) 0 0 0);
+  }
+}
+
 .doc-entry-text {
   white-space: pre-line;
 }
@@ -153,6 +179,12 @@
 }
 
 .doc-dates {
+  white-space: nowrap;
+}
+
+/* A template may let the two dates go on two lines (white-space: normal), never one date
+   (the sheet's word-break would cut "Aujourd'hui" or "2025" anywhere in a narrow column). */
+.doc-date {
   white-space: nowrap;
 }
 
@@ -234,10 +266,44 @@
 
 .doc-compact .doc-entry-title {
   font-size: var(--doc-size-entry-title, 9.5pt);
+  overflow-wrap: break-word;
 }
 
 .doc-compact .doc-entry-text {
   color: var(--doc-soft);
+}
+
+/* The label column only when there are a short label and values (render.js compactShape):
+   with no label, a label alone, or a long label, every part takes the whole line (the editor
+   hides an empty label field, so :only-child cannot tell). */
+.doc-compact.is-untitled > *,
+.doc-compact.is-bare > *,
+.doc-compact.is-long-label > * {
+  grid-column: 1 / -1;
+}
+
+.doc-compact.is-long-label > .doc-entry-title + * {
+  padding-top: 0.5mm;
+}
+
+/* "Label: values" typed in the label (read-only): the label in its column, the values beside. */
+.doc-compact.is-split > .doc-entry-title {
+  display: contents;
+}
+
+.doc-split-label,
+.doc-split-value {
+  display: block;
+}
+
+/* The colon ends the label; its space is the end of a line, so takes no room. */
+
+.doc-compact .doc-split-value {
+  grid-column: 2;
+  color: var(--doc-soft);
+  font-family: var(--doc-font-body, var(--doc-sans));
+  font-size: var(--doc-size-body, 9.5pt);
+  font-weight: var(--doc-weight-body, 400);
 }
 
 /* ---------- Classic ---------- */
@@ -442,7 +508,8 @@
   font-size: calc(var(--doc-size-entry-title, 10pt) * 8.8 / 10);
 }
 
-.doc-tpl-modern .doc-side .doc-compact .doc-entry-text {
+.doc-tpl-modern .doc-side .doc-compact .doc-entry-text,
+.doc-tpl-modern .doc-side .doc-compact .doc-split-value {
   display: block;
   color: var(--doc-muted);
   font-size: calc(var(--doc-size-body, 9.5pt) * 8.4 / 9.5);
@@ -962,6 +1029,7 @@
 }
 
 .doc-tpl-contrast .doc-side .doc-compact .doc-entry-text,
+.doc-tpl-contrast .doc-side .doc-compact .doc-split-value,
 .doc-tpl-contrast .doc-side .doc-contact-label,
 .doc-tpl-contrast .doc-side .doc-tag::after {
   color: #DCE7EC;
@@ -1064,6 +1132,8 @@
 }
 
 .doc-tpl-ledger .doc-section-title {
+  -webkit-hyphens: auto;
+  hyphens: auto;
   color: var(--doc-accent);
   font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 9pt)/1.3 var(--doc-font-section-title, var(--doc-sans));
   letter-spacing: 0.07em;
@@ -1090,6 +1160,22 @@
 
 .doc-tpl-ledger .doc-section-start > :only-child {
   grid-column: 1 / -1;
+}
+
+/* WebKit prints a grid whole: a section start cut between two lines (render.layoutPages,
+   .doc-flowing) is laid out the same way without one, the title floated in the label
+   column, so its paragraph can break across the page. */
+.doc-tpl-ledger .doc-section-start.doc-flowing {
+  display: block;
+}
+
+.doc-tpl-ledger .doc-section-start.doc-flowing > .doc-section-title {
+  float: left;
+  width: var(--doc-label-width);
+}
+
+.doc-tpl-ledger .doc-section-start.doc-flowing > :not(.doc-section-title) {
+  margin-left: calc(var(--doc-label-width) + 4mm);
 }
 
 .doc-tpl-ledger .doc-section > .doc-entry > .doc-entry-lead:not(.doc-section-start),
