@@ -810,4 +810,17 @@ test('router: go(view, params) passes parameters; a sidebar click passes none', 
   assertEqual(container.dataset.view, 'home');
 });
 
+test('router: render(view, params) receives the parameters (main.js hands them to the view)', () => {
+  const container = document.createElement('div');
+  const sidebar = document.createElement('nav');
+  const seen = [];
+  const router = createRouter({ container, sidebar, render: (view, params) => { seen.push([view, params]); return document.createElement('section'); } });
+  router.go('resume_editor', { documentId: 'abc' });
+  router.refresh();
+  router.go('history');
+  assertEqual(seen, [['resume_editor', { documentId: 'abc' }], ['resume_editor', { documentId: 'abc' }], ['history', {}]]);
+  seen[0][1].documentId = 'changed'; // a view cannot change what the router keeps
+  assertEqual(router.params(), {});
+});
+
 run();

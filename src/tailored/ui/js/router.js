@@ -2,9 +2,10 @@
 
 export const VIEWS = ['home', 'resume_editor', 'letter_editor', 'history', 'analytics', 'settings'];
 
-// render(view) returns the element for a view; the sidebar's [data-view] buttons select it.
-// go(view, params) can pass parameters to the view (for example {documentId}); render reads
-// them with params(). A sidebar click passes none. The container's data-view names the view.
+// render(view, params) returns the element for a view; the sidebar's [data-view] buttons select it.
+// go(view, params, {focus}) can pass parameters to the view (for example {documentId}, from Your
+// Data's "Open in editor"); render receives a copy, and params() gives them too. A sidebar click
+// passes none. The container's data-view names the view.
 export function createRouter({ container, sidebar, render }) {
   let current = null;
   let currentParams = {};
@@ -21,7 +22,7 @@ export function createRouter({ container, sidebar, render }) {
     currentParams = params && typeof params === 'object' ? { ...params } : {};
     container.dataset.view = current;
     markCurrent();
-    container.replaceChildren(render(current));
+    container.replaceChildren(render(current, { ...currentParams }));
     container.scrollTop = 0;
     if (focus) {
       const heading = container.querySelector('h1');
