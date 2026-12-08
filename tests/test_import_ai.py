@@ -576,3 +576,28 @@ def test_letter_sender_and_recipient_are_withheld_without_greeting_or_subject(re
     assert "Calle Mayor 5" in mapping.values()
     assert "Calle Mayor 5" not in payload["lines"]
     assert "Opened 3 stores on Calle Nueva." in payload["lines"]
+
+
+@pytest.mark.parametrize("language, greeting, closing", [
+    ("en", "Dear Hiring Team,", "Yours sincerely,"),
+    ("fr", "Madame, Monsieur,", "Cordialement,"),
+    ("en", None, "Yours sincerely,"),
+])
+def test_letter_sender_street_is_withheld_after_closing(language, greeting, closing):
+    source = X._Lines()
+    if greeting:
+        source.add(greeting)
+    for _ in range(9):
+        source.add("I bring ten years of service work to the team.")
+    source.add("I opened 3 stores on Calle Mayor.")
+    source.add(closing)
+    source.add("Avery Finch")
+    source.add("Hauptstraße 12")
+    source.add("10115 Berlin")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, "letter", language)
+    payload, mapping = A.build_payload(extracted, local, "letter", language)
+    assert source.items[-2]["n"] in A.contact_zone(extracted, local)
+    assert "Hauptstraße 12" in mapping.values()
+    assert "Hauptstraße 12" not in payload["lines"]
+    assert "I opened 3 stores on Calle Mayor." in payload["lines"]

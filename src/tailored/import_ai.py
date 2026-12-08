@@ -409,7 +409,10 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
         contacts = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
-        return set(top) | margins | contacts
+        closing = set(local.get("roles", {}).get("closing", []))
+        after = next((i + 1 for i in range(len(order) - 1, -1, -1)
+                      if order[i] in closing or "closing" in paths[order[i]]), len(order))
+        return set(top) | margins | contacts | set(order[after:])
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
     zone = set(order[: min(end, _ZONE_LINES)]) | margins
     zone.update(n for n in order if any(p.startswith("header.") for p in paths[n]))
