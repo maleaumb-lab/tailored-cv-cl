@@ -415,6 +415,20 @@ def test_without_section_titles_body_figures_are_still_sent(tmp_path):
     assert rows[10] == "Shipped 12000 parcels to Lyon"
 
 
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_titleless_contact_zone_is_bounded_even_with_late_parsed_contacts(kind):
+    source = X._Lines()
+    source.add("Avery Finch")
+    for i in range(10):
+        source.add("contact%d@example.org" % i)
+    source.add("Hauptstraße, Berlin", source="footer")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(extracted["lines"], kind, "en")
+    prefix = "header.contacts." if kind == "resume" else "sender.contacts."
+    assert any(path.startswith(prefix) for path in local["placement"]["9"])
+    assert A.contact_zone(extracted, local) == set(range(1, 9)) | {12}
+
+
 @pytest.mark.parametrize("text, zone, streets, postcodes", [
     ("75011 PARIS", False, [], ["75011"]),
     ("Budget 5000 EUR", False, [], []),

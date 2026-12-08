@@ -252,7 +252,7 @@ _US_STATES = set(
     "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK "
     "OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
 _ROW_SPLIT = re.compile(r"\s*[|•·;,]\s*|:\s+")
-_ZONE_LINES = 8  # the contact zone of a résumé ends after this many lines at the latest
+_ZONE_LINES = 8  # maximum number of lines in the fallback zone at the top
 _ZONE_END = re.compile(r"^sections\.[^.]+\.(?:title$|entries\.[^.]+\.(?:bullets\.|dates))")
 
 
@@ -392,23 +392,29 @@ def _domains(text: str, any_case: bool = False) -> List[str]:
 
 
 def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
-    """The lines of the contact zone. A letter: its sender and recipient lines, and the lines
-    above the greeting (up to 8). A résumé: lines placed in the header or a Contact section,
-    plus the first 8 lines up to the first section title, bullet or dated entry."""
+    """Include footers and up to 8 lines at the top, stopping at the first body marker.
+
+    With document structure, also include a letter's sender and recipient or a résumé's parsed
+    header and Contact sections. Untitled documents use the bounded zone and footers.
+    """
     order = [line["n"] for line in extracted["lines"]]
     footers = {line["n"] for line in extracted["lines"] if line.get("source") == "footer"}
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
     if local.get("kind") == "letter":
-        zone = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
         top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
-        return zone | set(top) | footers
+        zone = set(top) | footers
+        if greeting is not None or any("subject" in paths[n] for n in order):
+            zone.update(n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n]))
+        return zone
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
-    zone = set(order[: min(end, _ZONE_LINES)])
+    zone = set(order[: min(end, _ZONE_LINES)]) | footers
     roles = local.get("roles", {})
     contact_titles = set(roles.get("contact_titles", []))
-    section_titles = {section["title"] for section in roles.get("sections", [])}
+    section_titles = {section["title"] for section in roles.get("sections", []) if section["title"] is not None}
+    if not (section_titles or contact_titles):
+        return zone
     in_contact = False
     for line in extracted["lines"]:
         n = line["n"]
@@ -416,7 +422,7 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
             in_contact = n in contact_titles
         if in_contact or line.get("source") == "header" or any(p.startswith("header.") for p in paths[n]):
             zone.add(n)
-    return zone | footers
+    return zone
 
 
 class _Held:
