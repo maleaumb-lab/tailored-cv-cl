@@ -370,6 +370,43 @@ test('state: subscribers hear each change with the section that changed', () => 
   ]);
 });
 
+test('state: a setText that changes nothing makes no undo step and leaves the document clean', () => {
+  const state = fresh();
+  const title = entry(state.get(), 's2', 'e2').title;
+  const before = state.get();
+  assert(state.apply({ type: 'setText', path: 'sections.s2.entries.e2.title', value: title }).ok);
+  assert(state.get() === before, 'the same content object');
+  assertEqual([state.canUndo(), state.dirty()], [false, false]);
+  assertEqual(state.apply({ type: 'setText', path: 'sections.s2.entries.e2.title', value: 'x'.repeat(201) }).ok, false, 'still checked');
+  state.apply({ type: 'setText', path: 'header.title', value: 'Changed' });
+  state.markSaved();
+  state.apply({ type: 'setText', path: 'header.title', value: 'Changed', noMerge: true });
+  assertEqual([state.canUndo(), state.dirty()], [true, false], 'only the earlier real change can be undone');
+});
+
+test('state: discardChanges goes back to the saved document and forgets the steps (edit, Discard, restore, Undo)', () => {
+  const state = fresh();
+  const saved = json(state.get());
+  state.apply({ type: 'setText', path: 'header.title', value: 'Unsaved edit' });
+  state.apply({ type: 'toggleSection', id: 's3' });
+  state.discardChanges();
+  assertEqual(json(state.get()), saved);
+  assertEqual([state.dirty(), state.canUndo(), state.canRedo()], [false, false, false]);
+  const version = copy(sample);
+  version.header.name = 'An older version';
+  state.apply({ type: 'replaceAll', content: version, template: 'modern' });
+  assertEqual(state.dirty(), true);
+  state.undo();
+  assertEqual(json(state.get()), saved, 'Undo after the restore: the saved document, not the discarded edits');
+  assertEqual([state.template(), state.dirty(), state.canUndo()], ['classic', false, false]);
+  // A document opened dirty (repaired) has no saved point: it goes back to how it opened.
+  const repaired = fresh({ dirty: true });
+  const opened = json(repaired.get());
+  repaired.apply({ type: 'setText', path: 'header.name', value: 'X' });
+  repaired.discardChanges();
+  assertEqual([json(repaired.get()), repaired.dirty()], [opened, true]);
+});
+
 // ---------------------------------------------------------------------------
 // Templates and the renderer's block updates
 
@@ -684,6 +721,28 @@ test('page: Bold and Italic toggle markers on the selection; a link must be safe
   page.destroy();
 });
 
+test('page: Bold on a clean document, then Undo: clean again, nothing more to undo', () => {
+  const { state, page, field } = setup();
+  const path = 'sections.s2.entries.e3.bullets.b7.text';
+  const original = entry(state.get(), 's2', 'e3').bullets[1].text;
+  selectText(field(path), 4, 9);
+  assert(page.format('bold'), 'bold applied');
+  assertEqual(state.dirty(), true);
+  state.undo();
+  assertEqual(entry(state.get(), 's2', 'e3').bullets[1].text, original);
+  assertEqual([state.dirty(), state.canUndo()], [false, false], 'the commit before the format made no step');
+  page.destroy();
+});
+
+test('page: the Enter that ends an IME composition (keyCode 229) does not split the bullet', () => {
+  const { state, page, field } = setup();
+  const bullet = field('sections.s2.entries.e2.bullets.b4.text');
+  caretAt(bullet, 'end');
+  assertEqual(key(bullet, 'Enter', { keyCode: 229 }), true, 'left to the input method');
+  assertEqual(entry(state.get(), 's2', 'e2').bullets.length, entry(sample, 's2', 'e2').bullets.length);
+  page.destroy();
+});
+
 test('page: tags are chips: Enter adds the next, Backspace on an empty one removes it', () => {
   const { state, page, field } = setup();
   const tools = entry(sample, 's4', 'e8').tags;
@@ -821,6 +880,18 @@ test('router: render(view, params) receives the parameters (main.js hands them t
   assertEqual(seen, [['resume_editor', { documentId: 'abc' }], ['resume_editor', { documentId: 'abc' }], ['history', {}]]);
   seen[0][1].documentId = 'changed'; // a view cannot change what the router keeps
   assertEqual(router.params(), {});
+});
+
+test('router: setParams records what the view shows; refresh hands it back without a new render', () => {
+  const container = document.createElement('div');
+  const sidebar = document.createElement('nav');
+  const seen = [];
+  const router = createRouter({ container, sidebar, render: (view, params) => { seen.push([view, params]); return document.createElement('section'); } });
+  router.go('resume_editor', { documentId: 'first' });
+  router.setParams({ documentId: 'second' });
+  assertEqual(seen.length, 1, 'no render');
+  router.refresh();
+  assertEqual(seen[1], ['resume_editor', { documentId: 'second' }]);
 });
 
 run();

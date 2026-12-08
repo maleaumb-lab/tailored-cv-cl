@@ -582,5 +582,8 @@
   "data.import.warning.topic_full": "{name}: the topic file is full (2 MB), so none of its notes were imported.",
   "data.review.too_many": "{count} notes is more than the {max} that can be added at a time. Remove some, or go back and add the text in two parts.",
   "data.review.removed_inbox": "A note stays in the waiting list only if you remove all of its pieces.",
-  "data.review.removed_add": "A note you remove is not saved."
+  "data.review.removed_add": "A note you remove is not saved.",
+  "editor.missing.text": "This résumé was deleted outside the editor. Your unsaved changes are still here.",
+  "editor.missing.save_new": "Save as a new résumé",
+  "editor.missing.discard": "Discard"
 }

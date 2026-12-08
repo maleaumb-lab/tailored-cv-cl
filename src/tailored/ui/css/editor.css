@@ -363,7 +363,11 @@
 .ed-row[aria-level="2"] > .ed-row-line { padding-left: 22px; min-height: 30px; }
 .ed-row-line:hover { background: var(--hover); }
 .ed-row[aria-selected="true"] > .ed-row-line { background: var(--copper-soft); box-shadow: inset 2px 0 0 var(--copper); }
-.ed-row:focus-visible > .ed-row-line { box-shadow: inset 0 0 0 2px var(--accent); }
+/* :focus for Safari before 15.4 (macOS 11), which has no :focus-visible; where it exists, a
+   row focused by the mouse drops the ring (the :not() rule is ignored where it is unknown). */
+.ed-row:focus > .ed-row-line { box-shadow: inset 0 0 0 2px var(--accent); }
+.ed-row:focus:not(:focus-visible) > .ed-row-line { box-shadow: none; }
+.ed-row[aria-selected="true"]:focus:not(:focus-visible) > .ed-row-line { box-shadow: inset 2px 0 0 var(--copper); }
 .ed-row-label {
   flex: 1;
   overflow: hidden;

@@ -1,0 +1,165 @@
+// The Résumé Editor view against the browser mock: the paths where unsaved work could be lost.
+import { test, assert, assertEqual, run } from './harness.js';
+import { call } from '/js/bridge.js';
+import * as i18n from '/js/i18n.js';
+import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from '/js/editor/resume_editor.js';
+
+await i18n.load('en');
+const view = document.getElementById('view');
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function until(check, what, ms = 6000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const value = check();
+    if (value) return value;
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await sleep(40);
+  }
+}
+
+let profileCount = 0;
+// A fresh profile (the mock seeds it with invented résumés) and the editor open on the most
+// recent one.
+async function openEditor(extra = {}) {
+  leaveResumeEditor();
+  const profile = await call('profile_create', `Tester ${++profileCount}`);
+  await call('profile_open', profile.id);
+  const ctx = { state: { active: profile }, params: {}, ...extra };
+  view.replaceChildren(renderResumeEditor(ctx));
+  await until(() => view.querySelector('.ed-page .doc-sheet'), 'the page');
+  return ctx;
+}
+
+// The document the editor opened: the most recent one.
+async function openDoc() {
+  return (await call('documents_list', 'resume'))[0];
+}
+
+function rerender(ctx) {
+  leaveResumeEditor();
+  view.replaceChildren(renderResumeEditor(ctx));
+}
+
+const field = (path) => view.querySelector(`[data-path="${path}"]`);
+const status = () => view.querySelector('.ed-status').textContent;
+function typeInto(path, text) {
+  const el = field(path);
+  el.focus();
+  el.textContent = text;
+  el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+}
+const button = (scope, label) => Array.from(scope.querySelectorAll('button')).find((b) => b.textContent.trim() === label);
+const dialogButton = (label) => until(() => {
+  const dialog = document.querySelector('.dialog-backdrop .ed-dialog');
+  return dialog && button(dialog, label);
+}, `the dialog's ${label}`);
+const actions = () => Array.from(view.querySelectorAll('.ed-actions .btn'));
+
+test('a document deleted elsewhere while it has unsaved changes is kept, with Save as a new résumé', async () => {
+  const ctx = await openEditor();
+  typeInto('header.title', 'Kept after deletion');
+  assertEqual(status(), i18n.t('editor.status.unsaved'));
+  const doc = await openDoc();
+  const others = (await call('documents_list', 'resume')).length - 1;
+  await call('document_delete', doc.id);
+  rerender(ctx); // back to the editor from another view
+  const notice = await until(() => Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text'))), 'the missing-document notice');
+  assertEqual(field('header.title').textContent, 'Kept after deletion', 'the unsaved page is still there');
+  button(notice, i18n.t('editor.missing.save_new')).click();
+  await until(() => status().startsWith('Saved at'), 'saved');
+  const list = await call('documents_list', 'resume');
+  assertEqual(list.length, others + 1, 'one new résumé');
+  assert(list[0].id !== doc.id && list[0].title === doc.title, 'a new document with the same title');
+  const stored = await call('document_get', list[0].id);
+  assertEqual(stored.content.header.title, 'Kept after deletion');
+  assertEqual(stored.title, doc.title);
+  assertEqual(view.querySelectorAll('.ed-notice').length, 0, 'the notice is gone');
+});
+
+test('the same, with Discard: the changes go and the most recent résumé left opens', async () => {
+  const ctx = await openEditor();
+  typeInto('header.title', 'To be discarded');
+  const doc = await openDoc();
+  await call('document_delete', doc.id);
+  const next = await openDoc();
+  rerender(ctx);
+  const notice = await until(() => Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text'))), 'the notice');
+  button(notice, i18n.t('editor.missing.discard')).click();
+  await until(() => view.querySelector('.ed-doc-title') && view.querySelector('.ed-doc-title').textContent === next.title, 'the next résumé open');
+  assertEqual(status().startsWith(i18n.t('editor.status.unsaved')), false, 'nothing unsaved');
+  assertEqual(view.querySelectorAll('.ed-notice').length, 0);
+  // Without unsaved changes, a deleted document simply gives way to the next one.
+  const gone = await openDoc();
+  await call('document_delete', gone.id);
+  rerender(ctx);
+  await until(() => view.querySelector('.ed-doc-title') && view.querySelector('.ed-doc-title').textContent !== gone.title, 'another résumé');
+  assertEqual(view.querySelectorAll('.ed-notice').length, 0, 'no question when nothing was unsaved');
+});
+
+test('restore a version, Discard the unsaved edits, then Undo: the saved page, clean', async () => {
+  await openEditor();
+  const original = field('header.title').textContent;
+  actions()[1].click(); // Save: version 1 is the original
+  await until(() => status().startsWith('Saved at'), 'saved');
+  typeInto('header.title', 'Unsaved edit');
+  actions()[0].click(); // History
+  const restore = await until(() => { const b = button(view, i18n.t('editor.history.restore')); return b && !b.disabled && b; }, 'Restore enabled');
+  restore.click();
+  (await dialogButton(i18n.t('editor.unsaved.discard'))).click();
+  await until(() => field('header.title') && !view.querySelector('.ed-history'), 'back to editing');
+  assertEqual(field('header.title').textContent, original, 'the restored version');
+  button(view, i18n.t('editor.undo')).click();
+  await sleep(50);
+  assertEqual(field('header.title').textContent, original, 'Undo goes back to the saved document, not the discarded edit');
+  assertEqual(status().startsWith(i18n.t('editor.status.unsaved')), false, 'and it is clean');
+  assert(button(view, i18n.t('editor.undo')).disabled, 'nothing more to undo');
+  assertEqual(view.querySelectorAll('.ed-notice').length, 0, 'the "restored" notice went with the Undo');
+});
+
+test('"Save" while a save is still running saves the newest changes too', async () => {
+  await openEditor();
+  typeInto('header.title', 'First');
+  actions()[1].click(); // a save starts (snapshot "First")
+  typeInto('header.title', 'First and second');
+  const leaving = confirmLeaveEditor();
+  (await dialogButton(i18n.t('editor.unsaved.save'))).click();
+  assertEqual(await leaving, true);
+  const stored = await call('document_get', (await openDoc()).id);
+  assertEqual(stored.content.header.title, 'First and second');
+});
+
+test('quitting asks once, however many times the window is asked to close', async () => {
+  await openEditor();
+  typeInto('header.title', 'Unsaved');
+  assertEqual(window.__tailoredConfirmQuit(), true, 'the page takes the question at once');
+  assertEqual(window.__tailoredConfirmQuit(), true);
+  await until(() => document.querySelector('.ed-dialog'), 'the question');
+  await sleep(100);
+  assertEqual(document.querySelectorAll('.dialog-backdrop').length, 1, 'one question');
+  (await dialogButton(i18n.t('editor.unsaved.cancel'))).click();
+  await until(() => !document.querySelector('.ed-dialog'), 'closed');
+  await sleep(50); // a later close
+  assertEqual(window.__tailoredConfirmQuit(), true);
+  (await dialogButton(i18n.t('editor.unsaved.cancel'))).click(); // asked again after a Cancel
+});
+
+test('opening another résumé from the list updates the router parameters', async () => {
+  const seen = [];
+  const ctx = await openEditor({ setParams: (params) => seen.push(params) });
+  const doc = await openDoc();
+  const copy = await call('document_duplicate', doc.id, 'Second résumé');
+  rerender(ctx);
+  await until(() => view.querySelector('.ed-docs-btn'), 'the editor');
+  view.querySelector('.ed-docs-btn').click();
+  const row = await until(() => Array.from(document.querySelectorAll('.ed-doc-open')).find((b) => b.textContent.includes('Second résumé')), 'the second résumé in the list');
+  row.click();
+  await until(() => view.querySelector('.ed-doc-title') && view.querySelector('.ed-doc-title').textContent === 'Second résumé', 'the second résumé open');
+  assertEqual(seen[seen.length - 1], { documentId: copy.id });
+  ctx.params = seen[seen.length - 1]; // what router.refresh() would hand back
+  rerender(ctx);
+  await until(() => view.querySelector('.ed-doc-title'), 'open again');
+  assertEqual(view.querySelector('.ed-doc-title').textContent, 'Second résumé', 'a refresh keeps the document');
+});
+
+run();

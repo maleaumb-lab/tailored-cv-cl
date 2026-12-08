@@ -111,14 +111,21 @@ class FakeEvent:
 
 
 class FakeWindow:
-    def __init__(self):
+    """answer: what the page's evaluate_js gives (True: it shows its question), or an
+    exception to raise (the page is broken)."""
+
+    def __init__(self, answer=True):
         self.events = type("Events", (), {})()
         self.events.closing = FakeEvent()
         self.scripts = []
         self.destroyed = 0
+        self.answer = answer
 
     def evaluate_js(self, script):
         self.scripts.append(script)
+        if isinstance(self.answer, Exception):
+            raise self.answer
+        return self.answer
 
     def destroy(self):
         self.destroyed += 1
@@ -166,11 +173,76 @@ def test_the_page_is_asked_off_the_main_thread_by_default(api, monkeypatch):
 
     monkeypatch.setattr(app.threading, "Thread", FakeThread)
     window = FakeWindow()
-    app.guard_closing(window, api)
+    app.guard_closing(window, api, start_timer=lambda seconds, fn: None)
     ok(api.editor_set_unsaved(True))
     assert window.events.closing.set() is True
     assert len(started) == 1 and started[0][1] is True
     assert window.scripts == []  # not called from inside the closing handler
+
+
+class Clock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def guarded(api, window, clock, run=lambda fn: fn()):
+    timers = []
+    guard = app.guard_closing(window, api, run=run, clock=clock,
+                              start_timer=lambda seconds, fn: timers.append((seconds, fn)))
+    ok(api.editor_set_unsaved(True))
+    return guard, timers
+
+
+def test_a_page_that_takes_the_question_is_asked_again_at_the_next_close(api):
+    clock = Clock()
+    window = FakeWindow(answer=True)
+    guard, timers = guarded(api, window, clock)
+    assert window.events.closing.set() is True  # cancelled: the page asks
+    assert [seconds for seconds, _ in timers] == [app.ASK_TIMEOUT] and app.ASK_TIMEOUT == 5.0
+    clock.now += 30  # the user thinks it over, then Cancel; much later, another close
+    timers[0][1]()  # the old timer finds the question answered: nothing happens
+    assert window.destroyed == 0
+    assert window.events.closing.set() is True
+    assert len(window.scripts) == 2  # asked again (the page ignores a question already shown)
+
+
+def test_a_hung_page_lets_the_close_through_after_5_seconds(api):
+    clock = Clock()
+    window = FakeWindow()
+    guard, timers = guarded(api, window, clock, run=lambda fn: None)  # never answers
+    assert window.events.closing.set() is True
+    clock.now += 3
+    assert window.events.closing.set() is True  # still waiting; not asked twice
+    clock.now += 2.5
+    assert window.events.closing.set() is False  # a second close after 5 s goes through
+    assert window.destroyed == 0
+
+
+def test_the_timer_closes_a_window_whose_page_never_answered(api):
+    clock = Clock()
+    window = FakeWindow()
+    guard, timers = guarded(api, window, clock, run=lambda fn: None)
+    assert window.events.closing.set() is True
+    clock.now += 4.9
+    timers[0][1]()
+    assert window.destroyed == 0  # too early
+    clock.now += 0.2
+    timers[0][1]()
+    assert window.destroyed == 1
+    assert window.events.closing.set() is False  # and any later close goes through
+
+
+@pytest.mark.parametrize("answer", [RuntimeError("page gone"), None, False])
+def test_a_page_that_cannot_ask_lets_the_window_close(api, answer):
+    clock = Clock()
+    window = FakeWindow(answer=answer)
+    guard, timers = guarded(api, window, clock)
+    window.events.closing.set()
+    assert window.destroyed == 1  # an error or no question in the page: close
+    assert window.events.closing.set() is False
 
 
 # ---------- the browser mock and the JS copies of content.py ----------

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Optional, Tuple
 
 from . import db, settings
 from .api import LANGUAGES, Api, system_language
+
+log = logging.getLogger(__name__)
 
 # Resolved from this file, never from the current folder (Finder starts apps in /).
 UI_INDEX = Path(__file__).resolve().parent / "ui" / "index.html"
@@ -68,16 +72,82 @@ def window_background(splash: bool, theme: object) -> str:
     return BACKGROUND.get(theme, BACKGROUND["light"]) if isinstance(theme, str) else BACKGROUND["light"]
 
 
-# Run in the page when the window is asked to close while the editor holds unsaved changes:
-# it asks Save / Discard / Cancel and calls Api.app_quit for the first two.
-CONFIRM_QUIT_SCRIPT = "window.__tailoredConfirmQuit && window.__tailoredConfirmQuit()"
+# Run in the page when the window is asked to close while the editor holds unsaved changes.
+# The page answers true at once (it is alive and shows Save / Discard / Cancel) and calls
+# Api.app_quit for Save and Discard. Anything else (an error, no answer) lets the close through.
+CONFIRM_QUIT_SCRIPT = "!!(window.__tailoredConfirmQuit && window.__tailoredConfirmQuit())"
+# How long the page has to take the question before the close goes through anyway.
+ASK_TIMEOUT = 5.0
 
 
 def _in_background(fn: Callable[[], Any]) -> None:
     threading.Thread(target=fn, daemon=True).start()
 
 
-def guard_closing(window: Any, api: Api, run: Callable[[Callable[[], Any]], None] = _in_background) -> None:
+def _start_timer(seconds: float, fn: Callable[[], Any]) -> None:
+    timer = threading.Timer(seconds, fn)
+    timer.daemon = True
+    timer.start()
+
+
+class QuitGuard:
+    """Whether the window may close now (see guard_closing). A hung or broken page never
+    keeps the app open: after ASK_TIMEOUT without an answer, the close goes through."""
+
+    def __init__(self, window: Any, api: Api, run: Callable, clock: Callable[[], float], start_timer: Callable) -> None:
+        self._window = window
+        self._api = api
+        self._run = run
+        self._clock = clock
+        self._start_timer = start_timer
+        self._asked_at: Optional[float] = None  # waiting for the page to take the question
+        self._forced = False
+
+    def on_closing(self) -> bool:
+        if self._forced or self._api._close_allowed():
+            return True
+        if self._asked_at is not None:
+            # A second close while the page has not answered: through once the time is up.
+            if self._clock() - self._asked_at >= ASK_TIMEOUT:
+                self._forced = True
+                return True
+            return False
+        self._asked_at = self._clock()
+        self._run(self._ask)
+        self._start_timer(ASK_TIMEOUT, self.check_timeout)
+        return False
+
+    def _ask(self) -> None:
+        try:
+            taken = self._window.evaluate_js(CONFIRM_QUIT_SCRIPT)
+        except Exception as exc:
+            log.warning("the page could not ask about unsaved changes (%s): closing", exc)
+            self._give_up()
+            return
+        if taken is True:
+            self._asked_at = None  # the page asks; its answer comes through Api.app_quit
+        else:
+            self._give_up()
+
+    def check_timeout(self) -> None:
+        asked_at = self._asked_at
+        if asked_at is not None and self._clock() - asked_at >= ASK_TIMEOUT:
+            log.warning("the page did not answer the quit question in %.0f s: closing", ASK_TIMEOUT)
+            self._give_up()
+
+    def _give_up(self) -> None:
+        self._forced = True
+        self._asked_at = None
+        self._window.destroy()
+
+
+def guard_closing(
+    window: Any,
+    api: Api,
+    run: Callable[[Callable[[], Any]], None] = _in_background,
+    clock: Callable[[], float] = time.monotonic,
+    start_timer: Callable[[float, Callable[[], Any]], None] = _start_timer,
+) -> QuitGuard:
     """Closing the window (or Command+Q) with unsaved editor changes asks the page first.
 
     pywebview runs the closing handlers on the main thread and waits for them, so the page
@@ -85,14 +155,9 @@ def guard_closing(window: Any, api: Api, run: Callable[[Callable[[], Any]], None
     tells Api whether it holds unsaved changes as they come and go; the handler reads that
     flag, cancels the close, and asks the page from another thread once it has returned.
     """
-
-    def on_closing() -> bool:
-        if api._close_allowed():
-            return True
-        run(lambda: window.evaluate_js(CONFIRM_QUIT_SCRIPT))
-        return False
-
-    window.events.closing += on_closing
+    guard = QuitGuard(window, api, run, clock, start_timer)
+    window.events.closing += guard.on_closing
+    return guard
 
 
 def main() -> None:

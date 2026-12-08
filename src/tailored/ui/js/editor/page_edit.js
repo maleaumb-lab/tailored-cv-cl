@@ -308,7 +308,9 @@ export function attachEditing(element, ctx) {
 
   function onKeyDown(event) {
     const field = fieldOf(event.target);
-    if (!field || event.isComposing) return;
+    // Safari sends the Enter that ends an input-method composition with isComposing false
+    // but keyCode 229: it belongs to the input method.
+    if (!field || event.isComposing || event.keyCode === 229) return;
     const kind = fieldKind(field);
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key;

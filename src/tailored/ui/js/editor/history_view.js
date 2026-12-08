@@ -46,7 +46,12 @@ export function renderHistory({ documentId, photoUrl, onRestore, onBack }) {
   }
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => fit()) : null;
 
+  // Two clicks whose answers arrive out of order: only the latest click is shown, so the
+  // highlighted row, the preview and the version Restore loads always agree.
+  let seq = 0;
   async function show(version, button) {
+    const token = ++seq;
+    chosen = null;
     for (const b of list.querySelectorAll('button')) b.setAttribute('aria-current', String(b === button));
     restore.disabled = true;
     caption.textContent = '';
@@ -55,10 +60,10 @@ export function renderHistory({ documentId, photoUrl, onRestore, onBack }) {
     try {
       full = await call('document_version_get', documentId, version.id);
     } catch (exc) {
-      if (!destroyed) preview.replaceChildren(h('p', { class: 'field-error', text: errorText(exc) }));
+      if (!destroyed && token === seq) preview.replaceChildren(h('p', { class: 'field-error', text: errorText(exc) }));
       return;
     }
-    if (destroyed) return;
+    if (destroyed || token !== seq) return;
     chosen = full;
     sheet = render.renderDocument(full.content, full.template, { editable: false, showHidden: false, photoUrl });
     preview.replaceChildren(sheet);

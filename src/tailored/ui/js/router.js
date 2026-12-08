@@ -39,6 +39,10 @@ export function createRouter({ container, sidebar, render }) {
     go,
     current: () => current,
     params: () => ({ ...currentParams }),
+    // A view records what it shows now (the editor's open document) without being drawn again.
+    setParams(params) {
+      currentParams = params && typeof params === 'object' ? { ...params } : {};
+    },
     // Re-render the current view in place (after a language change, for example).
     refresh() {
       if (current) go(current, currentParams, { focus: false });

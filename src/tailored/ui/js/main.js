@@ -68,7 +68,7 @@ window.addEventListener('drop', (event) => {
 function renderView(view, params) {
   if (view === 'resume_editor') {
     leaveHome();
-    return renderResumeEditor({ state, params: params || {} });
+    return renderResumeEditor({ state, params: params || {}, setParams: (next) => router.setParams(next) });
   }
   leaveResumeEditor();
   if (view === 'home') return renderHome({ state, setAi, refresh: () => router.refresh() });

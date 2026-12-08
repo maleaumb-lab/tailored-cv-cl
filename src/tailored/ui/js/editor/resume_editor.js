@@ -32,9 +32,11 @@ const SAVED_FLASH_MS = 2600;
 let session = null; // {profileId, doc, list, state, savedAt, saving, error, photoUrl, notices, mode}
 // Layout choices, for the session.
 const ui = { panelHidden: false, toggled: new Set(), zoom: 'fit' };
-let mounted = null; // the view on screen: {root, page, panel, history, cleanup: []}
+let mounted = null; // the view on screen: {root, ctx, cleanup: [], refreshChrome, photoChanged}
 let unsavedSent = false;
 let noticeSeq = 0;
+// Tells the router which document is open, so a refresh (a language change) reopens it.
+let setRouteParams = () => {};
 
 export function hasUnsavedChanges() {
   return Boolean(session && session.state.dirty());
@@ -63,6 +65,15 @@ async function save() {
   const snapshot = s.state.snapshot();
   s.saving = (async () => {
     try {
+      if (s.missing) {
+        // Deleted elsewhere while it had unsaved changes: saved as a new résumé.
+        const created = await call('document_create', 'resume', s.doc.title, snapshot.content.language === 'fr' ? 'fr' : 'en');
+        s.list = [created].concat((s.list || []).filter((d) => d.id !== s.doc.id));
+        s.doc = { ...s.doc, ...created };
+        s.missing = false;
+        s.notices = s.notices.filter((n) => n.kind !== 'missing');
+        setRouteParams({ documentId: created.id });
+      }
       const doc = await call('document_save', s.doc.id, snapshot.content, snapshot.template, null);
       s.state.markSaved(snapshot);
       s.doc = { ...s.doc, ...doc };
@@ -86,13 +97,22 @@ async function save() {
   return s.saving;
 }
 
+// Save until nothing is left unsaved: a save that was already running when "Save" was
+// chosen covered an older snapshot, so the newest changes get their own save.
+async function saveAll() {
+  let ok = await save();
+  if (ok && hasUnsavedChanges()) ok = await save();
+  return ok && !hasUnsavedChanges();
+}
+
 // true when it is fine to go on (nothing unsaved, saved now, or discarded).
 async function guard(reasonKey) {
   if (!hasUnsavedChanges()) return true;
   const choice = await dialogs.askUnsaved(session.doc.title, reasonKey);
-  if (choice === 'save') return save();
+  if (choice === 'save') return saveAll();
   if (choice === 'discard') {
-    session.state.markSaved(); // forgotten on purpose; the caller replaces or drops it
+    // Back to the saved document, with no undo step that could bring the changes back.
+    session.state.discardChanges();
     syncUnsaved();
     return true;
   }
@@ -107,14 +127,28 @@ export async function confirmLeaveEditor() {
   return fine;
 }
 
-// Closing the window or Command+Q with unsaved changes: app.py calls this.
-window.__tailoredConfirmQuit = async () => {
+// Closing the window or Command+Q with unsaved changes: app.py calls this and expects true
+// at once (the page is alive and asks); the answer comes later through Api.app_quit. A
+// question already on screen is not asked twice.
+let quitAsking = false;
+
+async function confirmQuit() {
   if (hasUnsavedChanges()) {
     const choice = await dialogs.askUnsaved(session.doc.title, 'editor.unsaved.quit');
     if (choice === 'cancel') return;
-    if (choice === 'save' && !(await save())) return;
+    if (choice === 'save' && !(await saveAll())) return;
   }
   call('app_quit').catch(() => {});
+}
+
+window.__tailoredConfirmQuit = () => {
+  if (!quitAsking) {
+    quitAsking = true;
+    confirmQuit().catch(() => {}).then(() => {
+      quitAsking = false;
+    });
+  }
+  return true;
 };
 
 // ---------------------------------------------------------------------------
@@ -128,6 +162,7 @@ export function leaveResumeEditor() {
 
 export function renderResumeEditor(ctx) {
   leaveResumeEditor();
+  setRouteParams = typeof ctx.setParams === 'function' ? ctx.setParams : () => {};
   const root = h('section', { class: 'view view-editor' },
     h('h1', { class: 'visually-hidden', tabindex: '-1', text: t('nav.resume_editor') }),
     h('div', { class: 'ed-loading' }, h('span', { class: 'boot-spinner', 'aria-hidden': 'true' })));
@@ -164,6 +199,13 @@ async function start(ctx, root) {
       mount(ctx, root);
       return;
     }
+    if (session.state.dirty()) {
+      // Deleted elsewhere (Your Data, another window) while it holds unsaved changes: the
+      // work stays here until the user saves it as a new résumé or discards it.
+      markMissing(session);
+      mount(ctx, root);
+      return;
+    }
     dropSession();
   }
   if (!list.length) {
@@ -172,6 +214,26 @@ async function start(ctx, root) {
   }
   const id = wanted && list.some((d) => d.id === wanted) ? wanted : list[0].id;
   openDocument(ctx, root, id, list);
+}
+
+function markMissing(s) {
+  s.missing = true;
+  if (s.notices.some((n) => n.kind === 'missing')) return;
+  s.notices.push({
+    id: ++noticeSeq, kind: 'missing', tone: 'error', text: t('editor.missing.text'),
+    actions: [
+      { label: t('editor.missing.save_new'), icon: 'save', run: () => save() },
+      {
+        label: t('editor.missing.discard'),
+        run: () => {
+          const m = mounted;
+          dropSession();
+          setRouteParams({});
+          if (m) start(m.ctx, m.root);
+        },
+      },
+    ],
+  });
 }
 
 function message(root, text, retry) {
@@ -212,6 +274,7 @@ async function openDocument(ctx, root, id, list) {
       : [],
   };
   syncUnsaved();
+  setRouteParams({ documentId: summary.id });
   if (content.header && content.header.photo) loadPhoto(session);
   if (root.isConnected) mount(ctx, root);
 }
@@ -520,7 +583,15 @@ function mount(ctx, root) {
     }));
   }
 
-  cleanup.push(state.subscribe(() => refreshChrome()));
+  cleanup.push(state.subscribe(({ op, cause }) => {
+    // Undoing a restore: the notice about the restored version no longer holds.
+    if (cause === 'undo' && op.type === 'replaceAll' && s.notices.some((n) => n.kind === 'restored')) {
+      s.notices = s.notices.filter((n) => n.kind !== 'restored');
+      refreshChrome(false, true);
+      return;
+    }
+    refreshChrome();
+  }));
 
   // ---- panel and zoom ----
   function applyPanel() {
@@ -682,6 +753,7 @@ function mount(ctx, root) {
         s.list = s.list.filter((x) => x.id !== d.id);
         if (d.id === s.doc.id) {
           dropSession();
+          setRouteParams({});
           start(ctx, root);
           return;
         }
@@ -717,6 +789,7 @@ function mount(ctx, root) {
 
   mounted = {
     root,
+    ctx,
     cleanup,
     refreshChrome,
     photoChanged() {

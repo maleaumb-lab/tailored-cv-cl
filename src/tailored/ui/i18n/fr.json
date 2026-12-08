@@ -582,5 +582,8 @@
   "data.import.warning.topic_full": "{name} : le fichier du thème est plein (2 Mo), aucune de ses notes n'a été importée.",
   "data.review.too_many": "{count} notes, c'est plus que les {max} qu'on peut ajouter à la fois. Retirez-en, ou revenez en arrière pour ajouter le texte en deux fois.",
   "data.review.removed_inbox": "Une note ne reste dans la liste d'attente que si vous retirez tous ses morceaux.",
-  "data.review.removed_add": "Une note retirée n'est pas enregistrée."
+  "data.review.removed_add": "Une note retirée n'est pas enregistrée.",
+  "editor.missing.text": "Ce CV a été supprimé en dehors de l'éditeur. Vos modifications non enregistrées sont toujours là.",
+  "editor.missing.save_new": "Enregistrer comme nouveau CV",
+  "editor.missing.discard": "Ne pas enregistrer"
 }

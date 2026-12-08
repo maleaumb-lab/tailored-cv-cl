@@ -11,6 +11,7 @@
 //   undo(), redo() -> true when a step was undone or redone
 //   canUndo(), canRedo()
 //   markSaved(snapshot = now)
+//   discardChanges() back to the saved snapshot, with no undo or redo steps left
 //   subscribe(fn)  -> unsubscribe; fn({op, cause: 'apply'|'undo'|'redo', changedSectionId})
 // }
 // changedSectionId is the id of the one section that changed, "header" for the name, title,
@@ -155,6 +156,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
   const used = new Set();
   collectIds(initialContent, used);
   let current = { content: initialContent, template: templates.get(initialTemplate).key };
+  const opened = current;
   let saved = options.dirty ? null : current;
   let past = []; // [{before, after, op, changed, time}]
   let future = [];
@@ -242,7 +244,8 @@ export function createEditorState(initialContent, initialTemplate, options = {})
   const OPS = {
     setText(c, op) {
       const [content, changed] = setText(c, op.path, op.value);
-      return { content, changed };
+      // The same value again (a field committed before Bold, a link, a split): no step.
+      return { content: valueAt(c, op.path) === op.value ? c : content, changed };
     },
     setTemplate(c, op) {
       if (!templates.list().some((tpl) => tpl.key === op.key)) refuse('editor.bad_value');
@@ -430,6 +433,15 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     markSaved(snapshot) {
       saved = snapshot || current;
       mergeOpen = false;
+    },
+    // "Discard": back to the last saved document (or, never saved, to how it opened), and
+    // the steps that led away from it are forgotten, so Undo cannot bring them back.
+    discardChanges() {
+      current = saved || opened;
+      past = [];
+      future = [];
+      mergeOpen = false;
+      emit({ type: 'replaceAll', content: current.content, template: current.template }, 'apply', null);
     },
     subscribe(fn) {
       listeners.add(fn);
