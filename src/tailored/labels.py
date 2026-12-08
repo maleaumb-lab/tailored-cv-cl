@@ -12,6 +12,8 @@ cover letter, checked and repaired here (content.py and letter_content.py call i
   nearest place where its text still is (re-anchor), or goes.
 - A label never starts or ends inside a marker (``**``, ``*``, ``[``, ``](url)``): it is
   widened to the marker's edge. It covers at least one visible character.
+- Nor inside a character (a surrogate pair, a letter and its accents, an emoji sequence, a flag:
+  ``splits``), and its text never holds a lone half of a surrogate pair.
 - In one field, labels do not overlap: the earlier one (by position) stays.
 - ``group_id`` is opaque here (the groups are the profile's, label_groups.py).
 
@@ -20,6 +22,7 @@ The same rules are in ui/js/doc/labels.js (tests compare them on hostile texts).
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Any, Dict, List, Optional, Tuple
 
 MAX_LABELS = 300
@@ -279,14 +282,75 @@ def visible_text(text: str) -> str:
     return from_u16("".join(t[i] for i in visible_positions(t))) or ""
 
 
+# ---------------------------------------------------------------------------
+# Characters: a label edge never cuts one (labels.js's splits is the same rule)
+#
+# What the reader sees as one character may be several UTF-16 units: a surrogate pair, a letter
+# and its combining marks (e + U+0301), emoji joined by U+200D, a skin tone, a variation
+# selector or tag characters after an emoji, a flag (two regional indicators).
+
+
+def _high(c: str) -> bool:
+    return "\ud800" <= c <= "\udbff"
+
+
+def _low(c: str) -> bool:
+    return "\udc00" <= c <= "\udfff"
+
+
+def _cp_at(text16: str, p: int) -> int:
+    if _high(text16[p]) and p + 1 < len(text16) and _low(text16[p + 1]):
+        return 0x10000 + ((ord(text16[p]) - 0xD800) << 10) + (ord(text16[p + 1]) - 0xDC00)
+    return ord(text16[p])
+
+
+def _cp_before(text16: str, p: int) -> int:
+    if _low(text16[p - 1]) and p >= 2 and _high(text16[p - 2]):
+        return _cp_at(text16, p - 2)
+    return ord(text16[p - 1])
+
+
+def _extends(cp: int) -> bool:
+    if cp == 0x200D or 0x1F3FB <= cp <= 0x1F3FF or 0xE0020 <= cp <= 0xE007F:
+        return True
+    return unicodedata.category(chr(cp)).startswith("M")  # a lone surrogate is "Cs"
+
+
+def _regional(cp: int) -> bool:
+    return 0x1F1E6 <= cp <= 0x1F1FF
+
+
+def splits(text16: str, p: int) -> bool:
+    """Whether offset ``p`` of ``text16`` (a ``u16`` text) falls inside one character."""
+    if not 0 < p < len(text16):
+        return False
+    if _high(text16[p - 1]) and _low(text16[p]):
+        return True
+    nxt = _cp_at(text16, p)
+    if _extends(nxt):
+        return True
+    prev = _cp_before(text16, p)
+    if prev == 0x200D:
+        return True
+    if _regional(nxt) and _regional(prev):
+        # flags pair up from the start of the run: an odd number before p means p is inside one
+        n = 0
+        q = p
+        while q >= 2 and _regional(_cp_before(text16, q)):
+            n += 1
+            q -= 2
+        return n % 2 == 1
+    return False
+
+
 def snap(text16: str, start: int, end: int, shown: Optional[List[int]] = None) -> Optional[Tuple[int, int]]:
-    """(start, end) widened so neither edge is inside a marker, or None when the range shows
-    no character. Offsets in ``text16``."""
+    """(start, end) widened so neither edge is inside a marker or a character, or None when the
+    range shows no character. Offsets in ``text16``."""
     seen = set(visible_positions(text16) if shown is None else shown)
     n = len(text16)
 
     def edge(p: int) -> bool:
-        return p <= 0 or p >= n or (p - 1) in seen or p in seen
+        return p <= 0 or p >= n or (((p - 1) in seen or p in seen) and not splits(text16, p))
 
     while start > 0 and not edge(start):
         start -= 1
@@ -345,6 +409,9 @@ def check(add: Any, value: Any, content: Dict[str, Any], kind: str) -> None:
         if not isinstance(text, str) or not 1 <= len(u16(text)) <= MAX_LABEL_TEXT:
             add(here + ".text", "must be 1 to %d characters" % MAX_LABEL_TEXT)
             continue
+        if from_u16(u16(text)) is None:
+            add(here + ".text", "must not hold half of a character (a lone surrogate)")
+            continue
         start, end = label["start"], label["end"]
         field16 = u16(texts[path])
         if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(field16):
@@ -357,7 +424,7 @@ def check(add: Any, value: Any, content: Dict[str, Any], kind: str) -> None:
         if shown is None:
             shown = shown_cache[path] = shown_positions(path, field16)
         if snap(field16, start, end, shown) != (start, end):
-            add(here, "must not start or end inside a formatting marker, and must cover shown text")
+            add(here, "must not start or end inside a formatting marker or a character, and must cover shown text")
             continue
         spans.setdefault(path, []).append((start, end, i))
     for path, items in spans.items():

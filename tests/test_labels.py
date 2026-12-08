@@ -338,3 +338,71 @@ def test_the_demo_labels_of_the_samples_are_valid():
         letter = json.loads((LETTER_PATH.parent / ("sample_letter_%s.json" % lang)).read_text(encoding="utf-8"))
         labelled = demo_labelled(letter, demo["letter_%s" % lang])
         assert letter_content.validate(labelled) == [] and len(labelled["labels"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# A label edge never cuts a character (fix round 2). The same cases are in
+# tests/js/labels_tests.js: offset p of each text falls inside a character exactly at these.
+
+CHARACTER_CASES = [
+    ("a\U0001F600b", [2]),  # a surrogate pair
+    ("éx", [1]),  # a combining accent
+    ("\U0001F469‍\U0001F4BB", [1, 2, 3, 4]),  # emoji joined by U+200D
+    ("\U0001F1EB\U0001F1F7\U0001F1EB\U0001F1F7", [1, 2, 3, 5, 6, 7]),  # two flags
+    ("x‍y", [1, 2]),
+    ("\U0001F44D\U0001F3FD", [1, 2, 3]),  # a skin tone
+    ("a\ud83d b", []),  # a lone half: no character to keep whole
+    ("1️⃣", [1, 2]),  # a keycap
+]
+
+
+@pytest.mark.parametrize("text, inside", CHARACTER_CASES)
+def test_an_offset_inside_a_character_is_found_as_in_labels_js(text, inside):
+    t16 = labels.u16(text)
+    assert [p for p in range(len(t16) + 1) if labels.splits(t16, p)] == inside
+
+
+def test_snap_moves_an_edge_inside_a_character_outward():
+    t16 = labels.u16("Dev \U0001F469‍\U0001F4BB lead")
+    assert labels.snap(t16, 5, 7, list(range(len(t16)))) == (4, 9)
+    t16 = labels.u16("café bar")
+    assert labels.snap(t16, 0, 4, list(range(len(t16)))) == (0, 5)
+    t16 = labels.u16("Made in \U0001F1EB\U0001F1F7\U0001F1EB\U0001F1F7")
+    assert labels.snap(t16, 10, 14, list(range(len(t16)))) == (8, 16)
+
+
+def test_a_label_cutting_a_surrogate_pair_is_invalid_then_repaired():
+    # the reproduced case: "😀 y" replaced by "🙂" left a label "spirit \ud83d"
+    doc = sample()
+    bullet(doc)["text"] = "Team spirit \U0001F642es"
+    doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 5, "end": 13, "text": "spirit \ud83d"}]
+    errors = content.validate(doc)
+    assert any("half of a character" in e for e in errors), errors
+    fixed, _ = content.repair(doc)
+    assert content.validate(fixed) == []
+    assert fixed["labels"][0]["text"] == "spirit \U0001F642"
+    assert [fixed["labels"][0]["start"], fixed["labels"][0]["end"]] == [5, 14]
+
+
+def test_offsets_that_split_a_pair_are_invalid_even_with_matching_text():
+    doc = sample()
+    bullet(doc)["text"] = "Go \U0001F680 now"
+    doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 3, "end": 5, "text": "\U0001F680"}]
+    assert content.validate(doc) == []
+    doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 0, "end": 4, "text": "Go \ud83d"}]
+    assert content.validate(doc)
+    fixed, _ = content.repair(doc)
+    assert fixed["labels"][0]["text"] == "Go \U0001F680" and content.validate(fixed) == []
+    # an edge inside the pair with a well-formed text is refused too (snap moves it outward)
+    bullet(doc)["text"] = "Go \U0001F680\U0001F680 now"
+    doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 4, "end": 6, "text": "\ude80\ud83d"}]
+    assert content.validate(doc)
+
+
+def test_a_combining_accent_stays_with_its_letter():
+    doc = sample()
+    bullet(doc)["text"] = "café bar"
+    doc["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 0, "end": 4, "text": "cafe"}]
+    assert content.validate(doc)
+    fixed, _ = content.repair(doc)
+    assert fixed["labels"][0]["text"] == "café"

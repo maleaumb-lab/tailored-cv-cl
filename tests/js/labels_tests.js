@@ -346,19 +346,26 @@ test('pending suggestions after an edit: each at its own copy of the words, neve
 });
 
 test('typing stars next to labels never makes them overlap or draws a word twice', () => {
-  for (const base of ['ab', '**ab', 'a*b', '*a b*', 'x a b y']) {
+  // each shown character labelled, then each two side by side ("a*" and "*b" in "a**b": a bold
+  // typed after them hides the stars, both widen to the marker's edge and would overlap)
+  for (const base of ['ab', '**ab', 'a*b', 'a**b', '*a b*', 'x a b y', 'a **b c']) {
     for (const insert of ['*', '**', '***']) {
       for (let at = 0; at <= base.length; at += 1) {
-        const content = copy(sample);
-        content.sections[1].entries[0].bullets[0].text = base;
-        const marks = [];
-        const shown = rules.shownPositions(B1, base);
-        for (const i of shown) marks.push({ id: `m${i}`, group_id: 'g', path: B1, start: i, end: i + 1, text: base[i] });
-        const state = stateWith(marks, content);
-        const now = base.slice(0, at) + insert + base.slice(at);
-        const labels = typed(state, B1, now);
-        assertHold(state.get(), `${base} + ${insert} at ${at}`);
-        assertEqual(drawnText(B1, now, labels.map((l) => ({ ...l, color: 'blue', group: 'g' }))), now, `${base} + ${insert} at ${at}`);
+        for (const width of [1, 2]) {
+          const content = copy(sample);
+          content.sections[1].entries[0].bullets[0].text = base;
+          const marks = [];
+          const shown = rules.shownPositions(B1, base);
+          for (let k = 0; k + width <= shown.length; k += width) {
+            const [i, j] = [shown[k], shown[k + width - 1] + 1];
+            marks.push({ id: `m${i}`, group_id: 'g', path: B1, start: i, end: j, text: base.slice(i, j) });
+          }
+          const state = stateWith(marks, content);
+          const now = base.slice(0, at) + insert + base.slice(at);
+          const labels = typed(state, B1, now);
+          assertHold(state.get(), `${base} + ${insert} at ${at}`);
+          assertEqual(drawnText(B1, now, labels.map((l) => ({ ...l, color: 'blue', group: 'g' }))), now, `${base} + ${insert} at ${at}`);
+        }
       }
     }
   }
@@ -382,71 +389,249 @@ test('nodes() draws each character once, whatever the marks', () => {
   }
 });
 
+// Random edits against the same document without labels. The bullets start with the same word
+// labelled several times ("Python" three times in one field), and the steps type, delete over a
+// selection, split, merge, undo, redo, add a label and "Label every occurrence", with emoji,
+// flags, ZWJ sequences and accents. After each step: the texts are the reference's, labels hold
+// whole characters, nothing is drawn twice, and a label never jumps: after an edit it still
+// covers some of its own characters (or characters typed inside it).
 test('random edits on labelled bullets: the text is the one without labels; labels hold', () => {
-  const words = ['export', 'revenue', ' ', '*', '**', 'x', 'Led', 'team', '[a](https://x.y)'];
-  for (const seed of [1, 2, 3, 4, 5, 6]) {
+  const words = ['Python', 'Led', ' ', '*', '**', 'x', '😀', '🙂', 'é', '́', '👩‍💻', '🇫🇷', '[a](https://x.y)'];
+  const start = (content) => {
+    const bullets = content.sections[1].entries[0].bullets;
+    bullets[0].text = 'Python and Python scripts in Python';
+    bullets[1].text = 'Led 😀 team, Led café 🇫🇷 sales';
+    return content;
+  };
+  const runs = [];
+  for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
     const next = random(seed);
     const pick = (list) => list[Math.floor(next() * list.length)];
-    const content = copy(sample);
-    const plain = createEditorState(copy(sample), 'classic', { now: (() => { let t = 0; return () => (t += 5000); })() });
-    const state = stateWith([label(content, B1, 'export revenue', 'g', 'a'), label(content, B2, 'Led a team', 'g', 'b')], content);
+    const content = start(copy(sample));
+    const plain = createEditorState(start(copy(sample)), 'classic', { now: (() => { let t = 0; return () => (t += 5000); })() });
+    const b1 = rules.valueAt(content, B1);
+    const b2 = rules.valueAt(content, B2);
+    const own = (path, text, w, from = 0, id = `${w}${from}`) => ({ id: id.replace(/[^\w]/g, '_'), group_id: 'g', path, start: text.indexOf(w, from), end: text.indexOf(w, from) + w.length, text: w });
+    const state = stateWith([
+      own(B1, b1, 'Python', 0, 'p1'), own(B1, b1, 'Python', 1, 'p2'), own(B1, b1, 'Python', 12, 'p3'),
+      own(B2, b2, 'Led', 0, 'l1'), own(B2, b2, 'Led', 1, 'l2'), own(B2, b2, '😀', 0, 'e1'), own(B2, b2, 'café', 0, 'c1'),
+    ], content);
     const bulletsOf = (s) => s.get().sections[1].entries[0].bullets;
-    for (let step = 0; step < 120; step += 1) {
+    let steps = 0;
+    for (let step = 0; step < 150; step += 1) {
+      const where = `seed ${seed} step ${step}`;
       const both = (fn) => {
         const r1 = fn(plain);
         const r2 = fn(state);
-        assertEqual(Boolean(r1), Boolean(r2), `seed ${seed} step ${step}: same outcome`);
+        assertEqual(Boolean(r1), Boolean(r2), `${where}: same outcome`);
       };
       const i = Math.floor(next() * bulletsOf(plain).length);
       const pathIn = (s) => `sections.s2.entries.e2.bullets.${bulletsOf(s)[i].id}.text`;
       const text = bulletsOf(plain)[i].text;
-      const a = Math.floor(next() * (text.length + 1));
-      const b = Math.min(text.length, a + Math.floor(next() * 12));
+      // a caret is never inside a surrogate pair (the page counts whole code points)
+      const whole = (p) => (p > 0 && p < text.length && /[\udc00-\udfff]/.test(text[p]) && /[\ud800-\udbff]/.test(text[p - 1]) ? p - 1 : p);
+      const a = whole(Math.floor(next() * (text.length + 1)));
+      const b = Math.max(a, whole(Math.min(text.length, a + Math.floor(next() * 12))));
       const kind = next();
-      if (kind < 0.35) {
+      // a typed edit: [a, b) of field `path` replaced by `word`; each label must still cover
+      // some of its own characters, or characters typed inside it
+      let edit = null;
+      const before = new Map((state.get().labels || []).map((l) => [l.id, l]));
+      if (kind < 0.3) {
         const word = pick(words);
+        edit = { at: a, to: a, word };
         both((s) => s.apply({ type: 'setText', path: pathIn(s), value: text.slice(0, a) + word + text.slice(a), source: 'page' }).ok);
-      } else if (kind < 0.55) {
-        both((s) => s.apply({ type: 'setText', path: pathIn(s), value: text.slice(0, a) + text.slice(b), source: 'page' }).ok);
-      } else if (kind < 0.65 && bulletsOf(plain).length < 25) {
+      } else if (kind < 0.42) {
+        const word = next() < 0.5 ? '' : pick(words);
+        edit = { at: a, to: b, word };
+        both((s) => s.apply({ type: 'setText', path: pathIn(s), value: text.slice(0, a) + word + text.slice(b), source: 'page' }).ok);
+      } else if (kind < 0.52 && bulletsOf(plain).length < 25) {
         both((s) => s.apply({ type: 'splitBullet', sectionId: 's2', entryId: 'e2', id: bulletsOf(s)[i].id, before: text.slice(0, a), after: text.slice(a) }).ok);
-      } else if (kind < 0.72 && i + 1 < bulletsOf(plain).length) {
+      } else if (kind < 0.6 && i + 1 < bulletsOf(plain).length) {
         // merge: Backspace at the start of the next bullet joins it to this one
         const second = bulletsOf(plain)[i + 1].text;
+        edit = { at: text.length, to: text.length, word: second };
         both((s) => s.apply({ type: 'setText', path: pathIn(s), value: text + second, noMerge: true }).ok);
         both((s) => s.apply({ type: 'removeBullet', sectionId: 's2', entryId: 'e2', id: bulletsOf(s)[i + 1].id }).ok);
-      } else if (kind < 0.82) {
+      } else if (kind < 0.7) {
         both((s) => s.undo());
-      } else if (kind < 0.9) {
+      } else if (kind < 0.78) {
         both((s) => s.redo());
+      } else if (kind < 0.88) {
+        // "Label every occurrence" of a label's words (the reference takes a step that changes
+        // no text, so both have the same undo steps)
+        const list = state.get().labels || [];
+        if (list.length) {
+          const l = pick(list);
+          const items = rules.occurrences(state.get(), l.text)
+            .filter((s) => !list.some((x) => x.path === s.path && x.start < s.end && s.start < x.end))
+            .map((s) => ({ ...s, groupId: 'g' }));
+          const res = state.apply({ type: 'addLabels', items });
+          if (res.ok && res.ids.length) plain.apply({ type: 'toggleSection', id: 's6' });
+        }
       } else if (b > a) {
-        // a new label on the labelled side only (no text changes); the reference takes a step
-        // that changes no text either, so both have the same undo steps
         const had = (state.get().labels || []).length;
         state.apply({ type: 'addLabel', path: pathIn(state), start: a, end: b, groupId: 'g' });
         if ((state.get().labels || []).length !== had) plain.apply({ type: 'toggleSection', id: 's6' });
       }
-      const where = `seed ${seed} step ${step}`;
+      steps += 1;
       assertEqual(Array.from(rules.fieldTexts(state.get()).values()), Array.from(rules.fieldTexts(plain.get()).values()), where);
-      assertHold(state.get(), where);
+      assertWhole(state.get(), where);
+      if (edit) {
+        const path = pathIn(state);
+        const d = edit.word.length - (edit.to - edit.at);
+        for (const l of state.get().labels || []) {
+          const old = before.get(l.id);
+          if (!old || old.path !== path) continue;
+          // the old label's characters where they are now, and what was typed
+          const spans = [[old.start, Math.min(old.end, edit.at)], [Math.max(old.start, edit.to) + d, old.end + d], [edit.at, edit.at + edit.word.length]];
+          assert(spans.some(([x, y]) => x < y && l.start < y && x < l.end), `${where}: ${JSON.stringify(old)} jumped to ${JSON.stringify(l)}`);
+        }
+      }
       for (const [path, value] of rules.fieldTexts(state.get())) {
         const marks = (state.get().labels || []).filter((l) => l.path === path).map((l) => ({ ...l, color: 'blue', group: 'g' }));
         if (marks.length) assertEqual(drawnText(path, value, marks), value, `${where}: ${path} drawn`);
       }
     }
+    runs.push(steps);
   }
+  assertEqual(runs.length, 8);
 });
 
 // ---------------------------------------------------------------------------
 // clean, occurrences, drawing
 
-test('clean drops labels of unknown groups and those that no longer hold', () => {
+test('clean drops labels that no longer hold, and moves outward an edge inside a character', () => {
   const content = copy(sample);
-  content.labels = [label(content, B1, 'export revenue', 'g1', 'a'), label(content, B2, 'Led a team', 'gone', 'b'), { ...label(content, B1, 'three years', 'g1', 'c'), text: 'nope' }];
-  const { content: out, dropped } = rules.clean(content, new Set(['g1']));
-  assertEqual([out.labels.map((l) => l.id), dropped], [['a'], 2]);
-  const same = rules.clean(out, new Set(['g1']));
+  content.sections[1].entries[0].bullets[1].text = 'Team spirit 🙂es and café';
+  content.labels = [
+    label(content, B1, 'export revenue', 'g1', 'a'),
+    { ...label(content, B1, 'three years', 'g1', 'c'), text: 'nope' },
+    { id: 'd', group_id: 'g1', path: B2, start: 5, end: 13, text: 'spirit \ud83d' }, // the reproduced case
+    { id: 'e', group_id: 'g1', path: B2, start: 21, end: 25, text: 'cafe' }, // its accent left out
+    { id: 'f', group_id: 'g1', path: B2, start: 0, end: 4, text: 'Te\ud800m' }, // not well formed
+  ];
+  const { content: out, dropped } = rules.clean(content);
+  assertEqual(out.labels.map((l) => [l.id, l.text]), [['a', 'export revenue'], ['d', 'spirit 🙂'], ['e', 'café']]);
+  assertEqual(dropped, 4, 'two dropped, two repaired: all counted');
+  const same = rules.clean(out);
   assert(same.content === out && same.dropped === 0, 'nothing to do: the same object');
+});
+
+// The same cases as labels.py (tests/test_labels.py CHARACTER_CASES).
+test('an offset inside a character is found as in labels.py', () => {
+  const cases = [
+    ['a\u{1F600}b', [2]],
+    ['éx', [1]],
+    ['\u{1F469}‍\u{1F4BB}', [1, 2, 3, 4]],
+    ['\u{1F1EB}\u{1F1F7}\u{1F1EB}\u{1F1F7}', [1, 2, 3, 5, 6, 7]],
+    ['x‍y', [1, 2]],
+    ['\u{1F44D}\u{1F3FD}', [1, 2, 3]],
+    ['a\ud83d b', []],
+    ['1️⃣', [1, 2]],
+  ];
+  for (const [text, inside] of cases) {
+    const found = [];
+    for (let p = 0; p <= text.length; p += 1) if (rules.splits(text, p)) found.push(p);
+    assertEqual(found, inside, JSON.stringify(text));
+  }
+  const shown = (t) => [...Array(t.length).keys()];
+  assertEqual(rules.snap('Dev 👩‍💻 lead', 5, 7, shown('Dev 👩‍💻 lead')), [4, 9], 'a ZWJ sequence stays whole');
+  assertEqual(rules.snap('café bar', 0, 4, shown('café bar')), [0, 5], 'the accent goes with its letter');
+  assertEqual(rules.snap('Made in 🇫🇷🇫🇷', 10, 14, shown('Made in 🇫🇷🇫🇷')), [8, 16], 'flags stay whole');
+});
+
+// Replace `from..to` of the field by `insert`, as typing over a selection does.
+function retype(state, path, from, to, insert) {
+  const text = rules.valueAt(state.get(), path);
+  return typed(state, path, text.slice(0, from) + insert + text.slice(to));
+}
+
+function assertWhole(content, where) {
+  assertHold(content, where);
+  for (const l of content.labels || []) {
+    const text = rules.valueAt(content, l.path);
+    assert(!rules.splits(text, l.start) && !rules.splits(text, l.end), `${where}: ${JSON.stringify(l)} cuts a character`);
+    assert(rules.wellFormed(l.text), `${where}: ${JSON.stringify(l.text)} holds half a character`);
+  }
+}
+
+test('😀 replaced by 🙂 (same first unit) never leaves half a character in a label', () => {
+  const base = 'Team spirit 😀 yes';
+  const e = base.indexOf('😀');
+  const setup = (words) => {
+    const content = copy(sample);
+    content.sections[1].entries[0].bullets[0].text = base;
+    return stateWith([{ id: 'a', group_id: 'g', path: B1, start: base.indexOf(words), end: base.indexOf(words) + words.length, text: words }], content);
+  };
+  // the reproduced case: "😀 y" selected, "🙂" typed
+  let state = setup('spirit 😀');
+  let labels = retype(state, B1, e, e + 4, '🙂');
+  assertWhole(state.get(), 'reproduced');
+  assertEqual(labels.map((l) => l.text), ['spirit ']);
+  // across its end edge: the emoji replaced
+  state = setup('spirit 😀');
+  assertEqual(retype(state, B1, e, e + 2, '🙂').map((l) => l.text), ['spirit 🙂']);
+  // across its start edge
+  state = setup('😀 yes');
+  assertEqual(retype(state, B1, e, e + 2, '🙂').map((l) => l.text), ['🙂 yes']);
+  state = setup('😀 yes');
+  assertEqual(retype(state, B1, e - 3, e + 2, '🙂').map((l) => l.text), [' yes']);
+  // both edges: the label was only the emoji, all its words replaced
+  state = setup('😀');
+  assertEqual(retype(state, B1, e, e + 2, '🙂'), []);
+  assertWhole(state.get(), 'both edges');
+});
+
+test('every edit next to emoji, flags, ZWJ sequences and accents keeps labels whole', () => {
+  const bases = ['Team spirit 😀 yes', 'Dev 👩‍💻 lead', 'Made in 🇫🇷🇫🇷 now', 'café bar', 'ok 👍🏽 1️⃣'];
+  const inserts = ['', '🙂', '😀', '́', '‍', '🇫', '🏽', 'x', '👩‍💻'];
+  for (const base of bases) {
+    const content = copy(sample);
+    content.sections[1].entries[0].bullets[0].text = base;
+    // labelled word by word, then character by character (labels side by side: a flag typed
+    // before two flags pairs them up anew, and the snapped labels would overlap)
+    const byWord = [];
+    let at = 0;
+    base.split(' ').forEach((w, i) => {
+      if (w) byWord.push({ id: `w${i}`, group_id: 'g', path: B1, start: at, end: at + w.length, text: w });
+      at += w.length + 1;
+    });
+    const byCharacter = [];
+    let from = 0;
+    for (let p = 1; p <= base.length; p += 1) {
+      if (rules.splits(base, p)) continue;
+      if (base.slice(from, p) !== ' ') byCharacter.push({ id: `c${from}`, group_id: 'g', path: B1, start: from, end: p, text: base.slice(from, p) });
+      from = p;
+    }
+    for (const labels of [byWord, byCharacter]) {
+      content.labels = labels;
+      assertWhole(content, `${base} as given`);
+      for (let a = 0; a <= base.length; a += 1) {
+        for (let b = a; b <= Math.min(base.length, a + 6); b += 1) {
+          for (const insert of inserts) {
+            const now = base.slice(0, a) + insert + base.slice(b);
+            if (!rules.wellFormed(now)) continue; // the page never makes half a character
+            const state = createEditorState({ ...content }, 'classic');
+            state.apply({ type: 'setText', path: B1, value: now, source: 'page' });
+            assertWhole(state.get(), `${JSON.stringify(base)} [${a},${b}) <- ${JSON.stringify(insert)}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('pending suggestions next to emoji stay whole', () => {
+  const text = 'Team spirit 🙂es';
+  const one = rules.settle({ key: 'p', path: B1, start: 5, end: 13, text: 'spirit \ud83d' }, text, []);
+  assertEqual([one.start, one.end, one.text], [5, 14, 'spirit 🙂']);
+  const two = rules.settle({ key: 'q', path: B1, start: 0, end: 4, text: 'Team' }, `😀${text}`, []);
+  assertEqual([two.start, two.text], [2, 'Team'], 'shifted past the emoji');
+  assertEqual(rules.settle({ key: 'r', path: B1, start: 0, end: 1, text: '\ud83d' }, text, []).text, '🙂', 'half a character is never suggested: the whole one is');
+  const accented = copy(sample);
+  accented.sections[1].entries[0].bullets[0].text = 'café and cafe';
+  assertEqual(rules.occurrences(accented, 'cafe').filter((s) => s.path === B1).map((s) => s.start), [10], 'an accented copy is another word');
 });
 
 test('every occurrence: whole words, case ignored, never inside a marker', () => {
@@ -633,6 +818,7 @@ test('Command+1 labels the selected words with the first group, labels hidden or
   const results = (await call('label_groups_list')).groups[0];
   assertEqual(added.group_id, results.id);
   await until(() => view.querySelector('.ed-tools .lbl-toggle').getAttribute('aria-pressed') === 'true', 'labels shown');
+  assertEqual((await call('label_groups_list')).view.shown, false, 'shown for this session only: the saved choice is unchanged');
   // no selection: the keys are left alone
   window.getSelection().removeAllRanges();
   const free = new KeyboardEvent('keydown', { key: '2', metaKey: true, bubbles: true, cancelable: true });
@@ -640,20 +826,107 @@ test('Command+1 labels the selected words with the first group, labels hidden or
   assert(!free.defaultPrevented, 'not taken without a selection');
 });
 
-test('the save guard: labels of a deleted group are removed as an undoable step, with a notice', async () => {
+test('Command+1 is left alone while a panel control has the focus', async () => {
   await openEditor();
   const state = resumeEditorSession().state;
+  const path = 'sections.s2.entries.e3.bullets.b6.text';
+  const field = view.querySelector(`[data-path="${path}"]`);
+  view.querySelector('#ed-tab-labels').click(); // the Labels tab
+  const input = view.querySelector('.lbl-panel .lbl-switch input');
+  input.focus();
+  // words selected on the page while the focus stays in the panel (as WebKit keeps a page
+  // selection when a control takes the focus; Chrome would move the focus to an editable field,
+  // so the field is not editable while the range is set)
+  const editable = field.getAttribute('contenteditable');
+  field.setAttribute('contenteditable', 'false');
+  const range = document.createRange();
+  range.setStart(document.createTreeWalker(field, NodeFilter.SHOW_TEXT).nextNode(), 0);
+  range.setEnd(range.startContainer, 7);
+  window.getSelection().removeAllRanges();
+  window.getSelection().addRange(range);
+  if (editable === null) field.removeAttribute('contenteditable');
+  else field.setAttribute('contenteditable', editable);
+  assert(document.activeElement === input, 'the panel control has the focus');
+  assertEqual(window.getSelection().toString(), 'Managed', 'the words are selected on the page');
+  const before = state.get().labels.length;
+  const key = new KeyboardEvent('keydown', { key: '1', metaKey: true, bubbles: true, cancelable: true });
+  input.dispatchEvent(key);
+  assert(!key.defaultPrevented, 'not taken from a panel control');
+  assertEqual(state.get().labels.length, before);
+});
+
+test('deleting a group takes its labels for good: Undo never brings them back', async () => {
+  await openEditor();
+  const state = resumeEditorSession().state;
+  const group = (await call('label_groups_list')).groups[0];
+  const n = state.get().labels.filter((l) => l.group_id === group.id).length;
+  assert(n > 0, 'the group labels something');
+  // a step before the delete, so there is something to undo
   const s = at(state.get(), B2, 'three time zones');
-  assert(state.apply({ type: 'addLabel', path: B2, start: s, end: s + 16, groupId: 'deleted-group' }).ok);
-  const count = state.get().labels.length;
+  assert(state.apply({ type: 'addLabel', path: B2, start: s, end: s + 16, groupId: group.id }).ok);
+  view.querySelector(`[data-k="more-${group.id}"]`).click();
+  const del = await until(() => Array.from(document.querySelectorAll('.menu-item.is-danger')).find((b) => b.textContent.includes('Delete')), 'the menu');
+  del.click();
+  const dialog = await until(() => document.querySelector('.dialog'), 'the confirmation');
+  assert(dialog.textContent.includes('This cannot be undone.'), dialog.textContent);
+  Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Delete').click();
+  await until(() => !state.get().labels.some((l) => l.group_id === group.id), 'its labels gone');
+  while (state.undo());
+  assert(!state.get().labels.some((l) => l.group_id === group.id), 'no undo step brings one back');
+  while (state.redo());
+  assert(!state.get().labels.some((l) => l.group_id === group.id), 'nor a redo');
+  assert(state.dirty(), 'the file still holds them: the document is unsaved');
+});
+
+test('the state forgets a group in every step, the saved one included', () => {
+  const content = copy(sample);
+  const state = stateWith([label(content, B1, 'export revenue', 'gone', 'a'), label(content, B2, 'Led a team', 'kept', 'b')], content);
+  state.markSaved();
+  state.apply({ type: 'addLabel', path: B1, start: 0, end: 4, groupId: 'gone' });
+  assert(state.forgetLabelGroup('gone'));
+  assertEqual(state.get().labels.map((l) => l.id), ['b']);
+  assert(state.dirty(), 'unsaved: the file still has them');
+  state.undo();
+  assertEqual(state.get().labels.map((l) => l.id), ['b']);
+  state.discardChanges();
+  assertEqual(state.get().labels.map((l) => l.id), ['b'], 'discard goes back to the saved document, without them');
+  assertEqual(state.forgetLabelGroup('none'), false);
+});
+
+test('the save guard: a label cutting a character is adjusted as an undoable step, with a notice; the file agrees', async () => {
+  await openEditor();
+  const state = resumeEditorSession().state;
+  const value = `${rules.valueAt(state.get(), B2)} Team spirit 😀 yes`;
+  assert(state.apply({ type: 'setText', path: B2, value }).ok);
+  const e = value.indexOf('😀');
+  // a label ending between the two halves of 😀 (as the old rules left it)
+  const broken = { id: 'brk', group_id: state.get().labels[0].group_id, path: B2, start: e - 7, end: e + 1, text: value.slice(e - 7, e + 1) };
+  assert(state.apply({ type: 'setLabels', labels: state.get().labels.concat(broken) }).ok);
   view.querySelector('.ed-actions .btn:nth-of-type(2)').click(); // Save
   await until(() => !state.dirty(), 'saved');
-  assertEqual(state.get().labels.length, count - 1);
-  assert(view.querySelector('.ed-notices').textContent.includes('removed before saving'), view.querySelector('.ed-notices').textContent);
+  const fixed = state.get().labels.find((l) => l.id === 'brk');
+  assertEqual(fixed.text, 'spirit 😀');
+  assert(view.querySelector('.ed-notices').textContent.includes('removed or adjusted before saving'), view.querySelector('.ed-notices').textContent);
   const saved = await call('document_get', (await call('documents_list', 'resume'))[0].id);
-  assertEqual(saved.content.labels.length, count - 1, 'the editor and the file agree');
+  assertEqual(saved.content.labels, state.get().labels, 'the editor and the file agree');
   state.undo();
-  assertEqual(state.get().labels.length, count, 'Undo brings it back');
+  assertEqual(state.get().labels.find((l) => l.id === 'brk').end, e + 1, 'Undo brings back what was there');
+});
+
+test('an AI answer still open when the editor closes is decided (never pending for ever)', async () => {
+  await openEditor();
+  await call('ai_set_mode', 'copy_paste');
+  view.querySelector('.lbl-actions .btn:nth-child(2)').click(); // Suggest labels
+  const proceed = await until(() => Array.from(document.querySelectorAll('.dialog .btn-primary')).find((b) => b.textContent === 'Continue') || document.querySelector('#ai-paste-box'), 'the AI panel');
+  if (proceed.click && proceed.tagName === 'BUTTON') proceed.click();
+  const box = await until(() => document.querySelector('#ai-paste-box'), 'the paste box');
+  box.value = window.tailoredMockLabelAnswer();
+  box.dispatchEvent(new Event('input', { bubbles: true }));
+  Array.from(document.querySelectorAll('.dialog button')).find((b) => b.textContent === 'Check answer').click();
+  await until(() => view.querySelector('.lbl-pending'), 'the pending list', 8000);
+  assertEqual(window.tailoredMockLabelProposal(), 'pending');
+  leaveResumeEditor();
+  await until(() => window.tailoredMockLabelProposal() === 'rejected', 'decided when the editor closed');
 });
 
 await run();

@@ -6,7 +6,6 @@
 //   tab        {key, label, element} for createPanelTabs
 //   toggle     the tool row's "Show labels" button
 //   load()     reads the profile's groups and view (then drops the labels of deleted groups)
-//   groupIds() -> the profile's group ids (null until loaded), for the save guard
 //   destroy()
 // }
 // With labels hidden the page is drawn exactly as without this module (page.setLabels(null)).
@@ -173,6 +172,13 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     }
   }
 
+  // Labels shown for this editor only: the profile's saved "shown" choice stays as it is.
+  function showForSession() {
+    view = { ...view, shown: true };
+    applyShown();
+    drawPanel();
+  }
+
   // ---------------------------------------------------------------------------
   // Groups
 
@@ -274,8 +280,8 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
         pending = pending.filter((p) => p.group_id !== g.id);
         resolveIfDone();
         if (focus === g.id) focus = null;
-        const ids = labels().filter((l) => l.group_id === g.id).map((l) => l.id);
-        if (ids.length) state.apply({ type: 'removeLabels', ids });
+        // not undoable (the confirmation says so): no step brings back a label of no group
+        state.forgetLabelGroup(g.id);
       } else {
         return;
       }
@@ -472,13 +478,15 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
     // Command+1…8 with words selected on the page: label them with that group at once (the
     // keys are left alone without a selection in a page field that can carry labels).
+    // Only while the page field holding the selection has the focus (never from a <select> or
+    // an input of a panel).
     if (!event.shiftKey && /^[1-8]$/.test(event.key) && !dialogs.isOpen()) {
       const g = groups[Number(event.key) - 1];
       const at = g ? selectionTarget(true) : null;
-      if (!at || (at.start === undefined && !at.label && !at.suggestion)) return;
+      if (!at || document.activeElement !== at.field || (at.start === undefined && !at.label && !at.suggestion)) return;
       event.preventDefault();
       labelWith(g, at);
-      if (!view.shown) setView({ shown: true }); // so the new label is seen
+      if (!view.shown) showForSession(); // so the new label is seen
       return;
     }
     if (!event.shiftKey || event.key.toLowerCase() !== 'l') return;
@@ -703,9 +711,11 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     tab: { key: 'labels', label: t('labels.tab'), element },
     toggle,
     load,
-    // The save guard keeps only labels of these groups (null: not loaded, no check).
-    groupIds: () => (loaded ? new Set(groups.map((g) => g.id)) : null),
     destroy() {
+      // the editor closes or another document opens: an AI answer still open is decided now
+      // (its suggestions are gone with this panel)
+      pending = [];
+      resolveIfDone();
       destroyed = true;
       clearTimeout(panelTimer);
       if (chipFrame) cancelAnimationFrame(chipFrame);

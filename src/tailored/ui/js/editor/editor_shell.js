@@ -156,17 +156,18 @@ export function createDocumentEditor(kind) {
     const s = session;
     if (!s) return false;
     if (s.saving) return s.saving;
-    // Keyword labels: only labels that hold are saved (one whose words went, one of a group
-    // deleted and brought back by Undo). What the guard changes is an undoable step on the
-    // document itself, and a notice says how many went, so the editor and the file agree.
-    const cleaned = labelRules.clean(s.state.get(), s.labelGroupIds ? s.labelGroupIds() : null);
+    // Keyword labels: only labels that hold are saved (one whose words went, one cutting a
+    // character). What the guard changes is an undoable step on the document itself, and a
+    // notice says how many, so the editor and the file agree.
+    const labelsNotice = (n) => {
+      console.warn(`[labels] ${n} label(s) removed or moved before saving`);
+      s.notices = s.notices.filter((x) => x.kind !== 'labels-cleaned');
+      s.notices.push({ id: ++noticeSeq, kind: 'labels-cleaned', tone: 'info', text: t(n === 1 ? 'labels.cleaned_on_save_one' : 'labels.cleaned_on_save', { n }) });
+    };
+    const cleaned = labelRules.clean(s.state.get());
     if (cleaned.content !== s.state.get()) {
       s.state.apply({ type: 'setLabels', labels: cleaned.content.labels || [] });
-      if (cleaned.dropped) {
-        console.warn(`[labels] ${cleaned.dropped} label(s) removed before saving`);
-        s.notices = s.notices.filter((n) => n.kind !== 'labels-cleaned');
-        s.notices.push({ id: ++noticeSeq, kind: 'labels-cleaned', tone: 'info', text: t(cleaned.dropped === 1 ? 'labels.cleaned_on_save_one' : 'labels.cleaned_on_save', { n: cleaned.dropped }) });
-      }
+      labelsNotice(cleaned.dropped);
     }
     const snapshot = s.state.snapshot();
     s.saving = (async () => {
@@ -201,7 +202,20 @@ export function createDocumentEditor(kind) {
           if (undoCreate) await undoCreate();
           throw exc;
         }
-        s.state.markSaved(snapshot);
+        // The file never refuses the text for its labels: those it could not keep were left out
+        // (doc.labels: what it stored), and the editor takes the same list when nothing changed
+        // meanwhile.
+        const { labels: storedLabels, labels_changed: labelsChanged, ...summary } = doc;
+        doc = summary;
+        if (labelsChanged && Array.isArray(storedLabels)) {
+          labelsNotice(labelsChanged);
+          if (s.state.snapshot() === snapshot) {
+            s.state.apply({ type: 'setLabels', labels: storedLabels });
+            s.state.markSaved(s.state.snapshot());
+          }
+        } else {
+          s.state.markSaved(snapshot);
+        }
         s.doc = { ...s.doc, ...doc };
         s.list = (s.list || []).map((d) => (d.id === doc.id ? { ...d, ...doc } : d));
         s.savedAt = new Date();
@@ -555,8 +569,7 @@ export function createDocumentEditor(kind) {
     const typoPanel = createTypographyPanel({ state, page });
     // ---- Keyword labels: a tab, the "Show labels" switch, the marks on the page ----
     const labelsUi = createLabels({ state, page, scroller: stage, showToast, showText, setNotice });
-    cleanup.push(() => labelsUi.destroy(), () => { if (s.labelGroupIds) delete s.labelGroupIds; });
-    s.labelGroupIds = () => labelsUi.groupIds(); // the save guard: labels of known groups only
+    cleanup.push(() => labelsUi.destroy());
     const panelTabs = createPanelTabs({
       box: panelBox,
       panels: [

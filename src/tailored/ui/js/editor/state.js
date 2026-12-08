@@ -12,6 +12,7 @@
 //   canUndo(), canRedo()
 //   markSaved(snapshot = now)
 //   discardChanges() back to the saved snapshot, with no undo or redo steps left
+//   forgetLabelGroup(groupId) a deleted group's labels taken out of the document and its history
 //   subscribe(fn)  -> unsubscribe; fn({op, cause: 'apply'|'undo'|'redo', changedSectionId})
 // }
 // changedSectionId is the id of the one section that changed, "header" for the name, title,
@@ -182,8 +183,9 @@ export function createEditorState(initialContent, initialTemplate, options = {})
   const used = new Set();
   collectIds(initialContent, used);
   let current = { content: initialContent, template: templates.get(initialTemplate).key };
-  const opened = current;
+  let opened = current;
   let saved = options.dirty ? null : current;
+  let savedStale = false; // the saved file still holds labels of a group deleted since
   let past = []; // [{before, after, op, changed, time}]
   let future = [];
   let mergeOpen = false;
@@ -610,7 +612,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     get: () => current.content,
     template: () => current.template,
     snapshot: () => current,
-    dirty: () => !saved || saved.content !== current.content || saved.template !== current.template,
+    dirty: () => savedStale || !saved || saved.content !== current.content || saved.template !== current.template,
     apply,
     undo,
     redo,
@@ -618,7 +620,35 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     canRedo: () => future.length > 0,
     markSaved(snapshot) {
       saved = snapshot || current;
+      savedStale = false;
       mergeOpen = false;
+    },
+    // A label group deleted: its labels leave the document and every undo and redo step (no
+    // step of its own), so Undo never brings back a label of a group that no longer exists.
+    // True when the document had some.
+    forgetLabelGroup(groupId) {
+      const done = new Map();
+      const strip = (snap) => {
+        if (!snap) return snap;
+        if (!done.has(snap)) {
+          const list = snap.content.labels;
+          done.set(snap, Array.isArray(list) && list.some((l) => l.group_id === groupId)
+            ? { ...snap, content: withLabels(snap.content, list.filter((l) => l.group_id !== groupId)) }
+            : snap);
+        }
+        return done.get(snap);
+      };
+      const was = current;
+      current = strip(current);
+      past = past.map((step) => ({ ...step, before: strip(step.before), after: strip(step.after) }));
+      future = future.map((step) => ({ ...step, before: strip(step.before), after: strip(step.after) }));
+      opened = strip(opened);
+      const file = saved;
+      saved = strip(saved);
+      if (saved !== file) savedStale = true; // the file still has them until the next save
+      mergeOpen = false;
+      if (current !== was) emit({ type: 'forgetLabelGroup', groupId }, 'apply', 'labels');
+      return current !== was;
     },
     // "Discard": back to the last saved document (or, never saved, to how it opened), and
     // the steps that led away from it are forgotten, so Undo cannot bring them back.

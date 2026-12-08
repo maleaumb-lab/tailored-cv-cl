@@ -233,6 +233,11 @@ export function installLabelsMock(api, env) {
     }
     return result;
   };
+  // the status of the last suggest_labels proposal (pending, accepted, rejected), for the tests
+  window.tailoredMockLabelProposal = () => {
+    const proposal = Object.values(db.proposals).filter((p) => p.task === 'suggest_labels' && p.profile_id === db.active).slice(-1)[0];
+    return proposal ? proposal.status : null;
+  };
   window.tailoredMockLabelAnswer = () => {
     const proposal = Object.values(db.proposals).filter((p) => p.task === 'suggest_labels' && p.profile_id === db.active).slice(-1)[0];
     return proposal ? `\`\`\`json\n${JSON.stringify(canned(proposal.content), null, 2)}\n\`\`\`` : '';

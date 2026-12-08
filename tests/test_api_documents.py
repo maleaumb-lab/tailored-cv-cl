@@ -220,3 +220,71 @@ def test_the_browser_mock_answers_every_document_method():
     assert len(methods) == 13  # + document_photo, document_export_pdf, document_reveal_export
     for name in methods:
         assert re.search(r"^\s+(async )?%s\(" % name, bridge, re.MULTILINE), name
+
+
+# ---------------------------------------------------------------------------
+# A lone half of a surrogate pair, or a broken label, never makes a save fail
+
+B1 = "sections.s2.entries.e2.bullets.b1.text"
+
+
+def b1(doc):
+    section = next(s for s in doc["sections"] if s["id"] == "s2")
+    entry = next(e for e in section["entries"] if e["id"] == "e2")
+    return next(b for b in entry["bullets"] if b["id"] == "b1")
+
+
+def test_save_drops_lone_surrogates_from_the_text_and_succeeds(api):
+    open_new(api)
+    doc = new_doc(api)
+    new = sample()
+    b1(new)["text"] = "Team spirit \ud83d yes \U0001F642"
+    saved = ok(api.document_save(doc["id"], new, "classic", None))
+    assert "labels_changed" not in saved
+    got = ok(api.document_get(doc["id"]))
+    assert b1(got["content"])["text"] == "Team spirit  yes \U0001F642"
+    assert "repair_notes" not in got
+    assert b1(new)["text"] == "Team spirit \ud83d yes \U0001F642", "the given content is not changed in place"
+
+
+def test_save_with_broken_labels_keeps_the_text_and_says_so(api):
+    open_new(api)
+    doc = new_doc(api)
+    new = sample()
+    b1(new)["text"] = "Team spirit \U0001F642es"
+    new["labels"] = [
+        {"id": "l1", "group_id": "g", "path": B1, "start": 5, "end": 13, "text": "spirit \ud83d"},
+        {"id": "l2", "group_id": "g", "path": B1, "start": 0, "end": 4, "text": "Team"},
+        {"id": "l3", "group_id": "g", "path": B1, "start": 0, "end": 2, "text": "nope"},
+    ]
+    saved = ok(api.document_save(doc["id"], new, "classic", None))
+    assert saved["labels_changed"] == 2
+    got = ok(api.document_get(doc["id"]))
+    assert b1(got["content"])["text"] == "Team spirit \U0001F642es"
+    # the lone half leaves the label text first: the label keeps "spirit ", where it now is
+    assert [(x["id"], x["text"]) for x in got["content"]["labels"]] == [("l1", "spirit "), ("l2", "Team")]
+    assert saved["labels"] == got["content"]["labels"]
+    assert "repair_notes" not in got
+
+
+def test_save_with_a_lone_surrogate_in_a_label_and_its_bullet(api):
+    open_new(api)
+    doc = new_doc(api)
+    new = sample()
+    b1(new)["text"] = "Lead \ud83d now"
+    new["labels"] = [{"id": "l1", "group_id": "g", "path": B1, "start": 0, "end": 6, "text": "Lead \ud83d"}]
+    saved = ok(api.document_save(doc["id"], new, "classic", None))
+    got = ok(api.document_get(doc["id"]))["content"]
+    assert b1(got)["text"] == "Lead  now"
+    assert saved["labels_changed"] == 1 and got["labels"] == saved["labels"]
+    assert all("\ud800" > c or c > "\udfff" for x in got["labels"] for c in x["text"])
+
+
+def test_a_letter_with_a_lone_surrogate_saves_too(api):
+    open_new(api)
+    doc = ok(api.document_create("letter", "My letter", "en"))
+    letter = ok(api.document_get(doc["id"]))["content"]
+    letter["paragraphs"][0]["text"] = "Dear \udc00team"
+    ok(api.document_save(doc["id"], letter, "classic", None))
+    got = ok(api.document_get(doc["id"]))["content"]
+    assert got["paragraphs"][0]["text"] == "Dear team"

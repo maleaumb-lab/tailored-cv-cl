@@ -10,9 +10,10 @@
 // What is here:
 //   COLORS, MAX_LABELS, MAX_TEXT, labelable(path, kind), isRich(path), fieldTexts(content)
 //   shownPositions(path, text), snap(text, start, end, shown) -> [start, end] | null
+//   splits(text, p), wellFormed(text)                (a label edge never cuts a character)
 //   check(content, label) -> null | i18n key        (a new label against the document)
 //   follow(before, after, op, made) -> labels list    (after an edit: labels keep their words)
-//   clean(content, groupIds) -> {content, dropped}    (labels of unknown groups, broken ones)
+//   clean(content) -> {content, dropped}              (labels that no longer hold)
 //   occurrences(content, text) -> [{path, start, end}] (whole words, case ignored)
 //   nodes(el, value, marks) -> DOM nodes of a field with its labels drawn as <span class="lbl">
 
@@ -99,11 +100,56 @@ export function shownPositions(path, text) {
   return out;
 }
 
-// [start, end] widened so neither edge is inside a marker, or null when nothing shown is in it.
+// ---------------------------------------------------------------------------
+// Characters: a label edge never cuts one
+//
+// What the reader sees as one character may be several UTF-16 units: a surrogate pair (😀), a
+// letter and its combining marks (e + U+0301), emoji joined by U+200D (👩‍💻), a skin tone, a
+// variation selector or tag characters after an emoji, a flag (two regional indicators, 🇫🇷).
+// splits(text, p): offset p falls inside one of these. labels.py's _splits is the same rule.
+
+const EXTEND = /^[\p{M}‍\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}]$/u;
+const isHigh = (c) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c) => c >= 0xdc00 && c <= 0xdfff;
+const isRegional = (cp) => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+
+function codePointBefore(text, p) {
+  const c = text.charCodeAt(p - 1);
+  return isLow(c) && p >= 2 && isHigh(text.charCodeAt(p - 2)) ? text.codePointAt(p - 2) : c;
+}
+
+export function splits(text, p) {
+  if (!(p > 0 && p < text.length)) return false;
+  if (isHigh(text.charCodeAt(p - 1)) && isLow(text.charCodeAt(p))) return true;
+  const next = text.codePointAt(p);
+  if (EXTEND.test(String.fromCodePoint(next))) return true;
+  const prev = codePointBefore(text, p);
+  if (prev === 0x200d) return true;
+  if (isRegional(next) && isRegional(prev)) {
+    // flags pair up from the start of the run: an odd number before p means p is inside one
+    let n = 0;
+    for (let q = p; q >= 2 && isRegional(codePointBefore(text, q)); q -= 2) n += 1;
+    return n % 2 === 1;
+  }
+  return false;
+}
+
+// No lone half of a surrogate pair (String.prototype.isWellFormed, not in every WebKit).
+export function wellFormed(text) {
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text.charCodeAt(i);
+    if (isHigh(c) && isLow(text.charCodeAt(i + 1))) i += 1;
+    else if (isHigh(c) || isLow(c)) return false;
+  }
+  return true;
+}
+
+// [start, end] widened so neither edge is inside a marker or a character, or null when nothing
+// shown is in it.
 export function snap(text, start, end, shown) {
   const seen = new Set(shown);
   const n = text.length;
-  const edge = (p) => p <= 0 || p >= n || seen.has(p - 1) || seen.has(p);
+  const edge = (p) => p <= 0 || p >= n || ((seen.has(p - 1) || seen.has(p)) && !splits(text, p));
   let a = start;
   let b = end;
   while (a > 0 && !edge(a)) a -= 1;
@@ -121,6 +167,7 @@ export function check(content, label, ignoreId = null) {
   if (!labelable(label.path, kind)) return 'labels.not_here';
   const text = valueAt(content, label.path);
   if (typeof text !== 'string' || !(label.start >= 0 && label.end <= text.length && label.start < label.end)) return 'labels.nothing';
+  if (splits(text, label.start) || splits(text, label.end) || !wellFormed(text.slice(label.start, label.end))) return 'labels.nothing';
   if (label.end - label.start > MAX_TEXT) return 'labels.too_long';
   const list = content.labels || [];
   if (list.some((l) => l.id !== ignoreId && overlaps(l, label))) return 'labels.overlap';
@@ -134,6 +181,7 @@ function placed(label, text, start, end, path = label.path) {
   const span = snap(text, start, end, shownPositions(path, text));
   if (!span || span[1] - span[0] > MAX_TEXT) return null;
   const words = text.slice(span[0], span[1]);
+  if (!wellFormed(words)) return null; // a lone half of a pair in the field itself
   if (label.path === path && label.start === span[0] && label.end === span[1] && label.text === words) return label;
   return { ...label, path, start: span[0], end: span[1], text: words };
 }
@@ -162,11 +210,15 @@ export function settle(item, text, taken = []) {
 function followText(labels, path, before, after) {
   const old = typeof before === 'string' ? before : '';
   const now = typeof after === 'string' ? after : '';
+  // The edit is old[p, editEnd) -> now[p, now.length - s), both ends on character edges (😀 and
+  // 🙂 share their first unit: a label edge must never land between the two).
   let p = 0;
   const max = Math.min(old.length, now.length);
   while (p < max && old[p] === now[p]) p += 1;
+  while (p > 0 && (splits(old, p) || splits(now, p))) p -= 1;
   let s = 0;
   while (s < max - p && old[old.length - 1 - s] === now[now.length - 1 - s]) s += 1;
+  while (s > 0 && (splits(old, old.length - s) || splits(now, now.length - s))) s -= 1;
   const editEnd = old.length - s;
   const delta = now.length - old.length;
   const out = [];
@@ -263,9 +315,10 @@ function dropOverlaps(list) {
   return gone.size ? list.filter((l) => !gone.has(l)) : list;
 }
 
-// The document with only labels that hold (a known group when groupIds is given, a field, their
-// words, no overlap, at most MAX_LABELS). dropped: how many went.
-export function clean(content, groupIds = null) {
+// The document with only labels that hold (a field, their words, well-formed text, edges on
+// character and marker edges, no overlap, at most MAX_LABELS). dropped: how many labels went or
+// changed (an edge moved outward, moved to another copy of their words); 0 when all held.
+export function clean(content) {
   const labels = content && content.labels;
   if (!Array.isArray(labels)) return { content, dropped: 0 };
   const kind = kindOf(content);
@@ -273,7 +326,6 @@ export function clean(content, groupIds = null) {
   const ids = new Set();
   for (const label of labels) {
     if (!label || typeof label !== 'object' || typeof label.id !== 'string' || ids.has(label.id)) continue;
-    if (groupIds && !groupIds.has(label.group_id)) continue;
     if (!labelable(label.path, kind) || typeof label.text !== 'string' || !Number.isInteger(label.start) || !Number.isInteger(label.end)) continue;
     ids.add(label.id);
     usable.push(label);
@@ -295,9 +347,9 @@ export function clean(content, groupIds = null) {
   }
   const rank = new Map(usable.map((l, i) => [l.id, i]));
   const kept = out.sort((a, b) => rank.get(a.id) - rank.get(b.id)).slice(0, MAX_LABELS);
-  const dropped = labels.length - kept.length;
-  const same = !dropped && kept.every((l, i) => l === labels[i]);
-  return { content: same ? content : { ...content, labels: kept }, dropped };
+  const unchanged = new Set(labels);
+  const dropped = labels.length - kept.filter((l) => unchanged.has(l)).length;
+  return { content: dropped ? { ...content, labels: kept } : content, dropped };
 }
 
 // Every whole-word occurrence of `words` (case ignored) in the labelable fields, snapped, in
@@ -306,7 +358,7 @@ export function occurrences(content, words) {
   const out = [];
   const needle = String(words || '').toLocaleLowerCase();
   if (!needle.trim()) return out;
-  const wordChar = /[\p{L}\p{N}_]/u;
+  const wordChar = /[\p{L}\p{M}\p{N}_]/u;
   for (const [path, text] of fieldTexts(content)) {
     const hay = text.toLocaleLowerCase();
     if (hay.length !== text.length) continue; // a case change that moves offsets: left alone
