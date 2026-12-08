@@ -3,7 +3,7 @@
 import { test, assert, assertEqual, run } from './harness.js';
 import * as logic from '/js/tailor/tailor_logic.js';
 import { resultView } from '/js/tailor/tailor.js';
-import { factsNotice } from '/js/tailor/facts_notice.js';
+import { factLine, factsNotice } from '/js/tailor/facts_notice.js';
 import { jobAdsList, removalText } from '/js/tailor/job_ad_card.js';
 import * as i18n from '/js/i18n.js';
 
@@ -333,6 +333,7 @@ test('a "Both" result shows the letter, its facts to check and the résumé', ()
   assert(facts[0].includes(t('tailor.check.kind.from_ad')) && facts[0].includes(t('tailor.where.paragraph', { n: 2 })), facts[0]);
   assert(facts[1].includes(t('tailor.check.kind.other_letter')), facts[1]);
   assert(facts[2].includes('Mr Invented Manager') && facts[2].includes(t('tailor.check.kind.recipient')), facts[2]);
+  assertEqual(facts[2].split('left out').length - 1, 1, `"left out" said once: ${facts[2]}`);
   assert(block.textContent.includes(t('tailor.letter.words', { count: 274 })), 'word count');
   block.querySelector('.tailor-open-letter').click();
   assertEqual(letter, 'let7');
@@ -416,6 +417,22 @@ test('the removal question lists the letters as an item and in the keep line', a
   const fr = removalText('Calvane Pumps', { finished: 2, checks: 0, unfinished: 0, letters: 2 });
   assert(fr.items[1].includes('2 lettres de motivation') && !fr.items[1].includes('—'), fr.items[1]);
   await i18n.load('en');
+});
+
+test('a recipient line left out says so once, in English and in French', async () => {
+  for (const kind of ['recipient', 'recipient_contact']) {
+    const en = factLine({ text: 'Mr Invented Manager', kind });
+    assertEqual(en.split('left out').length - 1, 1, en);
+  }
+  await i18n.load('fr');
+  try {
+    for (const kind of ['recipient', 'recipient_contact']) {
+      const fr = factLine({ text: 'M. Exemple', kind });
+      assertEqual(fr.split('laiss').length - 1, 1, fr);
+    }
+  } finally {
+    await i18n.load('en');
+  }
 });
 
 test('the base letter cannot also be ticked as an example of tone', async () => {

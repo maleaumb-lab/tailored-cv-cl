@@ -809,7 +809,7 @@
   "tailor.where.subject": "subject",
   "tailor.where.greeting": "greeting",
   "tailor.where.closing": "closing",
-  "tailor.where.recipient": "recipient, left out",
+  "tailor.where.recipient": "recipient",
   "tailor.check.kind.from_ad": "from the job ad, written as yours",
   "tailor.check.kind.other_letter": "taken from another letter",
   "tailor.check.kind.copied": "sentence copied from another letter",

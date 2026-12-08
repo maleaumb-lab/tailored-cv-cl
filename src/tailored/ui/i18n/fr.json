@@ -809,7 +809,7 @@
   "tailor.where.subject": "objet",
   "tailor.where.greeting": "formule d'appel",
   "tailor.where.closing": "formule de politesse",
-  "tailor.where.recipient": "destinataire, laissé de côté",
+  "tailor.where.recipient": "destinataire",
   "tailor.check.kind.from_ad": "tiré de l'annonce, présenté comme vôtre",
   "tailor.check.kind.other_letter": "repris d'une autre lettre",
   "tailor.check.kind.copied": "phrase copiée d'une autre lettre",
