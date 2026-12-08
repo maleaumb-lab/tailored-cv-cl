@@ -596,6 +596,7 @@
   "ai.sent.emphasis": "Ce qu'il faut mettre en avant",
   "ai.sent.angle": "Votre angle",
   "ai.sent.user_notes": "Vos remarques pour cette candidature",
+  "ai.sent.notes_contacts_withheld": "Les adresses e-mail, les numéros de téléphone et les coordonnées reconnues dans votre CV le plus récent sont remplacés par des repères. Ils sont rétablis dans les notes triées.",
   "ai.sent.contacts_withheld": "Votre e-mail, votre téléphone, vos liens, votre rue et votre code postal sont remplacés lorsqu’ils sont reconnus. Les autres adresses e-mail et numéros de téléphone dans le texte sont aussi remplacés. Les coordonnées d’origine restent sur ce Mac et peuvent être rétablies dans le résultat. Les noms de ville et de pays sont envoyés. Une adresse écrite différemment de vos coordonnées peut être envoyée telle quelle.",
   "data.log.job_ad_added": "Annonce ajoutée : {name}",
   "data.log.job_ad_unnamed": "annonce sans titre",

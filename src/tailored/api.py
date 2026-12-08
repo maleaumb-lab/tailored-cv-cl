@@ -625,29 +625,40 @@ class Api:
             raise ApiError("bad_task", "Use labels_suggest_prepare for this task")
         if not isinstance(payload, dict):
             raise ApiError("bad_payload", "The request data must be an object")
+        clean = None
         if task == "label_notes":  # Your Data: the user's text, within the Add info limit
             if not isinstance(payload.get("text"), str) or not payload["text"].strip():
                 raise ApiError("bad_payload", "The notes to sort must be text")
-            notes.check_piece(payload["text"], notes.MAX_INPUT)
+            clean = notes.check_piece(payload["text"], notes.MAX_INPUT)
         state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()
         mode = state["mode"]
         if mode == "none":
             raise ApiError("no_ai", "No AI is connected")
         provider = "claude_code" if mode == "connected" else "copy_paste"
         definition = registry.get(task)
+        contacts: Dict[str, str] = {}
         with db.LOCK:
+            if clean is not None:
+                profile_id = self._profile_id()
+                resumes = documents.list_all(self._conn, profile_id, "resume")
+                resume = documents.get(self._conn, profile_id, resumes[0]["id"])["content"] if resumes else None
+                _, (withheld,) = tailoring.withhold_texts(resume, [clean], mapping=contacts)
+                payload = {"language": self._language(), "text": withheld}
             proposal_id = proposals.create(
-                self._conn, self._active_id, task, provider, payload
+                self._conn, self._active_id, task, provider, payload, contacts=contacts
             )
             if self._active_id is not None:
                 activity.log(
                     self._conn, self._active_id, "ai_request", proposal_id,
                     {"task": task, "provider": provider},
                 )
+        sent = prompting.sent_summary(definition, payload)
+        if clean is not None:
+            sent.append({"label_key": "ai.sent.notes_contacts_withheld", "chars": None})
         return {
             "proposal_id": proposal_id,
             "prompt": prompting.build_prompt(definition, payload),
-            "sent": prompting.sent_summary(definition, payload),
+            "sent": sent,
             "mode": mode,
         }
 
@@ -937,6 +948,11 @@ class Api:
             raise ApiError("bad_answer", "There is no answer to use yet")
         items = [p for p in parsed["pieces"] if isinstance(p, dict)]
         texts = [p.get("text") for p in items]
+        contacts = proposal["contacts"]
+        if contacts:
+            literals = tailoring.sent_literals(request, contacts)
+            original, _ = tailoring.restore_contacts(original, contacts, literals)
+            texts, _ = tailoring.restore_contacts(texts, contacts, literals)
         bad = notes.check_verbatim(original, texts)
         if bad:
             proposals.decide(self._conn, str(proposal["id"]), "rejected")

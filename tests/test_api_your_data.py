@@ -610,3 +610,22 @@ def test_documents_module_untouched_by_import_of_other_profile(api, tmp_path, mo
     ok(api.data_import())
     assert len(documents.list_all(api._conn, a["id"], "resume")) == 1
     assert Path(tmp_path / "a.zip").exists()
+
+
+def test_sort_notes_withholds_latest_resume_contacts_and_restores_verbatim(api):
+    profile = open_new(api)
+    api._ai_cache = dict(COPY_PASTE)
+    documents.create(api._conn, profile["id"], "resume", "Earlier CV", "en", sample())
+    latest = sample()
+    link = "https://alex-martin.example.com"
+    latest["header"]["contacts"].append({"id": "c99", "type": "other", "label": link, "url": link})
+    documents.create(api._conn, profile["id"], "resume", "Latest CV", "en", latest)
+    email, phone = "alex.martin@example.com", "+33 6 11 22 33 44"
+    text = f"Contact {email} or {phone}. Portfolio: {link}. Literal [EMAIL]."
+    payload = ok(api.notes_prepare(text, True))["payload"]
+    prepared = ok(api.ai_prepare("label_notes", payload))
+    assert all(value not in prepared["prompt"] for value in (email, phone, link))
+    assert {"label_key": "ai.sent.notes_contacts_withheld", "chars": None} in prepared["sent"]
+    sent_text = prepared["prompt"].split('<data name="text">\n')[1].split("\n</data>")[0]
+    ok(api.ai_submit_answer(prepared["proposal_id"], _answer([{"topic": "other", "text": sent_text}])))
+    assert ok(api.notes_from_answer(prepared["proposal_id"]))["pieces"][0]["text"] == text

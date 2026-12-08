@@ -237,6 +237,7 @@ export function installYourDataMock(api, env) {
     const sent = [
       { label_key: 'ai.sent.language', chars: String(payload.language || '').length },
       { label_key: 'ai.sent.notes_text', chars: String(payload.text || '').length },
+      { label_key: 'ai.sent.notes_contacts_withheld', chars: null },
     ];
     return ok({
       proposal_id: proposal.id,
