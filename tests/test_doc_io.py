@@ -253,3 +253,25 @@ def test_runs_as_a_module_with_the_data_dir_variable(data_dir, source):
         env=env, capture_output=True, text=True, cwd=str(data_dir),
     )
     assert missing.returncode == 1 and missing.stderr.strip()
+
+
+def test_an_imported_document_is_recorded_in_the_app_log(conn, profile, source, capsys):
+    from tailored import activity
+
+    code, _, err = run(["import", "--profile", profile["id"], "--title", "Imported", str(source)], capsys)
+    assert (code, err) == (0, "")
+    doc = only_document(conn, profile["id"])
+    events = activity.list_events(conn, profile["id"])
+    assert [(e["kind"], e["ref_id"], e["data"]) for e in events] == [
+        ("document_created", doc["id"], {"title": "Imported"}),
+    ]
+
+
+def test_a_failed_import_records_nothing(conn, profile, tmp_path, capsys):
+    from tailored import activity
+
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json", encoding="utf-8")
+    code, _, _ = run(["import", "--profile", profile["id"], "--title", "X", str(bad)], capsys)
+    assert code == 1
+    assert activity.list_events(conn, profile["id"]) == []

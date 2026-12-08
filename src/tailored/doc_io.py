@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, NoReturn, Optional, Sequence
 
 from . import content as content_model
-from . import db, doc_export, documents, paths, profiles
+from . import activity, db, doc_export, documents, paths, profiles
 from .content import ContentError
 from .documents import DocumentError
 from .profiles import ProfileError
@@ -125,6 +125,8 @@ def _import(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         if copied is not None:
             copied.unlink(missing_ok=True)  # only the file this run made
         raise
+    # Your Data's App log shows it like a résumé made in the app.
+    activity.log(conn, str(profile["id"]), "document_created", created["id"], {"title": created["title"]})
     if notes:
         print("Repaired the content: %s." % "; ".join(notes))
     print("Created document %s (%s) in profile %s." % (created["id"], created["title"], profile["name"]))
