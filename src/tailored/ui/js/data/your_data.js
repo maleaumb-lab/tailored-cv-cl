@@ -16,8 +16,10 @@ const KINDS = [
   'ai_request', 'notes_added', 'notes_captured', 'data_exported', 'data_imported',
   'source_added', 'source_deleted',
   'job_ad_added', 'resume_tailored', // Tailor a résumé to a job ad
+  'application_recorded', 'application_status', // Analytics
 ];
 const CATEGORIES = ['generic', 'specific', 'industry'];
+const STATUS_KEYS = ['draft', 'sent', 'reply', 'interview', 'offer', 'rejected']; // Analytics
 const MAX_INPUT = 30000;
 const LIST_PAGE = 50; // rows per page in the client-side lists
 const WARNINGS_SHOWN = 8;
@@ -531,6 +533,13 @@ function eventText(event) {
       });
     case 'resume_tailored':
       return t('data.log.resume_tailored', { title: d.title || t('data.log.untitled') });
+    // Analytics
+    case 'application_recorded':
+    case 'application_status':
+      return t(`data.log.${event.kind}`, {
+        name: [d.company, d.role].filter(Boolean).join(' · ') || t('data.log.application_unnamed'),
+        status: STATUS_KEYS.includes(d.status) ? t(`analytics.status.${d.status}`) : '',
+      });
     default:
       return t('data.log.profile_opened');
   }

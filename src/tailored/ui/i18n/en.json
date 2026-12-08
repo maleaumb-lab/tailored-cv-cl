@@ -733,5 +733,18 @@
   "tailor.facts.go": "Go to",
   "tailor.facts.quoted": "“{text}”",
 
-  "ai.paste.size_long": "This request is about {size} characters long. If the chat refuses it, shorten the ad in the first step and try again."
+  "ai.paste.size_long": "This request is about {size} characters long. If the chat refuses it, shorten the ad in the first step and try again.",
+
+  "error.invalid": "Some details cannot be saved. Check the fields and try again.",
+  "data.log.application_recorded": "Recorded an application: {name} ({status})",
+  "data.log.application_status": "Application {name}: {status}",
+  "data.log.application_unnamed": "unnamed",
+  "data.kind_filter.application_recorded": "Application recorded",
+  "data.kind_filter.application_status": "Application status changed",
+  "analytics.status.draft": "Not sent yet",
+  "analytics.status.sent": "Sent",
+  "analytics.status.reply": "Reply received",
+  "analytics.status.interview": "Interview",
+  "analytics.status.offer": "Offer",
+  "analytics.status.rejected": "Rejected"
 }

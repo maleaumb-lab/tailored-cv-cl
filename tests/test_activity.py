@@ -23,6 +23,7 @@ def test_kinds():
         "document_deleted", "ai_request", "notes_added", "notes_captured",
         "data_exported", "data_imported", "source_added", "source_deleted",
         "job_ad_added", "resume_tailored",
+        "application_recorded", "application_status",  # Analytics
     )
 
 

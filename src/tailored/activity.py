@@ -34,6 +34,9 @@ KINDS = (
     # Tailor a résumé to a job ad
     "job_ad_added",
     "resume_tailored",
+    # Analytics: an application recorded (by hand or by a tailoring), a change of its status
+    "application_recorded",
+    "application_status",
 )
 PAGE_SIZE = 100
 

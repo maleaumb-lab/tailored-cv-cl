@@ -733,5 +733,18 @@
   "tailor.facts.go": "Y aller",
   "tailor.facts.quoted": "« {text} »",
 
-  "ai.paste.size_long": "Cette demande fait environ {size} caractères. Si la conversation la refuse, raccourcissez l'annonce à la première étape et recommencez."
+  "ai.paste.size_long": "Cette demande fait environ {size} caractères. Si la conversation la refuse, raccourcissez l'annonce à la première étape et recommencez.",
+
+  "error.invalid": "Certaines informations ne peuvent pas être enregistrées. Vérifiez les champs et réessayez.",
+  "data.log.application_recorded": "Candidature enregistrée : {name} ({status})",
+  "data.log.application_status": "Candidature {name} : {status}",
+  "data.log.application_unnamed": "sans nom",
+  "data.kind_filter.application_recorded": "Candidature enregistrée",
+  "data.kind_filter.application_status": "Statut de candidature modifié",
+  "analytics.status.draft": "Pas encore envoyée",
+  "analytics.status.sent": "Envoyée",
+  "analytics.status.reply": "Réponse reçue",
+  "analytics.status.interview": "Entretien",
+  "analytics.status.offer": "Offre",
+  "analytics.status.rejected": "Refusée"
 }
