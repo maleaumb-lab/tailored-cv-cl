@@ -10,7 +10,11 @@ from .copy_paste import parse_answer
 
 MODES = ("auto", "copy_paste")
 # Tasks whose answer is long (a whole résumé) get more time than claude_code's default.
-TIMEOUTS = {"tailor_resume": 600}
+TIMEOUTS = {"tailor_resume": 600, "import_structure": 600, "import_layout": 600}
+# Tasks that ask Claude Code for a given model (Import: recreating the layout asks for the most
+# capable one). If that model is refused, the request runs again with the program's default.
+MODELS = {"import_layout": "opus"}
+MODEL_KEY = "_model"  # added to such an answer: which model answered
 
 
 def timeout_for(task_name: str) -> int:
@@ -56,7 +60,16 @@ def run_connected(
     task = registry.get(task_name)
     prompt = prompting.build_prompt(task, payload)
     report("ai.stage.sending", None)
-    if task_name in TIMEOUTS:
+    used_model = None
+    if task_name in MODELS:
+        try:
+            text = claude_code.complete(prompt, model=MODELS[task_name], timeout=timeout_for(task_name))
+            used_model = MODELS[task_name]
+        except ClaudeError as exc:
+            if exc.code != "failed":
+                raise
+            text = claude_code.complete(prompt, timeout=timeout_for(task_name))  # the default model
+    elif task_name in TIMEOUTS:
         text = claude_code.complete(prompt, timeout=TIMEOUTS[task_name])
     else:
         text = claude_code.complete(prompt)
@@ -64,4 +77,7 @@ def run_connected(
     value, errors = parse_answer(task, text)
     if value is None:
         raise ClaudeError("bad_output", "; ".join(errors))
+    if task_name in MODELS:
+        value = dict(value)
+        value[MODEL_KEY] = used_model or "default"
     return value

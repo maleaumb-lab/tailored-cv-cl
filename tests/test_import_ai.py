@@ -1,0 +1,146 @@
+"""The AI tidy step (import_ai.py): line numbers in, line numbers out, nothing reworded."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import import_fixtures as F
+from tailored import import_ai as A
+from tailored import import_extract as X
+from tailored import import_parse as P
+from tailored.ai import copy_paste, prompting, registry
+from test_import_parse import assert_nothing_lost
+
+
+@pytest.fixture
+def cv(tmp_path):
+    extracted = X.extract(F.resume_en_docx(tmp_path / "cv.docx"))
+    local = P.parse(extracted["lines"], "resume", "en")
+    return extracted, local
+
+
+def numbers_of(extracted, *texts):
+    out = []
+    for text in texts:
+        out.append(next(line["n"] for line in extracted["lines"] if line["text"].lstrip("•- ") == text))
+    return out
+
+
+def test_the_request_withholds_contacts_and_numbers_every_line(cv):
+    extracted, local = cv
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    sent = payload["lines"]
+    assert "jordan.blake@example.com" not in sent and "7700 900123" not in sent
+    assert "[EMAIL]" in sent and "[PHONE]" in sent
+    assert set(mapping.values()) >= {"jordan.blake@example.com"}
+    rows = sent.split("\n")
+    assert len(rows) == len(extracted["lines"])
+    assert rows[0].startswith("1| ") and "Jordan Blake" in rows[0]
+    prompt = prompting.build_prompt(registry.get(A.TASK), payload)
+    assert "jordan.blake@example.com" not in prompt
+    assert "<" in prompt  # the lines travel inside data tags
+
+
+def test_both_tasks_are_registered_with_schemas():
+    for name in A.TASKS:
+        task = registry.get(name)
+        assert task.untrusted_fields == ("lines",)
+        assert "never" in task.instructions.lower()
+    assert "layout" in registry.get(A.LAYOUT_TASK).schema["required"]
+
+
+def resume_answer(extracted, **extra):
+    n = lambda *t: numbers_of(extracted, *t)  # noqa: E731
+    answer = {
+        "kind": "resume",
+        "language": "en",
+        "resume": {
+            "name": n("Jordan Blake")[0],
+            "headline": n("Export Sales Manager")[:1],
+            "sections": [
+                {"type": "experience", "title": n("Experience")[0], "entries": [
+                    {"head": [n("Export Sales Manager")[0] + 1], "bullets": [[x] for x in n(
+                        "Built a network of eleven distributors in Southern Europe.",
+                        "Grew export revenue from 6.2 to 9.4 million euros.")]},
+                ]},
+            ],
+        },
+    }
+    answer.update(extra)
+    return answer
+
+
+def test_a_valid_answer_builds_the_document_from_the_users_lines(cv):
+    extracted, local = cv
+    result = A.apply_answer(extracted, resume_answer(extracted))
+    c = result["content"]
+    assert c["header"]["name"] == "Jordan Blake"
+    assert c["sections"][0]["type"] == "experience"
+    assert len(c["sections"][0]["entries"][0]["bullets"]) == 2
+    # Every line the answer left out is in "To sort", word for word.
+    assert set(result["ai"]["left_out"]) <= set(result["to_sort"])
+    assert result["to_sort"]
+    assert_nothing_lost(extracted["lines"], result)
+    change = A.changes(local, result)
+    assert change["to_sort"][1] == len(result["to_sort"])
+
+
+def test_unknown_and_repeated_numbers_are_reported_and_ignored(cv):
+    extracted, _ = cv
+    answer = resume_answer(extracted)
+    answer["resume"]["contacts"] = [9999, 1, 1, -3]
+    result = A.apply_answer(extracted, answer)
+    assert 9999 in result["ai"]["unknown"] or "9999" in result["ai"]["unknown"]
+    assert 1 in result["ai"]["duplicates"]
+    assert_nothing_lost(extracted["lines"], result)
+
+
+def test_an_answer_cannot_carry_text():
+    task = registry.get(A.TASK)
+    sneaky = json.dumps({"kind": "resume", "language": "en", "resume": {"name": "Jordan Blake, CEO of everything"}})
+    value, errors = copy_paste.parse_answer(task, sneaky)
+    assert value is None and errors
+    extra = json.dumps({"kind": "resume", "language": "en", "summary": "invented"})
+    assert copy_paste.parse_answer(task, extra)[0] is None
+
+
+def test_an_answer_without_any_known_line_is_refused(cv):
+    extracted, _ = cv
+    with pytest.raises(A.ImportAnswerError):
+        A.apply_answer(extracted, {"kind": "resume", "language": "en", "resume": {"name": 5000}})
+    with pytest.raises(A.ImportAnswerError):
+        A.apply_answer(extracted, {"kind": "letter", "language": "en"})
+    with pytest.raises(A.ImportAnswerError):
+        A.apply_answer(extracted, ["not", "an", "object"])
+
+
+def test_a_letter_answer(tmp_path):
+    extracted = X.extract(F.letter_en_docx(tmp_path / "l.docx"))
+    lines = extracted["lines"]
+    total = [line["n"] for line in lines]
+    answer = {"kind": "letter", "language": "en", "letter": {
+        "sender": total[:1], "paragraphs": [[n] for n in total[1:-1]], "signature": total[-1:]}}
+    result = A.apply_answer(extracted, answer)
+    assert result["kind"] == "letter"
+    assert result["content"]["signature"]["name"] == lines[-1]["text"]
+    assert_nothing_lost(lines, result)
+
+
+def test_layout_keeps_only_what_the_app_can_draw(cv):
+    extracted, _ = cv
+    answer = resume_answer(extracted, layout={"template": "modern", "fonts": {
+        "name": {"family": "georgia", "size": 28, "weight": 700},
+        "headline": {"family": "comic_sans", "size": 11},
+        "contacts": {"size": 99},
+        "made_up": {"size": 10},
+    }})
+    result = A.apply_answer(extracted, answer)
+    assert result["ai"]["template"] == "modern"
+    fonts = result["content"]["style"]["fonts"]
+    assert fonts["name"] == {"family": "georgia", "size": 28, "weight": 700}
+    assert fonts["headline"] == {"size": 11}
+    assert "contacts" not in fonts and "made_up" not in fonts
+    assert set(result["ai"]["dropped_fonts"]) >= {"headline.family", "contacts.size", "made_up"}
+    value, errors = copy_paste.parse_answer(registry.get(A.LAYOUT_TASK), json.dumps(answer))
+    assert errors and value is None  # the schema itself already refuses a family outside the list

@@ -43,6 +43,7 @@ from .tailoring import TailoringError
 
 from . import analytics, applications  # Analytics
 from .applications import ApplicationError
+from . import import_ai, imports  # Import a file into an editable document
 
 log = logging.getLogger(__name__)
 
@@ -125,6 +126,15 @@ ERROR_CODES = (
     "unreadable",
     # Analytics: applications.ApplicationError (its not_found is listed above)
     "invalid",
+    # Import a file: import_extract.ImportError (too_big, empty_file, bad_type, not_found above)
+    "import_no_text",
+    "import_unreadable",
+    "import_macros",
+    "import_too_long",
+    "import_encrypted",
+    "import_pages_export",
+    "import_too_long_letter",
+    "import_too_long_resume",
 )
 
 
@@ -271,6 +281,8 @@ class Api:
         self._task_factories: Dict[str, Callable[[Any], Callable]] = {
             "ai": self._ai_task_fn,
         }
+        self._imports = imports.Store()  # Import a file: the imports not yet saved
+        self._task_factories["import"] = self._import_task_fn
 
     def attach_window(self, window: Any) -> None:
         self._window = window
@@ -1448,3 +1460,161 @@ class Api:
         return applications.for_document(self._conn, self._profile_id(), document_id)
 
     del _application_errors  # a decorator for the methods above, not a method of the bridge
+
+    # ---------- Import a file into an editable document (imports.py) ----------
+    # A kept file is read and structured in the task runner (never on the UI's thread); the
+    # result stays in memory until import_confirm saves it. The AI step goes through the same
+    # proposals as ai_prepare, so ai_run / ai_submit_answer / task_get work on it unchanged.
+
+    def _import_errors(fn: Callable) -> Callable:  # type: ignore[misc]  # a decorator, class-body only
+        @functools.wraps(fn)
+        def wrapper(self: "Api", *args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(self, *args, **kwargs)
+            except imports.ImportFailure as exc:
+                raise ApiError(exc.code, str(exc))
+
+        return wrapper
+
+    def _import_task_fn(self, input: Any) -> Callable:
+        """Read and structure the file. A retry after a restart makes a new import of the same
+        file (the old one was only in memory); the result names the import to show."""
+        data = input if isinstance(input, dict) else {}
+
+        def run(report: Callable[[str, Optional[float]], None]) -> Dict[str, Any]:
+            try:
+                profile_id = self._profile_id()
+                try:
+                    item = self._imports.get(profile_id, data.get("import_id"))
+                except imports.ImportFailure:
+                    item = imports.new_import(self._conn, profile_id, data.get("file_id"), data.get("kind"))
+                    self._imports.add(item)
+                imports.read(self._conn, item, report)
+                return {"import_id": item.id}
+            except imports.ImportFailure as exc:
+                raise TaskFailed(exc.code) from exc
+            except ApiError as exc:
+                raise TaskFailed(exc.code) from exc
+            except Exception as exc:
+                log.exception("Import task failed")
+                raise TaskFailed("internal") from exc
+
+        return run
+
+    @_endpoint()
+    @_import_errors
+    def import_start(self, file_id: Any, kind: Any = None) -> Dict[str, str]:
+        """Start reading a kept file (``kind``: resume or letter; the file's own by default)."""
+        profile_id = self._profile_id()
+        item = imports.new_import(self._conn, profile_id, file_id, kind)
+        self._imports.add(item)
+        task_input = {"import_id": item.id, "file_id": item.file_id, "kind": item.kind}
+        task_id = self._runner.start("import", self._import_task_fn(task_input), profile_id=profile_id, input=task_input)
+        return {"import_id": item.id, "task_id": task_id}
+
+    @_endpoint()
+    @_import_errors
+    def import_get(self, import_id: Any) -> Dict[str, Any]:
+        return imports.view(self._imports.get(self._profile_id(), import_id))
+
+    @_endpoint()
+    @_import_errors
+    def import_update(self, import_id: Any, choices: Any) -> Dict[str, Any]:
+        """Another kind, language or template, or the photo left out: {kind, language, template,
+        use_photo}, any of them."""
+        item = self._imports.get(self._profile_id(), import_id)
+        imports.update(item, choices)
+        return imports.view(item)
+
+    @_endpoint(locked=False)
+    @_import_errors
+    def import_ai_prepare(self, import_id: Any, layout: Any = False) -> Dict[str, Any]:
+        """The AI request for the panel, already made (as tailoring_prepare): ``layout`` True
+        also asks for the template and fonts."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            item = self._imports.get(profile_id, import_id)
+        state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()  # may run claude
+        mode = state["mode"]
+        if mode == "none":
+            raise ApiError("no_ai", "No AI is connected")
+        provider = "claude_code" if mode == "connected" else "copy_paste"
+        request = imports.ai_request(item, layout is True)
+        definition = registry.get(request["task"])
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed")
+            if item.proposal_id:
+                proposals.reject_pending(self._conn, profile_id, item.proposal_id)
+            proposal_id = proposals.create(self._conn, profile_id, request["task"], provider, request["payload"])
+            item.proposal_id = proposal_id
+            item.ai_task = request["task"]
+            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": request["task"], "provider": provider})
+        sent = prompting.sent_summary(definition, request["payload"])
+        sent.append({"label_key": "import.sent.contacts_withheld", "chars": None})
+        return {
+            "proposal_id": proposal_id,
+            "prompt": prompting.build_prompt(definition, request["payload"]),
+            "sent": sent,
+            "mode": mode,
+            "task": request["task"],
+            "import_id": item.id,
+            "model": service.MODELS.get(request["task"]),
+        }
+
+    @_endpoint()
+    @_import_errors
+    def import_ai_apply(self, import_id: Any, proposal_id: Any) -> Dict[str, Any]:
+        """Show the document the AI's answer gives (the latest request made for this import)."""
+        profile_id = self._profile_id()
+        item = self._imports.get(profile_id, import_id)
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id or proposal["id"] != item.proposal_id or proposal["task"] not in import_ai.TASKS:
+            raise ApiError("not_found", "This answer is not for this import")
+        if proposal["status"] != "pending" or proposal["parsed"] is None:
+            raise ApiError("not_pending", "There is no answer to use yet")
+        try:
+            imports.use_ai(item, proposal["parsed"])
+        except import_ai.ImportAnswerError as exc:
+            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            definition = registry.get(str(proposal["task"]))
+            raw = proposal["raw_answer"] or json.dumps(proposal["parsed"], ensure_ascii=False)
+            raise ApiError(
+                "bad_answer", str(exc),
+                {"errors": exc.errors, "correction": correction_request(definition, str(raw), exc.errors)},
+            )
+        proposals.decide(self._conn, str(proposal["id"]), "accepted")
+        return imports.view(item)
+
+    @_endpoint()
+    @_import_errors
+    def import_ai_undo(self, import_id: Any) -> Dict[str, Any]:
+        item = self._imports.get(self._profile_id(), import_id)
+        imports.undo_ai(item)
+        return imports.view(item)
+
+    @_endpoint()
+    @_import_errors
+    def import_confirm(self, import_id: Any, title: Any = None) -> Dict[str, Any]:
+        """Save the reviewed document (title: the file's name unless given) and forget the import."""
+        profile_id = self._profile_id()
+        item = self._imports.get(profile_id, import_id)
+        created = imports.confirm(self._conn, item, title)
+        self._imports.drop(profile_id, item.id)
+        return created
+
+    @_endpoint()
+    @_import_errors
+    def import_discard(self, import_id: Any) -> None:
+        profile_id = self._profile_id()
+        item = self._imports.get(profile_id, import_id)
+        if item.proposal_id:
+            proposals.reject_pending(self._conn, profile_id, item.proposal_id)
+        self._imports.drop(profile_id, item.id)
+
+    @_endpoint()
+    def imports_open(self) -> List[Dict[str, Any]]:
+        """The imports read but not yet saved or discarded (in this session)."""
+        return self._imports.pending(self._profile_id())
+
+    del _import_errors  # a decorator for the methods above, not a method of the bridge

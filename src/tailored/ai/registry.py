@@ -110,6 +110,26 @@ TASKS: Dict[str, AITask] = {
     _TAILOR_RESUME.name: _TAILOR_RESUME,
 }
 
+# ---------- Import a file: sort its lines into a document (and recreate its layout) ----------
+# (the instructions and schemas live in import_ai.py)
+
+from .. import import_ai  # noqa: E402
+
+TASKS[import_ai.TASK] = AITask(
+    name=import_ai.TASK,
+    instructions=import_ai.INSTRUCTIONS,
+    schema=import_ai.ANSWER_SCHEMA,
+    untrusted_fields=import_ai.UNTRUSTED_FIELDS,
+    sent_labels=dict(import_ai.SENT_LABELS),
+)
+TASKS[import_ai.LAYOUT_TASK] = AITask(
+    name=import_ai.LAYOUT_TASK,
+    instructions=import_ai.LAYOUT_INSTRUCTIONS,
+    schema=import_ai.LAYOUT_SCHEMA,
+    untrusted_fields=import_ai.UNTRUSTED_FIELDS,
+    sent_labels=dict(import_ai.SENT_LABELS),
+)
+
 
 def get(name: str) -> AITask:
     return TASKS[name]
