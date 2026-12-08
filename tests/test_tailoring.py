@@ -479,6 +479,19 @@ def test_capitalised_words_at_the_start_of_a_sentence_are_not_names():
     assert check(change) == []
 
 
+def test_a_tool_or_title_that_starts_a_sentence_is_still_checked():
+    def change(r):
+        bullet(r, "b4")["text"] = "Oracle migration of the quoting process, from nine days to two."
+        bullet(r, "b10")["text"] = "Drove 60 new accounts in the Rhône-Alpes region. Spearheaded field visits and trade fairs."
+        bullet(r, "b7")["text"] = "Négocié pour Brightfield Instruments une commande de 1.1 million euros."
+        r["header"]["title"] = "Head of Export"
+    found_texts = {(c["path"], c["text"]) for c in check(change)}
+    assert ("sections.s2.entries.e2.bullets.b4.text", "Oracle") in found_texts
+    assert ("header.title", "Head of Export") in found_texts
+    assert not any(path.endswith("b10.text") for path, _ in found_texts)  # verbs, and Rhône-Alpes is known
+    assert not any(path.endswith("b7.text") for path, _ in found_texts)
+
+
 def test_the_pronoun_i_is_not_a_name():
     def change(r):
         bullet(r, "b9")["text"] = "As a trainer, I coached the *inside sales* team: qualified meetings went from 18 % to 31 %."

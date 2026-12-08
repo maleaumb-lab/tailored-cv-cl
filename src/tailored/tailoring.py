@@ -781,6 +781,12 @@ def _snippet(text: str, needle: str) -> str:
         return text[:90] + ("…" if len(text) > 90 else "")
     start = max(0, at - 40)
     end = min(len(text), at + len(needle) + 40)
+    if start:  # begin and end on whole words
+        space = text.find(" ", start, at)
+        start = space + 1 if space >= 0 else start
+    if end < len(text):
+        space = text.rfind(" ", at + len(needle), end)
+        end = space if space >= 0 else end
     return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
 
 
@@ -800,9 +806,42 @@ def _is_acronym(token: str) -> bool:
     return len(token) >= 2 and len(letters) >= 1 and all(c.isupper() for c in letters)
 
 
+# Words that start a sentence without being a name: verbs ("Led", "Spearheaded", "Négocié"),
+# articles, prepositions and the like. Any other capitalised first word is checked ("Oracle
+# migration of...", "Head of Export").
+_OPENERS = {
+    "led", "built", "rebuilt", "won", "ran", "grew", "cut", "set", "drove", "made", "took", "gave",
+    "kept", "sold", "brought", "taught", "wrote", "met", "found", "began", "became", "chose", "held",
+    "spent", "sent", "rose", "saw", "oversaw", "undertook", "broke", "bought", "put", "read", "told",
+    "thought", "understood", "spoke", "stood", "sought", "fed", "lent", "ran", "shaped",
+    "the", "a", "an", "in", "on", "at", "as", "by", "of", "for", "from", "to", "into", "with",
+    "without", "within", "over", "under", "across", "through", "after", "before", "during", "since",
+    "while", "when", "where", "about", "around", "together", "then", "also", "now", "and", "but",
+    "our", "my", "his", "her", "their", "its", "this", "that", "these", "those", "each", "every",
+    "all", "both", "some", "other", "another", "more", "most", "many", "several", "new", "own",
+    "key", "main", "first", "second", "third", "regular", "strong", "close", "daily", "weekly",
+    "monthly", "quarterly", "annual", "yearly", "responsible", "member", "full", "sole", "joint",
+    "top", "best", "high", "large", "small", "major", "early", "later", "solid", "proven", "hands",
+    "le", "la", "les", "un", "une", "des", "du", "de", "en", "au", "aux", "avec", "pour", "par",
+    "sur", "sous", "dans", "depuis", "chez", "entre", "vers", "plus", "moins", "très", "tout",
+    "toute", "tous", "toutes", "chaque", "mon", "ma", "mes", "notre", "nos", "son", "sa", "ses",
+    "leur", "leurs", "ce", "cette", "ces", "et", "puis", "premier", "première", "responsable",
+    "membre", "mis", "mise", "pris", "fait", "conduit", "construit", "obtenu", "vendu", "ouvert",
+    "réduit", "produit", "suivi", "élu", "élue", "promu", "promue",
+}
+_OPENER_ENDINGS = ("ed", "ing", "ly", "é", "ée", "és", "ées", "ait", "aient")
+
+
+def _opener(token: str) -> bool:
+    if _is_acronym(token):
+        return False
+    word = token.casefold()
+    return word in _OPENERS or (len(word) >= 4 and word.endswith(_OPENER_ENDINGS))
+
+
 def _names(text: str) -> Iterator[str]:
-    """Capitalised names (one or more words, joined by "of", "de", "&"...) and acronyms; a
-    capitalised word that only starts a sentence is not a name."""
+    """Capitalised names (one or more words, joined by "of", "de", "&"...) and acronyms. A verb
+    or a small word that starts a sentence is left out of the name it starts."""
     tokens = [(m.group(0), m.start(), m.end()) for m in _TOKEN_RE.finditer(text)]
     groups: List[List[Tuple[str, int, int]]] = []
     current: List[Tuple[str, int, int]] = []
@@ -825,7 +864,7 @@ def _names(text: str) -> Iterator[str]:
     for group in groups:
         while group and group[-1][0].casefold() in _CONNECTORS:
             group = group[:-1]
-        if group and _sentence_start(text, group[0][1]) and not _is_acronym(group[0][0]):
+        if group and _sentence_start(text, group[0][1]) and _opener(group[0][0]):
             group = group[1:]
             while group and group[0][0].casefold() in _CONNECTORS:
                 group = group[1:]
