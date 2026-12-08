@@ -21,9 +21,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import content as content_model
-from . import documents, notes, paths
+from . import documents, label_groups, notes, paths
 from .content import ContentError
 from .documents import DocumentError
+from .label_groups import LabelGroupError
 from .notes import NotesError
 
 APP_ID = "tailored-cv-cl"
@@ -116,6 +117,11 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
         "notes": note_keys,
         "documents": described,
     }
+    # Keyword labels: the profile's groups (the labels are in each document's content and name
+    # their group by id). Left out when there is none, so the manifest is as before.
+    groups = label_groups.list_groups(conn, profile_id)
+    if groups:
+        manifest["label_groups"] = [{"id": g["id"], "name": g["name"], "color": g["color"]} for g in groups]
     members.insert(0, ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,6 +227,37 @@ def _document_meta(entry: Any, stem: str, untitled: str = "Imported résumé") -
 
 def _canonical(value: Any) -> str:
     return json.dumps(value, sort_keys=True, ensure_ascii=False)
+
+
+def _import_groups(conn, profile_id: str, manifest: Dict[str, Any], warnings: List[Dict[str, str]]) -> Dict[str, str]:
+    """Keyword labels: the archive's groups, each attached to the profile's group of the same
+    name (ignoring case) or made. Returns archive group id -> this profile's group id. An
+    archive without groups gives {} (its documents' labels are then dropped on import)."""
+    raw = manifest.get("label_groups")
+    out: Dict[str, str] = {}
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("name"), str):
+            continue
+        try:
+            group = label_groups.find_or_create(conn, profile_id, item["name"], item.get("color"))
+        except LabelGroupError as exc:
+            warning = {"code": "label_group_skipped", "name": item["name"][:label_groups.MAX_NAME + 20]}
+            if exc.code != "name_taken" and warning not in warnings:
+                warnings.append(warning)
+            continue
+        out[item["id"]] = group["id"]
+    return out
+
+
+def _attach_labels(content: Dict[str, Any], groups: Dict[str, str]) -> None:
+    """A document's labels name this profile's groups; a label of an unknown group goes."""
+    if not isinstance(content.get("labels"), list):
+        return
+    kept = []
+    for label in content["labels"]:
+        if label.get("group_id") in groups:
+            kept.append(dict(label, group_id=groups[label["group_id"]]))
+    content["labels"] = kept
 
 
 def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
@@ -343,6 +380,7 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
         for d in documents.list_all(conn, profile_id, kind)
     }
     photos = paths.profile_photos_dir(profile_id)
+    groups = _import_groups(conn, profile_id, manifest, warnings) if doc_items or manifest.get("label_groups") else {}
     for rel, stem, value, folder_kind in doc_items:
         name = (prefix + rel) if prefix else rel
         # documents/ holds résumés, letters/ cover letters (the folder decides, not the manifest)
@@ -357,6 +395,7 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
         if content_model.validate_kind(content, kind):
             warnings.append({"code": bad, "name": name})
             continue
+        _attach_labels(content, groups)  # keyword labels: this profile's groups
         if kind == "resume":
             photo = content["header"].get("photo")
             if photo and not (photos / photo).is_file():
