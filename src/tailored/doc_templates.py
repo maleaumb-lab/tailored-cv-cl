@@ -8,5 +8,6 @@ TEMPLATE_DESCRIPTIONS = {
     "timeline": "green vertical rules and markers beside résumé experience, with a matching rule on the letterhead",
     "contrast": "a dark résumé sidebar and reversed section bars, or a dark letterhead",
     "ledger": "a serif name and fine gold rules, with résumé section labels in a narrow left gutter",
+    "compact": "a compact monochrome résumé with uppercase headings, or a plain letter with stacked sender details",
 }
 TEMPLATES = tuple(TEMPLATE_DESCRIPTIONS)

@@ -224,6 +224,7 @@
   "doc.template.timeline": "Timeline",
   "doc.template.contrast": "Contrast",
   "doc.template.ledger": "Ledger",
+  "doc.template.compact": "Compact",
   "doc.page": "Page {n}",
   "doc.field.name": "Your name",
   "doc.field.headline": "Headline",

@@ -44,6 +44,11 @@ const TEMPLATES = [
     nameKey: 'doc.template.ledger',
     layout: 'single',
   },
+  {
+    key: 'compact',
+    nameKey: 'doc.template.compact',
+    layout: 'single',
+  },
 ];
 
 export function list() {

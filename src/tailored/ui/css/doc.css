@@ -1134,6 +1134,99 @@
   font-family: var(--doc-font-signature, var(--doc-serif));
 }
 
+/* ---------- Compact ---------- */
+
+.doc-tpl-compact {
+  --doc-accent: #3A332C;
+  --doc-rule: #BEB7AE;
+}
+
+.doc-tpl-compact .doc-body {
+  padding: 0 16mm;
+}
+
+.doc-tpl-compact .doc-header {
+  display: flex;
+  gap: 5mm;
+  align-items: flex-start;
+  padding: 1mm 0 1.5mm;
+}
+
+.doc-tpl-compact .doc-identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-tpl-compact .doc-name {
+  font: var(--doc-weight-name, 750) var(--doc-size-name, 20pt)/1.12 var(--doc-font-name, var(--doc-sans));
+}
+
+.doc-tpl-compact .doc-headline {
+  padding-top: 1mm;
+  font: var(--doc-weight-headline, 650) var(--doc-size-headline, 10pt)/1.3 var(--doc-font-headline, var(--doc-sans));
+}
+
+.doc-tpl-compact .doc-contacts:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5mm 3.5mm;
+  padding-top: 1.5mm;
+  font: var(--doc-weight-contacts, 400) var(--doc-size-contacts, 8.6pt)/1.35 var(--doc-font-contacts, var(--doc-sans));
+}
+
+.doc-tpl-compact .doc-photo-frame {
+  width: 20mm;
+  height: 20mm;
+  border-radius: 0;
+}
+
+.doc-tpl-compact .doc-section {
+  padding-top: 3.2mm;
+}
+
+.doc-tpl-compact .doc-section-title {
+  padding-top: 0.7mm;
+  border-top: 0.65pt solid var(--doc-rule);
+  font: var(--doc-weight-section-title, 750) var(--doc-size-section-title, 10pt)/1.2 var(--doc-font-section-title, var(--doc-sans));
+  text-transform: uppercase;
+}
+
+.doc-tpl-compact .doc-entry-lead:not(.doc-section-start) {
+  padding-top: 1.6mm;
+}
+
+.doc-tpl-compact .doc-entry-lead > .doc-section-title + * {
+  padding-top: 1mm;
+}
+
+.doc-tpl-compact .doc-dates {
+  white-space: normal;
+}
+
+.doc-letter.doc-tpl-compact .lt-body {
+  padding: 0 23mm;
+}
+
+.doc-letter.doc-tpl-compact .lt-sender {
+  display: block;
+  padding: 0;
+}
+
+.doc-letter.doc-tpl-compact .lt-sender .doc-contacts:not(:empty) {
+  display: grid;
+  gap: 0.6mm;
+}
+
+.doc-letter.doc-tpl-compact .lt-address,
+.doc-letter.doc-tpl-compact .lt-date {
+  padding-top: 5mm;
+}
+
+.doc-letter.doc-tpl-compact .lt-subject,
+.doc-letter.doc-tpl-compact .lt-signature {
+  padding-top: 6mm;
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {

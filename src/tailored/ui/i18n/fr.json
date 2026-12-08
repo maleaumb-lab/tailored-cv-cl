@@ -224,6 +224,7 @@
   "doc.template.timeline": "Chronologie",
   "doc.template.contrast": "Contraste",
   "doc.template.ledger": "Registre",
+  "doc.template.compact": "Compact",
   "doc.page": "Page {n}",
   "doc.field.name": "Votre nom",
   "doc.field.headline": "Titre du CV",
