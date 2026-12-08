@@ -13,7 +13,13 @@
    Vertical spacing inside the document uses padding only, never vertical margins: the screen
    layout moves a block to the next page with a margin-top, and margins would collapse.
 
-   Colours are the template's own (ink, one accent), never the app theme's. */
+   Colours are the template's own (ink, one accent), never the app theme's.
+
+   Typography (js/doc/typography.js): each named part reads its family, size and weight from
+   the sheet's custom properties --doc-font-<part>, --doc-size-<part>, --doc-weight-<part>,
+   with the template's own value as the fallback, so a document without overrides is drawn
+   exactly as before. Parts: name, headline, contacts, section-title, entry-title,
+   organisation, meta (dates and place), body (paragraphs and bullets), tags. */
 
 @page {
   size: A4;
@@ -81,6 +87,14 @@
   white-space: pre-line;
 }
 
+/* Paragraphs and bullets: the "body" part (the sheet's own font when not overridden). */
+.doc-entry-text,
+.doc-bullet {
+  font-family: var(--doc-font-body, var(--doc-sans));
+  font-size: var(--doc-size-body, 9.5pt);
+  font-weight: var(--doc-weight-body, 400);
+}
+
 .doc-photo-frame {
   flex: none;
   overflow: hidden;
@@ -131,7 +145,9 @@
   flex: 0 1 auto;
   max-width: 45%;
   color: var(--doc-muted);
-  font-size: 8.6pt;
+  font-family: var(--doc-font-meta, var(--doc-sans));
+  font-size: var(--doc-size-meta, 8.6pt);
+  font-weight: var(--doc-weight-meta, 400);
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -141,12 +157,16 @@
 }
 
 .doc-entry-title {
-  font-size: 10pt;
-  font-weight: 650;
+  font-family: var(--doc-font-entry-title, var(--doc-sans));
+  font-size: var(--doc-size-entry-title, 10pt);
+  font-weight: var(--doc-weight-entry-title, 650);
 }
 
 .doc-entry-org {
   color: var(--doc-soft);
+  font-family: var(--doc-font-organisation, var(--doc-sans));
+  font-size: var(--doc-size-organisation, 9.5pt);
+  font-weight: var(--doc-weight-organisation, 400);
 }
 
 .doc-entry-link {
@@ -186,6 +206,9 @@
 
 .doc-tag {
   display: inline;
+  font-family: var(--doc-font-tags, var(--doc-sans));
+  font-size: var(--doc-size-tags, 9.5pt);
+  font-weight: var(--doc-weight-tags, 400);
 }
 
 .doc-tag:not(:last-child)::after {
@@ -212,7 +235,7 @@
 }
 
 .doc-compact .doc-entry-title {
-  font-size: 9.5pt;
+  font-size: var(--doc-size-entry-title, 9.5pt);
 }
 
 .doc-compact .doc-entry-text {
@@ -244,18 +267,23 @@
 
 .doc-tpl-classic .doc-name {
   font: 400 25pt/1.08 var(--doc-serif);
+  font-family: var(--doc-font-name, var(--doc-serif));
+  font-size: var(--doc-size-name, 25pt);
+  font-weight: var(--doc-weight-name, 400);
   letter-spacing: 0.004em;
 }
 
+/* A chosen weight is the whole name's; without one the surname is bold. */
 .doc-surname {
-  font-weight: 700;
+  font-weight: var(--doc-weight-name, 700);
 }
 
 .doc-tpl-classic .doc-headline {
   padding-top: 1.6mm;
   color: var(--doc-accent);
-  font-size: 11pt;
-  font-weight: 500;
+  font-family: var(--doc-font-headline, var(--doc-sans));
+  font-size: var(--doc-size-headline, 11pt);
+  font-weight: var(--doc-weight-headline, 500);
   letter-spacing: 0.01em;
 }
 
@@ -264,7 +292,9 @@
   flex-wrap: wrap;
   gap: 1mm 4.6mm;
   padding-top: 3mm;
-  font-size: 8.6pt;
+  font-family: var(--doc-font-contacts, var(--doc-sans));
+  font-size: var(--doc-size-contacts, 8.6pt);
+  font-weight: var(--doc-weight-contacts, 400);
 }
 
 .doc-contacts:empty {
@@ -291,6 +321,9 @@
   border-bottom: 0.5pt solid var(--doc-rule);
   color: var(--doc-accent);
   font: 600 12pt/1.25 var(--doc-serif);
+  font-family: var(--doc-font-section-title, var(--doc-serif));
+  font-size: var(--doc-size-section-title, 12pt);
+  font-weight: var(--doc-weight-section-title, 600);
   font-variant: small-caps;
   letter-spacing: 0.05em;
 }
@@ -331,14 +364,18 @@
 
 .doc-tpl-modern .doc-name {
   font: 300 24pt/1.06 var(--doc-sans);
+  font-family: var(--doc-font-name, var(--doc-sans));
+  font-size: var(--doc-size-name, 24pt);
+  font-weight: var(--doc-weight-name, 300);
   letter-spacing: -0.012em;
 }
 
 .doc-tpl-modern .doc-headline {
   padding-top: 2.4mm;
   color: var(--doc-accent);
-  font-size: 8.6pt;
-  font-weight: 650;
+  font-family: var(--doc-font-headline, var(--doc-sans));
+  font-size: var(--doc-size-headline, 8.6pt);
+  font-weight: var(--doc-weight-headline, 650);
   letter-spacing: 0.15em;
   text-transform: uppercase;
 }
@@ -347,8 +384,9 @@
   padding-bottom: 1.2mm;
   border-bottom: 0.5pt solid var(--doc-rule);
   color: var(--doc-accent);
-  font-size: 8.4pt;
-  font-weight: 700;
+  font-family: var(--doc-font-section-title, var(--doc-sans));
+  font-size: var(--doc-size-section-title, 8.4pt);
+  font-weight: var(--doc-weight-section-title, 700);
   letter-spacing: 0.16em;
   text-transform: uppercase;
 }
@@ -371,7 +409,9 @@
 
 .doc-tpl-modern .doc-contacts {
   padding-top: 1.4mm;
-  font-size: 8.4pt;
+  font-family: var(--doc-font-contacts, var(--doc-sans));
+  font-size: var(--doc-size-contacts, 8.4pt);
+  font-weight: var(--doc-weight-contacts, 400);
 }
 
 .doc-tpl-modern .doc-contact {
@@ -399,13 +439,13 @@
 
 .doc-tpl-modern .doc-side .doc-compact .doc-entry-title {
   display: block;
-  font-size: 8.8pt;
+  font-size: var(--doc-size-entry-title, 8.8pt);
 }
 
 .doc-tpl-modern .doc-side .doc-compact .doc-entry-text {
   display: block;
   color: var(--doc-muted);
-  font-size: 8.4pt;
+  font-size: var(--doc-size-body, 8.4pt);
   line-height: 1.35;
 }
 
@@ -421,7 +461,7 @@
   padding: 0.5mm 1.8mm 0.6mm;
   border-radius: 1mm;
   background: #FFFFFF;
-  font-size: 8pt;
+  font-size: var(--doc-size-tags, 8pt);
 }
 
 .doc-tpl-modern .doc-side .doc-tag::after {

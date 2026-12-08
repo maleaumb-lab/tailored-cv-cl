@@ -25,6 +25,7 @@
 
 import { installYourDataMock } from './data/mock_your_data.js';
 import { installTailorMock } from './tailor/mock_tailor.js'; // Tailor a résumé to a job ad
+import { styleErrors } from './doc/typography.js'; // Typography: content.style
 
 const DESKTOP = /^#desktop(&|$)/.test(window.location.hash);
 const READY_TIMEOUT_MS = 30000;
@@ -267,6 +268,7 @@ function createMock() {
     if (!LANGS.includes(content.language)) errors.push('language: must be one of: en, fr');
     if (!content.header || typeof content.header !== 'object') errors.push('header: must be an object');
     if (!Array.isArray(content.sections)) errors.push('sections: must be a list');
+    errors.push(...styleErrors(content.style)); // Typography
     return errors;
   }
   const needProfile = () => (db.active ? null : fail('no_profile', 'Open a profile first'));

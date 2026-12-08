@@ -11,6 +11,7 @@
 //   setZoom('fit'|'100'), zoom(), fit(), setPhoto(dataUrl)
 //   format('bold'|'italic'), link(href, saved)   on the current selection
 //   hover(el)    show the inline controls of an item (what the pointer does)
+//   highlightPart(part)  outline every element of one typography part in copper (null: none)
 //   layoutSoon(), destroy()
 // }
 // Performance (a 2015 MacBook): typing re-renders nothing (except the section of an entry
@@ -21,6 +22,7 @@ import { h, icon } from '../dom.js';
 import { t } from '../i18n.js';
 import * as render from '../doc/render.js';
 import * as templates from '../doc/templates.js';
+import * as typography from '../doc/typography.js';
 import { attachEditing, prepareFields } from './page_edit.js';
 import { createHoverControls } from './page_controls.js';
 import * as rich from './rich_text.js';
@@ -40,6 +42,7 @@ export function createPage(options) {
   let photo = options.photoUrl || null;
   let selected = null;
   let peeked = null;
+  let partShown = null; // Typography: the part whose row is hovered or focused
   let layoutTimer = null;
   let frame = 0;
   let destroyed = false;
@@ -74,6 +77,15 @@ export function createPage(options) {
     if (el) el.classList.add('ed-selected');
     const peek = find(peeked);
     if (peek) peek.classList.add('is-peek');
+    markPart();
+  }
+
+  // Typography: the elements of one part, outlined (editor.css .ed-part-hl).
+  function markPart() {
+    if (!sheet) return;
+    for (const el of sheet.querySelectorAll('.ed-part-hl')) el.classList.remove('ed-part-hl');
+    const p = partShown ? typography.part(partShown) : null;
+    if (p) for (const el of sheet.querySelectorAll(p.selector)) el.classList.add('ed-part-hl');
   }
 
   function captureFocus() {
@@ -114,6 +126,14 @@ export function createPage(options) {
 
   function onChange({ op, cause, changedSectionId }) {
     if (!sheet || destroyed) return;
+    if (changedSectionId === 'style') {
+      // Typography: no block is drawn again; the sheet's custom properties change and the
+      // page breaks are measured again once the changes pause.
+      typography.applyStyle(sheet, state.get());
+      controls.refresh();
+      layoutSoon();
+      return;
+    }
     if (cause === 'apply' && op.source === 'page') {
       changedSectionId = sectionWithStaleLead(op);
       if (!changedSectionId) return; // the page already shows it
@@ -309,6 +329,10 @@ export function createPage(options) {
     format: (kind) => editing.format(kind),
     link: (href, saved) => editing.link(href, saved),
     hover: (el) => controls.show(el),
+    highlightPart(partKey) {
+      partShown = partKey || null;
+      markPart();
+    },
     layoutSoon,
     destroy() {
       destroyed = true;

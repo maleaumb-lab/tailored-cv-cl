@@ -599,6 +599,9 @@ def apply_answer(
         raise TailoringError("bad_answer", "The tailored résumé cannot be used: %s" % exc)
     tailored["header"]["contacts"] = copy.deepcopy(base_content["header"]["contacts"])
     tailored["header"]["name"] = base_content["header"]["name"]
+    # Typography: the base's fonts, as they were (compact() never sends them to the AI).
+    if "style" in base_content:
+        tailored["style"] = copy.deepcopy(base_content["style"])
     errors = content_model.validate(tailored)
     if errors:
         raise TailoringError("bad_answer", "The tailored résumé is not valid: " + "; ".join(errors[:5]), errors)

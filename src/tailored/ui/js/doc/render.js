@@ -30,6 +30,8 @@
 //   the printed PDF does, sizes the sheet to whole A4 pages and draws the page-break guides.
 //   A page may break between an entry's bullets. Call it after rendering and after edits
 //   (debounced); it starts over each time.
+// The sheet carries the document's typography (content.style) as custom properties
+//   (typography.applyStyle); updateBlock leaves them, so call applyStyle after a font change.
 // fitToWidth(sheet, containerWidth) -> scale: draws the sheet at the largest scale <= 1 that
 //   fits the width (CSS transform) and makes its layout box follow, so the parent's height
 //   is the drawn height.
@@ -38,6 +40,7 @@ import { h } from '../dom.js';
 import { t } from '../i18n.js';
 import * as inline from './inline.js';
 import * as templates from './templates.js';
+import { applyStyle } from './typography.js';
 
 // The printed page: A4 with these top and bottom margins on every page (the @page rule in
 // doc.css says the same). Left and right margins are padding inside the sheet.
@@ -287,6 +290,7 @@ export function renderDocument(content, templateKey, opts) {
     'data-template': ctx.tpl.key,
     lang: ctx.language,
   });
+  applyStyle(sheet, content); // the document's fonts per part (custom properties, doc.css)
   const sections = content.sections.map((s) => [s, renderSection(s, ctx)]).filter(([, el]) => el);
   if (ctx.tpl.layout === 'sidebar') {
     const side = h('aside', { class: 'doc-side doc-flow' }, contactsBlock(content, ctx));
