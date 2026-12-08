@@ -582,5 +582,23 @@
   "data.import.warning.topic_full": "{name} : le fichier du thème est plein (2 Mo), aucune de ses notes n'a été importée.",
   "data.review.too_many": "{count} notes, c'est plus que les {max} qu'on peut ajouter à la fois. Retirez-en, ou revenez en arrière pour ajouter le texte en deux fois.",
   "data.review.removed_inbox": "Une note ne reste dans la liste d'attente que si vous retirez tous ses morceaux.",
-  "data.review.removed_add": "Une note retirée n'est pas enregistrée."
+  "data.review.removed_add": "Une note retirée n'est pas enregistrée.",
+
+  "error.no_text": "Ce fichier ne contient pas de texte (c'est peut-être un scan ou seulement des images). Collez plutôt l'annonce.",
+  "error.unreadable": "Ce fichier n'a pas pu être lu. Collez plutôt l'annonce.",
+  "ai.task.tailor_resume": "Adapter mon CV à l'annonce",
+  "ai.sent.resume_language": "La langue du CV",
+  "ai.sent.user_language": "La langue de votre interface (pour les remarques sur le résultat)",
+  "ai.sent.job_ad": "L'annonce",
+  "ai.sent.resume": "Votre CV, sans vos coordonnées",
+  "ai.sent.notes": "Les notes de Vos données que vous avez cochées",
+  "ai.sent.emphasis": "Ce qu'il faut mettre en avant",
+  "ai.sent.angle": "Votre angle",
+  "ai.sent.user_notes": "Vos remarques pour cette candidature",
+  "ai.sent.contacts_withheld": "Non envoyés : votre e-mail, votre téléphone, votre adresse et vos liens. Ils restent sur ce Mac et sont remis dans le résultat.",
+  "data.log.job_ad_added": "Annonce ajoutée : {name}",
+  "data.log.job_ad_unnamed": "annonce sans titre",
+  "data.log.resume_tailored": "CV adapté à une annonce : « {title} »",
+  "data.kind_filter.job_ad_added": "Annonce ajoutée",
+  "data.kind_filter.resume_tailored": "CV adapté"
 }

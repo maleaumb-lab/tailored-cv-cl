@@ -582,5 +582,23 @@
   "data.import.warning.topic_full": "{name}: the topic file is full (2 MB), so none of its notes were imported.",
   "data.review.too_many": "{count} notes is more than the {max} that can be added at a time. Remove some, or go back and add the text in two parts.",
   "data.review.removed_inbox": "A note stays in the waiting list only if you remove all of its pieces.",
-  "data.review.removed_add": "A note you remove is not saved."
+  "data.review.removed_add": "A note you remove is not saved.",
+
+  "error.no_text": "This file has no text in it (it may be a scan or only pictures). Paste the ad instead.",
+  "error.unreadable": "This file could not be read. Paste the ad instead.",
+  "ai.task.tailor_resume": "Tailor my résumé to the job ad",
+  "ai.sent.resume_language": "The résumé's language",
+  "ai.sent.user_language": "Your interface language (for the notes about the result)",
+  "ai.sent.job_ad": "The job ad",
+  "ai.sent.resume": "Your résumé, without your contact details",
+  "ai.sent.notes": "The notes from Your Data you ticked",
+  "ai.sent.emphasis": "What to emphasise",
+  "ai.sent.angle": "Your angle",
+  "ai.sent.user_notes": "Your notes for this application",
+  "ai.sent.contacts_withheld": "Not sent: your email, phone number, address and links. They stay on this Mac and are put back in the result.",
+  "data.log.job_ad_added": "Added a job ad: {name}",
+  "data.log.job_ad_unnamed": "untitled ad",
+  "data.log.resume_tailored": "Tailored a résumé to a job ad: “{title}”",
+  "data.kind_filter.job_ad_added": "Job ad added",
+  "data.kind_filter.resume_tailored": "Résumé tailored"
 }

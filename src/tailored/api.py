@@ -35,6 +35,10 @@ from .source_files import SourceFileError
 from . import activity, data_archive, dialogs, notes
 from .data_archive import ArchiveError
 from .notes import NotesError
+# Tailor a résumé to a job ad
+from . import job_ads, tailoring
+from .job_ads import JobAdError
+from .tailoring import TailoringError
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +113,10 @@ ERROR_CODES = (
     "not_our_archive",
     "archive_too_big",
     "too_many_files",
+    # Tailor a résumé to a job ad: job_ads.JobAdError, tailoring.TailoringError (the other codes
+    # they use, such as not_found, bad_type, too_big, empty_text, bad_answer, are listed above)
+    "no_text",
+    "unreadable",
 )
 
 
@@ -1067,3 +1075,234 @@ class Api:
             )
         result["file"] = chosen.name
         return result
+
+    # ---------- Tailor a résumé to a job ad (job_ads.py, tailoring.py) ----------
+    # The ad and the typed fields are the user's; the base résumé is never changed. Reading a
+    # file and the file dialog run without the lock; the AI request goes through the same
+    # proposals as ai_prepare, so ai_run / ai_submit_answer / task_get work on it unchanged.
+
+    def _tailor_errors(fn: Callable) -> Callable:  # type: ignore[misc]  # a decorator, class-body only
+        @functools.wraps(fn)
+        def wrapper(self: "Api", *args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(self, *args, **kwargs)
+            except TailoringError as exc:
+                raise ApiError(exc.code, str(exc), {"errors": exc.errors} if exc.code == "bad_answer" else None)
+            except JobAdError as exc:
+                raise ApiError(exc.code, str(exc))
+
+        return wrapper
+
+    def _job_ad_added(self, profile_id: str, ad: Dict[str, Any]) -> Dict[str, Any]:
+        activity.log(
+            self._conn, profile_id, "job_ad_added", ad["id"],
+            {"company": ad.get("company"), "role": ad.get("role"), "file": ad.get("source_name")},
+        )
+        return ad
+
+    def _job_ad_from_file(self, profile_id: str, path: Path, name: str) -> Dict[str, Any]:
+        text = job_ads.from_file(path)  # never under the lock: a PDF can take a while
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed while the file was read")
+            return self._job_ad_added(profile_id, job_ads.add(self._conn, profile_id, text, source_name=name))
+
+    @_endpoint()
+    @_tailor_errors
+    def job_ad_add_text(self, text: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        return self._job_ad_added(profile_id, job_ads.add(self._conn, profile_id, text))
+
+    @_endpoint(locked=False)
+    @_tailor_errors
+    def job_ad_choose_file(self) -> Dict[str, Any]:
+        """The Mac file window (PDF, Word, text), then the ad's text from the chosen file."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+        types = ("Job ad (%s)" % ";".join("*" + e for e in job_ads.FILE_TYPES),)
+
+        def ask() -> Optional[str]:
+            if self._window is None:
+                raise dialogs.NoWindow()
+            chosen = self._window.create_file_dialog(dialogs.OPEN, allow_multiple=False, file_types=types)
+            if isinstance(chosen, (list, tuple)):
+                chosen = chosen[0] if chosen else None
+            return chosen if isinstance(chosen, str) and chosen else None
+
+        path = Path(self._dialog(ask))
+        return self._job_ad_from_file(profile_id, path, path.name)
+
+    @_endpoint(locked=False)
+    @_tailor_errors
+    def job_ad_add_dropped(self, name: Any, data_base64: Any) -> Dict[str, Any]:
+        """A file dropped on the page: its bytes come as base64 (10 MB at most)."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+        if not isinstance(name, str):
+            raise ApiError("bad_request", "The file name must be text")
+        clean = name.replace("\\", "/").rsplit("/", 1)[-1]
+        extension = Path(clean).suffix.lower()
+        if extension not in job_ads.FILE_TYPES:
+            raise ApiError("bad_type", "Only PDF, Word (.docx) and text files can be read")
+        if not isinstance(data_base64, str):
+            raise ApiError("bad_payload", "The file data must be text")
+        if len(data_base64) > (job_ads.MAX_FILE_BYTES + 2) // 3 * 4 + 4:
+            raise ApiError("too_big", "The file is larger than 10 MB")
+        try:
+            raw = base64.b64decode(data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError("bad_payload", "The file data is not valid")
+        if len(raw) > job_ads.MAX_FILE_BYTES:
+            raise ApiError("too_big", "The file is larger than 10 MB")
+        if not raw:
+            raise ApiError("no_text", job_ads.NO_TEXT_FILE)
+        with tempfile.TemporaryDirectory(prefix="tailored-ad-") as folder:
+            staged = Path(folder) / ("ad" + extension)
+            staged.write_bytes(raw)
+            del raw
+            return self._job_ad_from_file(profile_id, staged, clean)
+
+    @_endpoint()
+    @_tailor_errors
+    def job_ad_update(self, job_ad_id: Any, fields: Any) -> Dict[str, Any]:
+        return job_ads.update_fields(self._conn, self._profile_id(), job_ad_id, fields)
+
+    @_endpoint()
+    @_tailor_errors
+    def job_ad_get(self, job_ad_id: Any) -> Dict[str, Any]:
+        return job_ads.get(self._conn, self._profile_id(), job_ad_id)
+
+    @_endpoint()
+    def job_ads_list(self) -> List[Dict[str, Any]]:
+        return job_ads.list_all(self._conn, self._profile_id())
+
+    @_endpoint()
+    def tailor_choices(self) -> Dict[str, Any]:
+        """What the Tailor screen and the Home card offer: the résumés to start from, the Your
+        Data topics that can be added (with how many notes each has), the open tailorings."""
+        profile_id = self._profile_id()
+        counts = {t["key"]: t["blocks"] for t in notes.overview(profile_id)}
+        return {
+            "documents": documents.list_all(self._conn, profile_id, "resume"),
+            "topics": [{"key": key, "blocks": counts.get(key, 0)} for key in tailoring.TAILOR_TOPICS],
+            "open": tailoring.list_open(self._conn, profile_id),
+        }
+
+    @_endpoint()
+    @_tailor_errors
+    def tailoring_start(self, job_ad_id: Any, base_document_id: Any, inputs: Any) -> Dict[str, Any]:
+        return tailoring.start(self._conn, self._profile_id(), job_ad_id, base_document_id, inputs)
+
+    @_endpoint(locked=False)
+    @_tailor_errors
+    def tailoring_prepare(self, tailoring_id: Any) -> Dict[str, Any]:
+        """The AI request for the panel, already made: proposal id, prompt, what is sent, mode.
+        In copy-paste mode after a refused answer, the prompt is the correction request for
+        the same chat."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            language = self._language()
+            before = tailoring.get(self._conn, profile_id, tailoring_id)
+            if before["status"] == "done":
+                raise ApiError("not_pending", "This résumé is already tailored")
+        state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()  # may run claude
+        mode = state["mode"]
+        if mode == "none":
+            raise ApiError("no_ai", "No AI is connected")
+        provider = "claude_code" if mode == "connected" else "copy_paste"
+        definition = registry.get(tailoring.TASK)
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed")
+            request = tailoring.prepare(self._conn, profile_id, tailoring_id, user_language=language)
+            if request["fresh"]:  # what the user typed also goes to the Your Data inbox, once
+                for key in ("emphasis", "angle", "notes"):
+                    try:
+                        if notes.capture(profile_id, request["inputs"].get(key, ""), key) is not None:
+                            activity.log(
+                                self._conn, profile_id, "notes_captured", None,
+                                {"source": key, "characters": len(request["inputs"][key])},
+                            )
+                    except NotesError:
+                        log.warning("a tailoring field could not be kept in the inbox")
+            previous = None
+            if before["status"] == "failed" and before["proposal_id"]:
+                try:
+                    previous = proposals.get(self._conn, before["proposal_id"])
+                except KeyError:
+                    previous = None
+            proposal_id = proposals.create(self._conn, profile_id, tailoring.TASK, provider, request["payload"])
+            tailoring.set_proposal(self._conn, profile_id, tailoring_id, proposal_id)
+            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": tailoring.TASK, "provider": provider})
+        prompt = prompting.build_prompt(definition, request["payload"])
+        if mode == "copy_paste" and previous is not None and previous.get("raw_answer"):
+            errors = [line for line in (before["error"] or "").split("\n") if line] or ["The answer could not be used."]
+            prompt = correction_request(definition, str(previous["raw_answer"]), errors)
+        sent = prompting.sent_summary(definition, request["payload"])
+        sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
+        return {
+            "proposal_id": proposal_id,
+            "prompt": prompt,
+            "sent": sent,
+            "mode": mode,
+            "task": tailoring.TASK,
+            "tailoring_id": tailoring_id,
+        }
+
+    @_endpoint()
+    @_tailor_errors
+    def tailoring_complete(self, tailoring_id: Any, proposal_id: Any) -> Dict[str, Any]:
+        """Use the answer of ``proposal_id`` (a request made for this tailoring). Once done,
+        asking again returns the same résumé."""
+        profile_id = self._profile_id()
+        record = tailoring.get(self._conn, profile_id, tailoring_id)
+        proposal = self._owned_proposal(proposal_id)
+        sent = tailoring.request_of(self._conn, profile_id, tailoring_id)
+        if proposal["profile_id"] != profile_id or proposal["task"] != tailoring.TASK or proposal["request"] != sent:
+            raise ApiError("not_found", "This answer is not for this job ad")
+        if record["status"] == "done":
+            return record
+        if proposal["status"] != "pending" or proposal["parsed"] is None:
+            raise ApiError("not_pending", "There is no answer to use yet")
+        try:
+            done = tailoring.complete(self._conn, profile_id, tailoring_id, proposal["parsed"])
+        except TailoringError as exc:
+            if exc.code != "bad_answer":
+                raise
+            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            definition = registry.get(tailoring.TASK)
+            raw = proposal["raw_answer"] or json.dumps(proposal["parsed"], ensure_ascii=False)
+            raise ApiError(
+                "bad_answer", str(exc),
+                {"errors": exc.errors, "correction": correction_request(definition, str(raw), exc.errors)},
+            )
+        proposals.decide(self._conn, str(proposal["id"]), "accepted")
+        activity.log(
+            self._conn, profile_id, "resume_tailored", done["result_document_id"],
+            {
+                "title": activity.document_title(self._conn, profile_id, done["result_document_id"]),
+                "company": (done["job_ad"] or {}).get("company"),
+                "checks": len(done["checks"]),
+            },
+        )
+        return done
+
+    @_endpoint()
+    @_tailor_errors
+    def tailoring_get(self, tailoring_id: Any) -> Dict[str, Any]:
+        return tailoring.get(self._conn, self._profile_id(), tailoring_id)
+
+    @_endpoint()
+    def tailorings_open(self) -> List[Dict[str, Any]]:
+        return tailoring.list_open(self._conn, self._profile_id())
+
+    @_endpoint()
+    def tailoring_for_document(self, document_id: Any) -> Optional[Dict[str, Any]]:
+        return tailoring.for_document(self._conn, self._profile_id(), document_id)
+
+    @_endpoint()
+    @_tailor_errors
+    def tailoring_discard(self, tailoring_id: Any) -> None:
+        tailoring.discard(self._conn, self._profile_id(), tailoring_id)
+
+    del _tailor_errors  # a decorator for the methods above, not a method of the bridge
