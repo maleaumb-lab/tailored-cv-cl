@@ -437,7 +437,7 @@ class Api:
         profile_id = self._profile_id()
         kind = _source_kind(kind)
         path = self._ask_for_source_file()
-        return source_files.add(self._conn, profile_id, kind, path)
+        return self._source_added(profile_id, source_files.add(self._conn, profile_id, kind, path))
 
     @_endpoint(locked=False)
     def source_add_dropped(self, kind: Any, name: Any, data_base64: Any) -> Dict[str, Any]:
@@ -456,7 +456,8 @@ class Api:
             staged = Path(folder) / ("upload" + extension)
             staged.write_bytes(data)
             del data
-            return source_files.add(self._conn, profile_id, kind, staged, original_name=clean)
+            added = source_files.add(self._conn, profile_id, kind, staged, original_name=clean)
+        return self._source_added(profile_id, added)
 
     @_endpoint()
     def source_list(self) -> List[Dict[str, Any]]:
@@ -464,7 +465,23 @@ class Api:
 
     @_endpoint()
     def source_delete(self, file_id: Any) -> None:
-        source_files.delete(self._conn, self._profile_id(), file_id)
+        profile_id = self._profile_id()
+        row = next((f for f in source_files.list_all(self._conn, profile_id) if f["id"] == file_id), None)
+        source_files.delete(self._conn, profile_id, file_id)
+        if row is not None:
+            activity.log(
+                self._conn, profile_id, "source_deleted", row["id"],
+                {"file": row["original_name"], "kind": row["kind"]},
+            )
+
+    def _source_added(self, profile_id: str, row: Dict[str, Any]) -> Dict[str, Any]:
+        """Record a newly kept file in the App log (a duplicate adds nothing, so no event)."""
+        if not row.get("duplicate"):
+            activity.log(
+                self._conn, profile_id, "source_added", row["id"],
+                {"file": row["original_name"], "kind": row["kind"]},
+            )
+        return row
 
     @_endpoint(locked=False)
     def source_reveal(self, file_id: Any) -> None:

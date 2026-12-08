@@ -21,7 +21,7 @@ def test_kinds():
     assert activity.KINDS == (
         "profile_opened", "document_created", "document_saved", "document_exported",
         "document_deleted", "ai_request", "notes_added", "notes_captured",
-        "data_exported", "data_imported",
+        "data_exported", "data_imported", "source_added", "source_deleted",
     )
 
 

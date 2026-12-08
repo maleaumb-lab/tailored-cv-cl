@@ -268,3 +268,39 @@ def test_reveal_failure_is_not_an_error(api, monkeypatch):
 
     monkeypatch.setattr(api_module.subprocess, "run", boom)
     ok(api.source_reveal(row["id"]))
+
+
+# ---------- the App log (Your Data) records the files brought in and removed ----------
+
+def _source_events(api):
+    from tailored import activity
+
+    return [
+        (e["kind"], e["ref_id"], e["data"])
+        for e in reversed(activity.list_events(api._conn, api._active_id))
+        if e["kind"].startswith("source_")
+    ]
+
+
+def test_adding_and_removing_files_is_recorded(api, tmp_path):
+    open_new(api)
+    dropped = ok(api.source_add_dropped("resume", "My CV.docx", b64(b"docx bytes")))
+    picked = tmp_path / "Lettre.pdf"
+    picked.write_bytes(b"pdf bytes")
+    api.attach_window(FakeWindow((str(picked),)))
+    chosen = ok(api.source_choose("letter"))
+    ok(api.source_add_dropped("resume", "Copy.docx", b64(b"docx bytes")))  # a duplicate: nothing new
+    ok(api.source_delete(dropped["id"]))
+    assert _source_events(api) == [
+        ("source_added", dropped["id"], {"file": "My CV.docx", "kind": "resume"}),
+        ("source_added", chosen["id"], {"file": "Lettre.pdf", "kind": "letter"}),
+        ("source_deleted", dropped["id"], {"file": "My CV.docx", "kind": "resume"}),
+    ]
+
+
+def test_a_refused_file_records_nothing(api):
+    open_new(api)
+    err(api.source_add_dropped("resume", "x.exe", b64(b"MZ")))
+    err(api.source_add_dropped("resume", "a.pdf", b64(b"")))
+    err(api.source_delete("nope"))
+    assert _source_events(api) == []

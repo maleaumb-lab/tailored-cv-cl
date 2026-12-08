@@ -14,6 +14,7 @@ const TABS = ['industry', 'production', 'log', 'notes'];
 const KINDS = [
   'profile_opened', 'document_created', 'document_saved', 'document_exported', 'document_deleted',
   'ai_request', 'notes_added', 'notes_captured', 'data_exported', 'data_imported',
+  'source_added', 'source_deleted',
 ];
 const CATEGORIES = ['generic', 'specific', 'industry'];
 const MAX_INPUT = 30000;
@@ -509,6 +510,12 @@ function eventText(event) {
         file: d.file || '',
         notes: count(Number(d.notes) || 0, 'data.count.note'),
         documents: count(Number(d.documents) || 0, 'data.count.resume'),
+      });
+    case 'source_added':
+    case 'source_deleted':
+      return t(`data.log.${event.kind}`, {
+        file: d.file || '',
+        kind: t(d.kind === 'letter' ? 'data.log.source_kind.letter' : 'data.log.source_kind.resume'),
       });
     case 'data_imported':
       return t('data.log.data_imported', {

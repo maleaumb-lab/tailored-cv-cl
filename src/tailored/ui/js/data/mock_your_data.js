@@ -183,6 +183,23 @@ export function installYourDataMock(api, env) {
   wrap('document_create', (doc) => log(db.active, 'document_created', doc.id, { title: doc.title }));
   wrap('document_duplicate', (doc) => log(db.active, 'document_created', doc.id, { title: doc.title }));
   wrap('document_save', (doc) => log(db.active, 'document_saved', doc.id, { title: doc.title }));
+  wrap('document_export_pdf', (data, id) => {
+    const file = String(data.path).split('/').pop();
+    log(db.active, 'document_exported', id, { path: data.path, file, exists: true });
+  });
+  const sourceAdded = (row) => {
+    if (!row.duplicate) log(db.active, 'source_added', row.id, { file: row.original_name, kind: row.kind });
+  };
+  wrap('source_choose', sourceAdded);
+  wrap('source_add_dropped', sourceAdded);
+  const deleteSource = api.source_delete;
+  api.source_delete = (id) => {
+    const listed = api.source_list();
+    const row = listed && listed.ok ? listed.data.find((f) => f.id === id) : null;
+    const result = deleteSource(id);
+    if (result.ok && row) log(db.active, 'source_deleted', id, { file: row.original_name, kind: row.kind });
+    return result;
+  };
   const deleteDocument = api.document_delete;
   api.document_delete = (id) => {
     const doc = env.ownDocument(id);

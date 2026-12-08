@@ -29,6 +29,8 @@ KINDS = (
     "notes_captured",
     "data_exported",
     "data_imported",
+    "source_added",
+    "source_deleted",
 )
 PAGE_SIZE = 100
 
