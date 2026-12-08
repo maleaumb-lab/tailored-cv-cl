@@ -3,7 +3,8 @@
 // kept in the card and given back, the outline or the centred card, and the automatic start
 // that happens only once. No Python: markSeen is a counter.
 import { test, assert, assertEqual, run } from './harness.js';
-import { createTourState, placeCard, TOUR_STEPS, unionRect } from '/js/tour/tour_logic.js';
+import { createTourState, placeCard, replayTour, TOUR_STEPS, unionRect } from '/js/tour/tour_logic.js';
+import { wireHelpMenu } from '/js/tour/help_menu.js';
 import { autoStartTour, resetAutoStart, startTour, tourIsOpen } from '/js/tour/tour.js';
 import * as i18n from '/js/i18n.js';
 
@@ -65,15 +66,19 @@ test('next on the last step finishes; skip ends at once; nothing moves afterward
   assertEqual(k.index, 1);
 });
 
-test('the card goes right of a sidebar item, else below, else centred', () => {
+test('the card goes right of a sidebar item, else below, else over the page away from the target', () => {
   const view = { width: 1000, height: 700 };
   const card = { width: 300, height: 180 };
   assertEqual(placeCard({ left: 10, top: 100, right: 200, bottom: 132 }, card, view).side, 'right');
   const below = placeCard({ left: 300, top: 50, right: 990, bottom: 300 }, card, view);
   assertEqual([below.side, below.top], ['below', 314]);
   assert(below.left + card.width <= view.width - 12, 'kept inside');
-  assertEqual(placeCard({ left: 0, top: 0, right: 1000, bottom: 700 }, card, view), null);
+  const tall = placeCard({ left: 250, top: 40, right: 990, bottom: 560 }, card, view);
+  assertEqual([tall.side, tall.top], ['over-bottom', 700 - 12 - 180]);
+  const low = placeCard({ left: 250, top: 150, right: 990, bottom: 690 }, card, view);
+  assertEqual([low.side, low.top], ['over-top', 12]);
   assertEqual(placeCard(null, card, view), null);
+  assertEqual(placeCard({ left: 0, top: 0, right: 10, bottom: 10 }, card, { width: 200, height: 100 }), null, 'window too small');
 });
 
 test('several targets are outlined together', () => {
@@ -192,6 +197,120 @@ test('a failed save of the flag still closes the tour', async () => {
   console.error = original;
   assert(!tourIsOpen(), 'closed');
   assertEqual(errors.length, 1);
+});
+
+test('a dialog opening during the tour ends it unrecorded and leaves the app to the dialog', async () => {
+  document.getElementById('before').focus();
+  const { marks, ends } = open();
+  const backdrop = document.createElement('div');
+  backdrop.className = 'dialog-backdrop';
+  const button = document.createElement('button');
+  backdrop.append(button);
+  document.body.append(backdrop);
+  button.focus();
+  await tick();
+  assert(!tourIsOpen(), 'closed');
+  assertEqual([marks.length, ends], [0, ['interrupted']]);
+  assertEqual(app.getAttribute('aria-hidden'), 'true', 'the app stays hidden while the dialog shows');
+  assertEqual(document.activeElement, button, 'focus stays in the dialog');
+  backdrop.remove();
+  app.inert = false;
+  app.removeAttribute('aria-hidden');
+});
+
+test('the tailor step outlines Home\'s tailor block, card or no card', () => {
+  const body = document.createElement('div');
+  body.id = 'home-body';
+  body.style.cssText = 'position:fixed;left:240px;top:40px;width:500px';
+  const block = document.createElement('div');
+  block.className = 'tailor-home';
+  block.style.height = '120px';
+  block.textContent = 'Bring in a résumé first';
+  body.append(block);
+  document.body.append(body);
+  const { tour, q } = open();
+  while (tour.element.dataset.step !== 'tailor') key('ArrowRight');
+  assert(!tour.element.classList.contains('is-centred'), 'outlined');
+  const spot = q('.tour-spot').getBoundingClientRect();
+  const box = block.getBoundingClientRect();
+  assert(spot.top <= box.top && spot.bottom >= box.bottom, 'the outline surrounds it');
+  tour.end('skipped');
+  body.remove();
+});
+
+// A ResizeObserver driven by hand (the headless page renders too few frames for a real one to
+// report in time): it records what it watches.
+test('the outline follows its target when Home changes size', () => {
+  const Real = window.ResizeObserver;
+  const observers = [];
+  window.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.targets = []; observers.push(this); }
+    observe(target) { this.targets.push(target); }
+    unobserve() {}
+    disconnect() { this.targets = []; }
+  };
+  const body = document.createElement('div');
+  body.id = 'home-body';
+  body.style.cssText = 'position:fixed;left:240px;top:40px;width:500px';
+  const zones = document.createElement('div');
+  zones.className = 'zones';
+  zones.style.height = '60px';
+  body.append(zones);
+  document.body.append(body);
+  try {
+    const { tour, q } = open();
+    key('ArrowRight'); // bring_in
+    const watcher = observers[observers.length - 1];
+    assert(watcher.targets.includes(zones) && watcher.targets.includes(body), 'watches the target and Home');
+    const before = parseFloat(q('.tour-spot').style.height); // the drawn size eases in: read the set one
+    zones.style.height = '160px';
+    watcher.callback([]);
+    const after = parseFloat(q('.tour-spot').style.height);
+    assertEqual(Math.round(after - before), 100);
+    tour.end('skipped');
+    assertEqual(watcher.targets, [], 'let go of at the end');
+  } finally {
+    window.ResizeObserver = Real;
+    body.remove();
+  }
+});
+
+test('Help > Welcome tour gives focus back to the Help button first', () => {
+  const help = document.createElement('button');
+  help.type = 'button';
+  document.getElementById('sidebar').append(help);
+  let focused = null;
+  wireHelpMenu(help, () => { focused = document.activeElement; });
+  help.click();
+  assertEqual(help.getAttribute('aria-expanded'), 'true');
+  document.getElementById('help-tour').click();
+  assertEqual(focused, help);
+  assertEqual(document.querySelector('.help-menu'), null);
+  help.remove();
+});
+
+// ---------- replaying it ----------
+
+function replayWith({ view = 'settings', leave = true, already = false } = {}) {
+  const log = [];
+  const done = replayTour({
+    isOpen: () => already,
+    currentView: () => view,
+    confirmLeave: async () => { log.push('ask'); return leave; },
+    goHome: () => log.push('home'),
+    open: () => log.push('open'),
+  });
+  return done.then((opened) => ({ opened, log }));
+}
+
+test('replaying asks about a pending import first, and a refusal changes nothing', async () => {
+  assertEqual(await replayWith({ view: 'import', leave: false }), { opened: false, log: ['ask'] });
+  assertEqual(await replayWith({ view: 'import', leave: true }), { opened: true, log: ['ask', 'home', 'open'] });
+});
+
+test('replaying from Home stays on Home; a tour already open is left alone', async () => {
+  assertEqual(await replayWith({ view: 'home' }), { opened: true, log: ['ask', 'open'] });
+  assertEqual(await replayWith({ already: true }), { opened: false, log: [] });
 });
 
 // ---------- the automatic start ----------

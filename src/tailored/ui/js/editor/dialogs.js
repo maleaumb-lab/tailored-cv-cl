@@ -40,7 +40,7 @@ export function openDialog({ title, lead, body = [], actions, dismiss = 'cancel'
       closed = true;
       openCount -= 1;
       backdrop.remove();
-      if (appRoot && !document.querySelector('.dialog-backdrop')) {
+      if (appRoot && !document.querySelector('.dialog-backdrop, .picker-backdrop, .tour-layer')) {
         appRoot.inert = false;
         appRoot.removeAttribute('aria-hidden');
       }

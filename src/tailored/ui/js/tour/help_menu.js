@@ -34,7 +34,7 @@ export function wireHelpMenu(button, onTour) {
         id: 'help-tour',
         on: {
           click: () => {
-            close();
+            close({ restoreFocus: true }); // the tour gives focus back to the Help button
             onTour();
           },
         },

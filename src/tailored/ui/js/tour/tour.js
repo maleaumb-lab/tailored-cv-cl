@@ -39,9 +39,12 @@ export function autoStartTour({ due, start }) {
   return true;
 }
 
-// Resolves once the opening screen and the profile picker are gone (or after 15 s at most).
+// Another modal window: the picker or a dialog (the quit guard, an editor question, the AI panel).
+const MODALS = '.picker-backdrop, .dialog-backdrop';
+
+// Resolves once the opening screen, the profile picker and any dialog are gone (or after 15 s at most).
 export function whenAppReady() {
-  const busy = () => Boolean(document.getElementById('splash') || document.querySelector('.picker-backdrop'));
+  const busy = () => Boolean(document.getElementById('splash') || document.querySelector(MODALS));
   return new Promise((resolve) => {
     const end = Date.now() + READY_GIVE_UP_MS;
     (function check() {
@@ -64,6 +67,9 @@ function inViewport(r) {
 
 // options: {appRoot, markSeen() -> Promise, onEnd(outcome)}
 // Returns {element, state, end(outcome)}; a tour already open is returned as it is.
+// end('skipped' | 'finished') records it as seen. A modal window opening meanwhile (the quit
+// guard, for example) ends it as 'interrupted': not recorded, so it shows again at the next
+// launch, and focus and the inert app are left to that window.
 export function startTour(options = {}) {
   if (current) return current;
   const appRoot = options.appRoot || document.getElementById('app');
@@ -71,8 +77,6 @@ export function startTour(options = {}) {
   const steps = TOUR_STEPS;
   const state = createTourState(steps.length);
   const returnFocus = document.activeElement;
-  const wasInert = appRoot ? appRoot.inert : false;
-  const wasHidden = appRoot ? appRoot.getAttribute('aria-hidden') : null;
 
   const counter = h('span', { class: 'tour-counter' });
   const skip = h('button', { type: 'button', class: 'btn tour-skip', text: t('tour.skip') });
@@ -90,9 +94,24 @@ export function startTour(options = {}) {
   const spot = h('div', { class: 'tour-spot', 'aria-hidden': 'true' });
   const layer = h('div', { class: 'tour-layer' }, spot, card);
 
-  function targetRect(step) {
+  function targetElements(step) {
     const els = [];
     for (const selector of step.target) els.push(...Array.from(document.querySelectorAll(selector)));
+    return els;
+  }
+
+  // Home fills in after it shows (the résumé check, the files): the outline follows its targets
+  // and Home's body as they change size.
+  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => place()) : null;
+  function watchSizes(step) {
+    if (!sizes) return;
+    sizes.disconnect();
+    const body = document.getElementById('home-body');
+    for (const el of body ? targetElements(step).concat(body) : targetElements(step)) sizes.observe(el);
+  }
+
+  function targetRect(step) {
+    const els = targetElements(step);
     if (!els.length) return null;
     let rect = unionRect(els.map(visibleRect));
     // Part of the target below the fold (a short window): bring it into view once.
@@ -147,6 +166,7 @@ export function startTour(options = {}) {
     back.hidden = state.isFirst;
     layer.dataset.step = step.id;
     place();
+    watchSizes(step);
     if (backHadFocus && back.hidden) next.focus();
   }
 
@@ -171,29 +191,39 @@ export function startTour(options = {}) {
 
   const onResize = () => place();
 
+  // A modal window opening over the app ends the tour at once (see above).
+  const modals = new MutationObserver(() => {
+    if (document.querySelector(MODALS)) controller.end('interrupted');
+  });
+
   const controller = {
     element: layer,
     state,
     end(outcome) {
       if (current !== controller) return;
       current = null;
-      if (!state.ended) state.outcome = outcome === 'finished' ? 'finished' : 'skipped';
+      const interrupted = outcome === 'interrupted';
+      if (!state.ended) state.outcome = interrupted ? 'interrupted' : outcome === 'finished' ? 'finished' : 'skipped';
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
+      modals.disconnect();
+      if (sizes) sizes.disconnect();
       layer.remove();
-      if (appRoot) {
-        appRoot.inert = wasInert;
-        if (wasHidden === null) appRoot.removeAttribute('aria-hidden');
-        else appRoot.setAttribute('aria-hidden', wasHidden);
+      // Another modal window keeps the app inert until it closes itself.
+      if (appRoot && !document.querySelector(MODALS)) {
+        appRoot.inert = false;
+        appRoot.removeAttribute('aria-hidden');
       }
-      if (returnFocus && returnFocus.isConnected && returnFocus !== document.body) returnFocus.focus();
-      else {
-        const heading = document.querySelector('#view h1');
-        if (heading) heading.focus({ preventScroll: true });
+      if (!interrupted) {
+        if (returnFocus && returnFocus.isConnected && returnFocus !== document.body) returnFocus.focus();
+        else {
+          const heading = document.querySelector('#view h1');
+          if (heading) heading.focus({ preventScroll: true });
+        }
+        Promise.resolve()
+          .then(() => markSeen())
+          .catch((exc) => console.error('tour', exc)); // the tour shows again next launch: harmless
       }
-      Promise.resolve()
-        .then(() => markSeen())
-        .catch((exc) => console.error('tour', exc)); // the tour shows again next launch: harmless
       if (options.onEnd) options.onEnd(state.outcome);
     },
   };
@@ -203,6 +233,7 @@ export function startTour(options = {}) {
   next.addEventListener('click', () => go(() => state.next()));
   window.addEventListener('keydown', onKey, true);
   window.addEventListener('resize', onResize);
+  modals.observe(document.body, { childList: true });
 
   if (appRoot) {
     appRoot.inert = true; // older WebKit ignores this; aria-hidden, the layer and the Tab trap still apply

@@ -17,6 +17,7 @@ import { renderAnalytics } from './analytics/analytics.js'; // Analytics
 import { confirmLeaveImport, leaveImport, renderImport } from './import/import_view.js'; // Import a file
 import { leaveSpotter, renderSpotter } from './spotter/spotter.js'; // Job Spotter
 import { autoStartTour, startTour, tourIsOpen, whenAppReady } from './tour/tour.js'; // Welcome tour
+import { replayTour } from './tour/tour_logic.js'; // Welcome tour
 import { wireHelpMenu } from './tour/help_menu.js'; // Welcome tour
 
 const t = i18n.t;
@@ -150,18 +151,23 @@ function setAi(ai) {
 // ---------- welcome tour ----------
 
 // From Help > Welcome tour and Settings: the tour runs over Home, where its steps point.
-// Going to Home is what the sidebar's Home does: an open document stays as it is in its editor.
+// A pending import asks first, as when another profile is opened; an open document stays as it
+// is in its editor (as with the sidebar's Home).
 function showTour() {
-  if (tourIsOpen()) return;
-  if (router.current() !== 'home') router.go('home', {}, { focus: false });
-  openTour();
+  return replayTour({
+    isOpen: tourIsOpen,
+    currentView: () => router.current(),
+    confirmLeave: confirmLeaveImport,
+    goHome: () => router.go('home', {}, { focus: false }),
+    open: openTour,
+  });
 }
 
 function openTour() {
   startTour({
     appRoot: $('app'),
-    onEnd() {
-      state.tourDue = false;
+    onEnd(outcome) {
+      if (outcome !== 'interrupted') state.tourDue = false;
     },
   });
 }

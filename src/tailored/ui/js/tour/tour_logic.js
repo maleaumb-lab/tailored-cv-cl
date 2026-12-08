@@ -9,7 +9,7 @@ export const TOUR_STEPS = [
   { id: 'bring_in', target: ['#home-body .zones'] },
   { id: 'documents', target: ['.sidebar [data-view="history"]'] },
   { id: 'editor', target: ['.sidebar [data-view="resume_editor"]', '.sidebar [data-view="letter_editor"]'] },
-  { id: 'tailor', target: ['#home-body .tailor-card'] },
+  { id: 'tailor', target: ['#home-body .tailor-home'] }, // the card, or the line asking for a résumé first
   { id: 'spotter', target: ['.sidebar [data-view="spotter"]'] },
   { id: 'help', target: ['#help-button'] },
 ];
@@ -51,7 +51,9 @@ export function createTourState(count) {
 
 // Where the card goes beside a target rectangle {left, top, right, bottom} in a viewport
 // {width, height}, for a card {width, height}: to the right, else below, else above, else to
-// the left, else null (centred). Always kept `margin` inside the viewport.
+// the left; with no room on any side, over the dimmed page at the top or the bottom of the
+// window, whichever is further from the target, so its outline stays in sight. Null (centred)
+// only without a target or in a window smaller than the card. Always `margin` inside the viewport.
 export function placeCard(target, card, viewport, gap = 14, margin = 12) {
   if (!target) return null;
   const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
@@ -72,7 +74,22 @@ export function placeCard(target, card, viewport, gap = 14, margin = 12) {
   if (target.left - gap - card.width >= margin) {
     return { side: 'left', left: target.left - gap - card.width, top: clamp(middleY, margin, maxTop) };
   }
-  return null;
+  const roomAbove = target.top;
+  const roomBelow = viewport.height - target.bottom;
+  const left = clamp(middleX, margin, maxLeft);
+  return roomBelow >= roomAbove ? { side: 'over-bottom', left, top: maxTop } : { side: 'over-top', left, top: margin };
+}
+
+// Help > Welcome tour and Settings: the tour runs over Home, where its steps point. A pending
+// import asks first (confirmLeave() -> false keeps it, and no tour); going to Home is then what
+// the sidebar's Home does. Returns whether the tour opened.
+export async function replayTour({ isOpen, currentView, confirmLeave, goHome, open }) {
+  if (isOpen()) return false;
+  if (!(await confirmLeave())) return false;
+  if (isOpen()) return false; // opened meanwhile
+  if (currentView() !== 'home') goHome();
+  open();
+  return true;
 }
 
 // The smallest rectangle around several, or null for none.
