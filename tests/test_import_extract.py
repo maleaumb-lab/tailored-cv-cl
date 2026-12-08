@@ -375,6 +375,32 @@ def test_a_page_that_unpacks_to_too_much_drawing_is_refused_at_once(tmp_path):
     assert time.monotonic() - start < 1.5
 
 
+def _inline_image():
+    size = 2048
+    # Raw gray samples include bytes that resemble PDF operators, including EI and Tj.
+    samples = (b" EI Tj " * (size * size // 7 + 1))[:size * size]
+    return b"q\nBI /W %d /H %d /CS /G /BPC 8 ID\n" % (size, size) + samples + b"\nEI\nQ\n"
+
+
+@pytest.mark.parametrize("in_form", [False, True])
+def test_large_inline_image_does_not_count_as_page_drawing(tmp_path, in_form):
+    image = _inline_image()
+    if in_form:
+        path = F.raw_page_pdf(tmp_path / "i.pdf", F._SOME_TEXT + b"/Fm1 Do\n", {"Fm1": image})
+    else:
+        path = F.raw_page_pdf(tmp_path / "i.pdf", image + F._SOME_TEXT)
+    assert texts(X.extract(path))[0] == "Camille Durand line 0"
+
+
+def test_repeated_inline_images_still_count_toward_the_overall_stream_cap(tmp_path, monkeypatch):
+    image = _inline_image()
+    monkeypatch.setattr(X, "MAX_PAGE_STREAM_BYTES", len(image) * 2)
+    path = F.raw_page_pdf(tmp_path / "i.pdf", F._SOME_TEXT + b"/Fm1 Do\n" * 3, {"Fm1": image})
+    with pytest.raises(X.ImportError, match="too much drawing") as exc:
+        X.extract(path)
+    assert exc.value.code == "import_too_long"
+
+
 def test_a_page_just_under_the_content_cap_stops_about_on_time(tmp_path):
     import time
 

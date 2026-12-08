@@ -898,13 +898,13 @@ PDF_SECONDS = 60.0  # reading a PDF stops after this long (checked between pages
 # own passes cannot be interrupted, so their input is bounded). A dense résumé page drawn letter
 # by letter has about 4,000; at this cap one page takes about 1.5 s here.
 MAX_TEXT_OPS = 15000
-# The page's content once unpacked, the forms it draws (Form XObjects) counted each time they
-# are drawn. pypdf goes through all of it twice and neither pass can be interrupted: about 1 s
-# per MB each on the development Mac. A résumé page is usually under 200 KB (the cap on text
-# pieces above is about 500 KB), so 1 MB leaves room and bounds the late stop to about 1 s.
+# Bound unpacked drawing operators separately from inline image samples. Form XObjects count
+# each time they are drawn against both limits.
 MAX_PAGE_CONTENT = 1024 * 1024
+MAX_PAGE_STREAM_BYTES = 8 * 1024 * 1024
 _TEXT_OP = re.compile(rb"(?<![A-Za-z])T[Jj](?![A-Za-z])")
 _DO_OP = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do(?![A-Za-z])")
+_INLINE_IMAGE = re.compile(rb"(?<![A-Za-z0-9/])BI[\x00\t\n\f\r ]*(?=[/%])")
 _FORM_DEPTH = 8
 _CHECK_ROWS = 200  # the clock is asked again after this many rows of one page
 
@@ -943,10 +943,10 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
     two_columns = 0
     for page in reader.pages:
         clock.check()
-        size, ops = _page_cost(page)
+        size, ops, stream_bytes = _page_cost(page)
         if ops > MAX_TEXT_OPS:
             raise ImportError("import_too_long", "A page of this PDF draws its text in too many pieces to be read.")
-        if size > MAX_PAGE_CONTENT:
+        if size > MAX_PAGE_CONTENT or stream_bytes > MAX_PAGE_STREAM_BYTES:
             raise ImportError("import_too_long", "A page of this PDF holds too much drawing to be read.")
         clock.check()
         pieces = _pdf_pieces(page, clock)
@@ -1045,32 +1045,63 @@ def _pdf_pieces(page: Any, clock: Optional[_Clock] = None) -> List[List[Any]]:
 
 
 def _text_ops(page: Any) -> int:
-    """How many text-drawing operators the page draws, its forms included (without parsing it)."""
+    """How many text-drawing operators the page draws, its forms included."""
     return _page_cost(page)[1]
 
 
-def _page_cost(page: Any) -> Tuple[int, int]:
-    """(bytes of content, text-drawing operators) pypdf will go through for the page: its own
-    content, plus each form (Form XObject) as many times as it is drawn, forms inside forms
-    too. Counted without parsing; stops counting once past the caps."""
-    memo: Dict[Any, Tuple[int, int]] = {}
+def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[str]]]:
+    """Use pypdf's parser to distinguish inline image samples from the surrounding operators."""
+    if not _INLINE_IMAGE.search(data):
+        return None
 
-    def cost(data: bytes, resources: Any, depth: int, inside: Tuple[Any, ...]) -> Tuple[int, int]:
-        size, ops = len(data), len(_TEXT_OP.findall(data))
+    from pypdf.generic import ContentStream, DecodedStreamObject
+
+    stream = DecodedStreamObject()
+    stream.set_data(data)
+    try:
+        operations = ContentStream(stream, pdf).operations
+    except MemoryError:
+        raise
+    except Exception:
+        return None  # apply the ordinary caps to all bytes if the stream cannot be parsed
+    size, ops, draws = len(data), 0, []
+    for operands, operator in operations:
+        if operator == b"INLINE IMAGE":
+            size -= len(operands["data"])
+        elif operator in (b"Tj", b"TJ"):
+            ops += 1
+        elif operator == b"Do" and operands:
+            draws.append(str(operands[0]))
+    return size, ops, draws
+
+
+def _page_cost(page: Any) -> Tuple[int, int, int]:
+    """(drawing bytes, text operators, total unpacked bytes) for a page and its drawn forms."""
+    memo: Dict[Any, Tuple[int, int, int]] = {}
+
+    def cost(data: bytes, resources: Any, depth: int, inside: Tuple[Any, ...]) -> Tuple[int, int, int]:
+        raw = len(data)
+        if raw > MAX_PAGE_STREAM_BYTES:
+            return raw, 0, raw
+        inline = _inline_image_cost(data, page.pdf)
+        if inline is None:
+            size, ops = raw, len(_TEXT_OP.findall(data))
+            draws = ("/" + m.group(1).decode("latin-1") for m in _DO_OP.finditer(data))
+        else:
+            size, ops, draws = inline
         if depth >= _FORM_DEPTH:
-            return size, ops
+            return size, ops, raw
         forms = {}
         try:
             xobjects = resources.get_object().get("/XObject") if resources is not None else None
             xobjects = xobjects.get_object() if xobjects is not None else {}
         except Exception:
             xobjects = {}
-        for match in _DO_OP.finditer(data):
-            if size > MAX_PAGE_CONTENT or ops > MAX_TEXT_OPS:
+        for name in draws:
+            if size > MAX_PAGE_CONTENT or ops > MAX_TEXT_OPS or raw > MAX_PAGE_STREAM_BYTES:
                 break
-            name = "/" + match.group(1).decode("latin-1")
             if name not in forms:
-                forms[name] = (0, 0)
+                forms[name] = (0, 0, 0)
                 try:
                     ref = xobjects.get(name)
                     key = getattr(ref, "idnum", None) or id(ref)
@@ -1079,24 +1110,34 @@ def _page_cost(page: Any) -> Tuple[int, int]:
                         if key not in memo:
                             memo[key] = cost(form.get_data(), form.get("/Resources"), depth + 1, inside + (key,))
                         forms[name] = memo[key]
+                except MemoryError:
+                    raise
                 except Exception:
                     pass
-            size += forms[name][0]
-            ops += forms[name][1]
-        return size, ops
+            form_size, form_ops, form_raw = forms[name]
+            size += form_size
+            ops += form_ops
+            raw += form_raw
+        return size, ops, raw
 
     try:
         contents = page.get("/Contents")
         if contents is None:
-            return 0, 0
+            return 0, 0, 0
         contents = contents.get_object()
-        parts = list(contents) if isinstance(contents, list) else [contents]
-        data = b"\n".join(part.get_object().get_data() for part in parts)
-        return cost(data, page.get("/Resources"), 0, ())
-    except ImportError:
+        parts = contents if isinstance(contents, list) else [contents]
+        streams, raw = [], 0
+        for part in parts:
+            data = part.get_object().get_data()
+            raw += len(data) + bool(streams)
+            if raw > MAX_PAGE_STREAM_BYTES:
+                return raw, 0, raw
+            streams.append(data)
+        return cost(b"\n".join(streams), page.get("/Resources"), 0, ())
+    except (ImportError, MemoryError):
         raise
     except Exception:
-        return 0, 0
+        return 0, 0, 0
 
 
 class _PieceIndex:
