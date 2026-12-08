@@ -264,3 +264,20 @@ def test_the_old_home_placeholder_strings_and_styles_are_gone(en, fr):
     # .back-btn stays: Your Data's topic view uses it
     assert ".back-btn" in css
     assert "back-btn" in (UI / "js" / "data" / "your_data.js").read_text(encoding="utf-8")
+
+
+def test_your_data_styles_never_reach_the_resume_page():
+    """index.html loads doc.css (the résumé page) and data.css together: a data.css rule may
+    name a class the résumé also uses only below one of its own containers."""
+    doc_classes = set(re.findall(r"\.([A-Za-z][\w-]*)", (UI / "css" / "doc.css").read_text(encoding="utf-8")))
+    css = re.sub(r"/\*.*?\*/", "", (UI / "css" / "data.css").read_text(encoding="utf-8"), flags=re.S)
+    leaks = []
+    for block in re.findall(r"([^{}]+)\{", css):
+        for selector in block.split(","):
+            parts = selector.split()
+            if not parts or parts[0].startswith("@"):
+                continue
+            last = parts[-1]
+            if len(parts) == 1 and set(re.findall(r"\.([A-Za-z][\w-]*)", last)) & doc_classes:
+                leaks.append(selector.strip())
+    assert leaks == []
