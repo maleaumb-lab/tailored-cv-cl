@@ -66,13 +66,13 @@ async function main() {
       document.documentElement.style.setProperty('--doc-paper-height', `${paper.heightMm}mm`);
     }
     document.documentElement.lang = doc.content.language;
-    // The root's Modern tint (doc.css, print) is the résumé's side column: a letter has none.
+    // The root background (doc.css, print) paints the sidebar for résumé templates that use it.
     if (doc.content.kind === 'letter') document.documentElement.dataset.docKind = 'letter';
     else document.documentElement.dataset.docTemplate = key;
     document.title = doc.title;
     document.body.appendChild(sheet);
     await settle(sheet);
-    // The page count the screen layout predicts (doc.css sizes the Modern tint with it; the
+    // The page count the screen layout predicts (doc.css sizes the sidebar background with it; the
     // screen-only pushes are ignored in print, where WebKit breaks the pages itself).
     const { pages } = render.layoutPages(sheet, paper);
     document.documentElement.style.setProperty('--doc-print-pages', String(pages));

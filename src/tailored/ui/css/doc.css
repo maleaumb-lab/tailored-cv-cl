@@ -899,6 +899,8 @@
 
 .doc-tpl-contrast {
   --doc-accent: #293E4E;
+  --doc-tint: var(--doc-accent);
+  --doc-sidebar-end: 68mm;
 }
 
 .doc-tpl-contrast .doc-columns {
@@ -910,17 +912,11 @@
   width: 56mm;
   margin-left: 12mm;
   color: #FFFFFF;
-  background: var(--doc-accent);
 }
 
 .doc-tpl-contrast .doc-side-head,
 .doc-tpl-contrast .doc-side .doc-section {
   padding: 4mm 5mm 0;
-}
-
-.doc-tpl-contrast .doc-side > :last-child {
-  /* Draw the foot without adding trailing space to the page flow. */
-  box-shadow: 0 3mm 0 var(--doc-accent);
 }
 
 .doc-tpl-contrast .doc-side-head:empty {
@@ -1272,10 +1268,11 @@
   }
 
   /* The side column's tint, inside each page's margins, as it prints. */
-  .doc-sheet.doc-tpl-modern {
+  .doc-sheet.doc-tpl-modern,
+  .doc-sheet.doc-tpl-contrast:not(.doc-letter) {
     background-image:
       repeating-linear-gradient(to bottom, #FFFFFF 0, #FFFFFF 12mm, rgba(255, 255, 255, 0) 12mm, rgba(255, 255, 255, 0) calc(var(--doc-paper-height, 297mm) - 12mm), #FFFFFF calc(var(--doc-paper-height, 297mm) - 12mm), #FFFFFF var(--doc-paper-height, 297mm)),
-      linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, var(--doc-tint) 12mm, var(--doc-tint) 70mm, #FFFFFF 70mm);
+      linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, var(--doc-tint) 12mm, var(--doc-tint) var(--doc-sidebar-end, 70mm), #FFFFFF var(--doc-sidebar-end, 70mm));
   }
 
   .doc-page-guide {
@@ -1320,18 +1317,28 @@
     margin-top: 0 !important;
   }
 
-  /* The root background paints every page's area inside the @page margins, so the Modern
-     side column is tinted on every page, down to the bottom margin. print.js sets the attribute. */
+  /* The root background paints the sidebar on every page inside the @page margins.
+     print.js sets the attribute for résumés. */
   html[data-doc-template="modern"] {
+    --doc-print-sidebar: #F3EDE5;
+    --doc-sidebar-end: 70mm;
+  }
+
+  html[data-doc-template="contrast"] {
+    --doc-print-sidebar: #293E4E;
+    --doc-sidebar-end: 68mm;
+  }
+
+  html:is([data-doc-template="modern"], [data-doc-template="contrast"]) {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
-    background: linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, #F3EDE5 12mm, #F3EDE5 70mm, #FFFFFF 70mm);
+    background: linear-gradient(to right, #FFFFFF 0, #FFFFFF 12mm, var(--doc-print-sidebar) 12mm, var(--doc-print-sidebar) var(--doc-sidebar-end), #FFFFFF var(--doc-sidebar-end));
   }
 
   /* WebKit paints the root background only as far as the document goes: make the document
      reach the last page's bottom margin. Subtract the margins (2 x 12 mm) from the page height;
      0.5 mm less per page keeps it inside the pages WebKit makes, never one more. */
-  html[data-doc-template="modern"] body {
+  html:is([data-doc-template="modern"], [data-doc-template="contrast"]) body {
     min-height: calc(var(--doc-print-pages, 1) * (var(--doc-paper-height, 297mm) - 24.5mm));
   }
 }
