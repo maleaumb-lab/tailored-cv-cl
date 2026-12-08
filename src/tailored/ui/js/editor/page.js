@@ -2,7 +2,10 @@
 // highlighted item, the hover controls and the selection bar.
 //
 // createPage({state, scroller, onNotice(key, vars), confirmDelete(title), chooseSectionType(anchor),
-//             openLink({rect, href, apply(href) -> {ok, reason}}), photoUrl, onLayout({pages})}) -> {
+//             openLink({rect, href, apply(href) -> {ok, reason}}), photoUrl, onLayout({pages}),
+//             onAddPhoto(), onDropPhoto(file)}) -> {
+// With onAddPhoto, a résumé without a photo shows the empty photo slot (render.js photoSlot),
+// which calls it; onDropPhoto gets an image file dropped on the slot or the photo.
 // A cover letter (state.get().kind === 'letter') uses the same page: its blocks are drawn
 // again by id (render.updateBlock hands them to render_letter.js); it has no hover controls.
 // onLayout is told the page count each time the page breaks are measured.
@@ -55,7 +58,7 @@ export function createPage(options) {
   let destroyed = false;
   let labelLayer = null; // keyword labels, when shown
 
-  const opts = () => ({ editable: true, showHidden: true, photoUrl: photo });
+  const opts = () => ({ editable: true, showHidden: true, photoUrl: photo, photoSlot: Boolean(options.onAddPhoto) });
   const find = (id) => (sheet && id ? sheet.querySelector(`[data-id="${id}"]`) : null);
 
   // ---- rendering ----
@@ -353,6 +356,35 @@ export function createPage(options) {
   };
   element.addEventListener('compositionstart', onCompositionStart);
   element.addEventListener('compositionend', onCompositionEnd);
+
+  // The photo: the empty slot (render.js photoSlot) opens the file window; an image dropped
+  // on the slot or on the photo is used instead (options.onDropPhoto(file)).
+  const photoTarget = (event) => (event.target instanceof Element ? event.target.closest('[data-photo-slot], .doc-photo-frame') : null);
+  const carriesFiles = (event) => Boolean(event.dataTransfer) && Array.prototype.indexOf.call(event.dataTransfer.types || [], 'Files') >= 0;
+  const onSlotClick = (event) => {
+    const slot = event.target instanceof Element ? event.target.closest('[data-photo-slot]') : null;
+    if (!slot || !options.onAddPhoto) return;
+    if (event.type === 'keydown' && event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    options.onAddPhoto();
+  };
+  const onPhotoDrag = (event) => {
+    const target = photoTarget(event);
+    if (!target || !carriesFiles(event) || !options.onDropPhoto) return;
+    event.preventDefault();
+    event.stopPropagation(); // main.js refuses drops outside a drop zone
+    if (event.type === 'dragleave' || event.type === 'drop') target.classList.remove('is-drop');
+    else {
+      event.dataTransfer.dropEffect = 'copy';
+      target.classList.add('is-drop');
+    }
+    if (event.type === 'drop' && event.dataTransfer.files && event.dataTransfer.files[0]) options.onDropPhoto(event.dataTransfer.files[0]);
+  };
+  if (!isLetter) {
+    wrap.addEventListener('click', onSlotClick);
+    wrap.addEventListener('keydown', onSlotClick);
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) wrap.addEventListener(type, onPhotoDrag);
+  }
 
   const onScroll = () => {
     if (!selbar.element.hidden) editing.updateBar();

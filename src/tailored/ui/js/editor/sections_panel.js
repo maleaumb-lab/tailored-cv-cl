@@ -4,14 +4,16 @@
 // - Sections and entries: drag handle (drag and drop), hide or show, move up, move down, and a
 //   "…" menu (rename, add entry or add bullet, delete). Deleting a section asks first.
 // - Contacts: type, link (a small popover), "…" menu (move up, move down, remove); the text
-//   itself is edited on the page. Photo: shown or not, with Remove photo.
+//   itself is edited on the page. Photo: Add photo; or shown or kept off the page (a switch),
+//   Change photo, Remove photo.
 // - Clicking an item scrolls the page to it and outlines it in copper; hovering an entry shows
 //   its empty fields on the page.
 // - Keyboard: the rows are a tree (arrows, Home, End, Enter to show on the page, F2 to rename,
 //   Alt+Up / Alt+Down to move, Delete to delete); every button is reachable with Tab.
 //
 // createPanel({state, page, notice, confirmDelete(title), chooseSectionType(anchor),
-//              editLink({anchor, href, apply}), photoUrl(), toggled: Set}) -> {element, refresh(), destroy()}
+//              editLink({anchor, href, apply}), photoUrl(), addPhoto(), toggled: Set})
+//   -> {element, refresh(), destroy()}   (addPhoto: the file window; without it, no Add or Change)
 // `toggled` keeps which rows the user opened or closed (sections start open, the header
 // closed); the view keeps it for the session.
 
@@ -237,12 +239,7 @@ export function createPanel(ctx) {
       item.querySelector('.ed-row-label').addEventListener('click', () => page.focusPath(`header.contacts.${contact.id}.label`, 'end'));
       return item;
     });
-    const photo = header.photo
-      ? h('li', { class: 'ed-row-note', role: 'none' },
-        ctx.photoUrl() ? h('img', { class: 'ed-photo-thumb', src: ctx.photoUrl(), alt: '' }) : h('span', { class: 'ed-photo-icon' }, icon('photo')),
-        h('span', { class: 'ed-note-text', text: t('editor.photo.shown') }),
-        h('button', { type: 'button', class: 'btn btn-quiet ed-small', on: { click: () => report(state.apply({ type: 'removePhoto' })) } }, t('editor.photo.remove')))
-      : h('li', { class: 'ed-row-note', role: 'none' }, h('span', { class: 'ed-photo-icon' }, icon('photo')), h('span', { class: 'ed-note-text', text: t('editor.photo.none') }));
+    const photo = photoRow(header);
     const add = h('li', { class: 'ed-row-add', role: 'none' },
       h('button', {
         type: 'button', class: 'btn btn-quiet ed-small', on: {
@@ -255,6 +252,32 @@ export function createPanel(ctx) {
         },
       }, icon('plus'), h('span', { text: t('editor.panel.add_contact') })));
     return row({ key: 'header', level: 1, kind: 'header', selectId: 'header', label: t('editor.panel.header'), kids: [photo, ...contacts, add] });
+  }
+
+  // The photo: Add photo without one; with one, its thumbnail, a switch to show it on the
+  // page or keep it off (header.photo_visible), Change photo and Remove photo.
+  function photoRow(header) {
+    const small = (key, run) => h('button', { type: 'button', class: 'btn btn-quiet ed-small', on: { click: run } }, t(key));
+    if (!header.photo) {
+      return h('li', { class: 'ed-row-note ed-photo-row', role: 'none' },
+        h('span', { class: 'ed-photo-icon' }, icon('photo')),
+        h('span', { class: 'ed-note-text', text: t('editor.photo.none') }),
+        ctx.addPhoto ? small('editor.photo.add', () => ctx.addPhoto()) : null);
+    }
+    const shown = header.photo_visible !== false;
+    const toggle = h('input', {
+      type: 'checkbox', class: 'switch ed-photo-switch', role: 'switch', 'aria-label': t('editor.photo.show'), title: t('editor.photo.show'),
+      props: { checked: shown },
+      on: { change: () => report(state.apply({ type: 'setPhotoVisible', visible: toggle.checked })) },
+    });
+    return h('li', { class: `ed-row-note ed-photo-row${shown ? '' : ' is-off'}`, role: 'none' },
+      h('div', { class: 'ed-photo-line' },
+        ctx.photoUrl() ? h('img', { class: 'ed-photo-thumb', src: ctx.photoUrl(), alt: '' }) : h('span', { class: 'ed-photo-icon' }, icon('photo')),
+        h('span', { class: 'ed-note-text', text: t(shown ? 'editor.photo.shown' : 'editor.photo.hidden') }),
+        toggle),
+      h('div', { class: 'ed-photo-actions' },
+        ctx.addPhoto ? small('editor.photo.change', () => ctx.addPhoto()) : null,
+        small('editor.photo.remove', () => report(state.apply({ type: 'removePhoto' })))));
   }
 
   function sectionRow(section, index, count) {

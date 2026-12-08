@@ -16,6 +16,7 @@
 // ?docs=empty (a profile starts without the sample résumé; otherwise every profile opens with one,
 // invented, "Camille Durand", read from fixtures/sample_resume.json: serve ui/ over http).
 // ?photo=1 (the sample résumé has a photo: an invented drawing, made on a canvas).
+// ?photo_choose=cancel|<error code> (Add photo's file window is cancelled or fails).
 // ?save=fail (saving a document fails with invalid_content), ?repaired=1 (the sample opens as repaired).
 // Every profile also opens with two invented sample cover letters (English and French, from
 // fixtures/sample_letter_*.json); ?letters=empty leaves them out, ?letters=many adds about 40 more
@@ -794,11 +795,32 @@ function createMock() {
       return fail('copy_failed', 'mock: no system clipboard');
     },
     // ----- résumé rendering (same codes as api.py) -----
-    document_photo(id) {
+    document_photo(id, name = null) {
       if (needProfile()) return needProfile();
       const doc = ownDocument(id);
-      if (!doc || doc.kind !== 'resume' || !doc.content.header.photo) return fail('not_found'); // a letter has none
+      if (!doc || doc.kind !== 'resume' || !(name || doc.content.header.photo)) return fail('not_found'); // a letter has none
       return ok({ data_url: mockPortrait() });
+    },
+    // ?photo_choose=cancel|<error code>: the photo window is cancelled or fails; otherwise it
+    // gives the invented portrait under a new name.
+    document_photo_choose(id) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      if (doc.kind !== 'resume') return fail('bad_request');
+      const mode = params.get('photo_choose');
+      if (mode === 'cancel') return ok({ cancelled: true });
+      if (mode) return fail(mode);
+      return ok({ name: `photo-${uid().slice(0, 8)}.png`, data_url: mockPortrait() });
+    },
+    document_photo_add_dropped(id, name, dataBase64) {
+      if (needProfile()) return needProfile();
+      const doc = ownDocument(id);
+      if (!doc) return fail('not_found');
+      if (doc.kind !== 'resume' || typeof name !== 'string') return fail('bad_request');
+      if (!/\.(png|jpe?g|heic)$/i.test(name)) return fail('photo_unreadable');
+      if (typeof dataBase64 !== 'string' || !dataBase64 || /[^A-Za-z0-9+/=]/.test(dataBase64)) return fail('bad_payload');
+      return ok({ name: `photo-${uid().slice(0, 8)}.png`, data_url: mockPortrait() });
     },
     document_export_pdf(id, paper = 'A4') {
       if (!['A4', 'Letter'].includes(paper)) return fail('bad_request', 'Unknown paper size');

@@ -26,7 +26,8 @@ async function loadDocument(id, kind) {
 }
 
 async function photoUrl(doc) {
-  if (!doc.content.header || !doc.content.header.photo) return null; // a letter has no photo
+  const header = doc.content.header;
+  if (!header || !header.photo || header.photo_visible === false) return null; // a letter has none; a hidden one is not printed
   try {
     return (await call('document_photo', doc.id)).data_url;
   } catch (ignored) {

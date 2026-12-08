@@ -32,7 +32,9 @@
 //   splitBullet {sectionId, entryId, id, before, after} -> {id}  (Enter inside a bullet)
 //   addContact {afterId, contactType?} -> {id}   removeContact {id}   moveContact {id, toIndex}
 //   addTag {sectionId, entryId, index?, text?} -> {index}   removeTag {sectionId, entryId, index}
-//   removePhoto {}
+//   removePhoto {}   setPhoto {name} (a photo the app stored; also shows it)
+//   setPhotoVisible {visible}       header.photo_visible: false keeps the photo off the page
+//                                   (absent = shown; shown again takes the field away)
 //   setFont {part, family?, size?, weight?}   typography of one part (doc/typography.js); a
 //                                     field given as null goes back to the template's own
 //   resetFonts {part?}                one part, or every part, back to the template's own
@@ -67,6 +69,15 @@ export const LIMITS = {
   text: 2000,
   title: 200,
 };
+
+// The photo names the app makes (doc_export.PHOTO_NAME).
+const PHOTO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.(png|jpe?g)$/i;
+
+// The header with photo_visible set: shown is the field's absence (as in older documents).
+function withPhotoVisible(header, visible) {
+  const { photo_visible: ignored, ...rest } = header;
+  return visible ? rest : { ...rest, photo_visible: false };
+}
 
 const UNDO_MAX = 200;
 const MERGE_MS = 1000;
@@ -391,8 +402,20 @@ export function createEditorState(initialContent, initialTemplate, options = {})
       const ti = checkIndex(op.index, e.tags.length);
       return { content: withEntry(c, si, ei, (en) => ({ ...en, tags: removeAt(en.tags, ti) })), changed: op.sectionId };
     },
+    // (Shown again too: the next photo, and the page's empty slot, are on the page.)
     removePhoto(c) {
-      return { content: withHeader(c, (h) => ({ ...h, photo: null })), changed: 'header' };
+      return { content: withHeader(c, (h) => withPhotoVisible({ ...h, photo: null }, true)), changed: 'header' };
+    },
+    // A photo the app stored (Api.document_photo_choose): put on the page, shown.
+    setPhoto(c, op) {
+      if (typeof op.name !== 'string' || !PHOTO_NAME.test(op.name)) refuse('editor.bad_value');
+      if (c.header.photo === op.name && c.header.photo_visible !== false) return { content: c, changed: 'header' };
+      return { content: withHeader(c, (h) => withPhotoVisible({ ...h, photo: op.name }, true)), changed: 'header' };
+    },
+    setPhotoVisible(c, op) {
+      if (typeof op.visible !== 'boolean' || !c.header.photo) refuse('editor.bad_value');
+      if ((c.header.photo_visible !== false) === op.visible) return { content: c, changed: 'header' };
+      return { content: withHeader(c, (h) => withPhotoVisible(h, op.visible)), changed: 'header' };
     },
     // ---- Typography: fonts per part (content.style) ----
     setFont(c, op) {

@@ -13,10 +13,11 @@ import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Iterator, List, Tuple
+from typing import Any, Dict, Iterator, List, Tuple
 
 from . import paths
 
@@ -163,6 +164,141 @@ def photo_data_url(profile_id: str, name: Any) -> str:
         if data.startswith(magic):
             return "data:%s;base64,%s" % (mime, base64.b64encode(data).decode("ascii"))
     raise PhotoError("bad_photo", "The photo is not a PNG or JPEG image")
+
+
+# A photo the person picks (or drops) in the editor. It is never kept as it came: macOS's
+# ImageIO (Quartz, macOS 10.4+, installed with pywebview) reads it (PNG, JPEG, HEIC, ...),
+# turns it upright from its EXIF orientation, makes it at most PHOTO_MAX_SIDE pixels on its
+# long side (never larger), and writes a new image with no metadata: no EXIF (GPS, camera,
+# date), no PNG text. A PNG stays a PNG (it may be transparent) unless it is then over 2 MB.
+PHOTO_MAX_SIDE = 1200
+PHOTO_MAX_SOURCE_BYTES = 60 * 1024 * 1024  # a larger file is not a photo worth reading
+PHOTO_EXTENSIONS = (".png", ".jpg", ".jpeg", ".heic")
+# (format, JPEG quality, long side) tried in turn until the file is 2 MB or less.
+_PHOTO_STEPS = (("png", None, PHOTO_MAX_SIDE), ("jpeg", 0.85, PHOTO_MAX_SIDE), ("jpeg", 0.7, 900))
+_UTI = {"png": "public.png", "jpeg": "public.jpeg"}
+
+
+def _new_photo_name(folder: Path, suffix: str) -> Path:
+    for _ in range(20):
+        target = folder / ("photo-%s%s" % (uuid.uuid4().hex[:8], suffix))
+        if not target.exists():
+            return target
+    raise PhotoError("write_failed", "No free photo name")
+
+
+def _upright_image(source: Path, side: int) -> Any:
+    """The first image of the file, upright, at most `side` pixels long (never enlarged), as a
+    CGImage without the file's metadata; None when ImageIO cannot read it."""
+    import Quartz  # pyobjc, with pywebview; only when a photo is added
+    from Foundation import NSURL
+
+    found = Quartz.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(str(source)), None)
+    if found is None or Quartz.CGImageSourceGetCount(found) < 1:
+        return None
+    props = Quartz.CGImageSourceCopyPropertiesAtIndex(found, 0, None) or {}
+    width, height = props.get("PixelWidth") or 0, props.get("PixelHeight") or 0
+    if not width or not height:
+        return None
+    options = {
+        Quartz.kCGImageSourceCreateThumbnailFromImageAlways: True,
+        Quartz.kCGImageSourceCreateThumbnailWithTransform: True,  # the EXIF orientation applied
+        Quartz.kCGImageSourceThumbnailMaxPixelSize: min(side, max(int(width), int(height))),
+    }
+    return Quartz.CGImageSourceCreateThumbnailAtIndex(found, 0, options)
+
+
+def _write_image(image: Any, target: Path, fmt: str, quality: Any) -> bool:
+    import Quartz
+    from Foundation import NSURL
+
+    out = Quartz.CGImageDestinationCreateWithURL(NSURL.fileURLWithPath_(str(target)), _UTI[fmt], 1, None)
+    if out is None:
+        return False
+    options = {Quartz.kCGImageDestinationLossyCompressionQuality: quality} if quality else None
+    Quartz.CGImageDestinationAddImage(out, image, options)  # no properties: no metadata
+    return bool(Quartz.CGImageDestinationFinalize(out))
+
+
+# What a written photo keeps: PNG's image and colour chunks; JPEG's JFIF (APP0), ICC colour
+# profile (APP2) and Adobe colour transform (APP14). ImageIO still writes a small Exif block
+# (pixel size, colour space): it goes too, so nothing but the picture leaves the app.
+_PNG_KEEP = {b"IHDR", b"PLTE", b"IDAT", b"IEND", b"tRNS", b"sRGB", b"iCCP", b"gAMA", b"cHRM", b"sBIT", b"pHYs"}
+_JPEG_KEEP = {0xE0, 0xE2, 0xEE}
+
+
+def _without_metadata(data: bytes) -> bytes:
+    """The PNG or JPEG without its metadata (see _PNG_KEEP, _JPEG_KEEP); ValueError when it is
+    not one written as expected."""
+    if data.startswith(PHOTO_TYPES[0][0]):
+        out, at = [data[:8]], 8
+        while at + 12 <= len(data):
+            length = int.from_bytes(data[at:at + 4], "big")
+            end = at + 12 + length
+            if end > len(data):
+                raise ValueError("cut PNG chunk")
+            if data[at + 4:at + 8] in _PNG_KEEP:
+                out.append(data[at:end])
+            at = end
+        return b"".join(out)
+    if not data.startswith(b"\xff\xd8"):
+        raise ValueError("not a JPEG")
+    out, at = [data[:2]], 2
+    while at + 4 <= len(data) and data[at] == 0xFF:
+        marker = data[at + 1]
+        if marker == 0xDA:  # start of scan: the picture itself, to the end
+            break
+        end = at + 2 + int.from_bytes(data[at + 2:at + 4], "big")
+        if not (0xE0 <= marker <= 0xEF or marker == 0xFE) or marker in _JPEG_KEEP:
+            out.append(data[at:end])
+        at = end
+    if at + 2 > len(data) or data[at:at + 2] != b"\xff\xda":
+        raise ValueError("no JPEG scan")
+    out.append(data[at:])
+    return b"".join(out)
+
+
+def store_photo(profile_id: str, source: Path) -> str:
+    """Make a clean copy of an image in the profile's photos folder under a new app-made name
+    and return that name: upright, at most PHOTO_MAX_SIDE pixels, 2 MB or less, without any
+    metadata. PhotoError ``photo_unreadable`` when it is not an image (or not a regular file:
+    a pipe would never end)."""
+    try:
+        info = os.stat(str(source))
+    except OSError:
+        raise PhotoError("photo_unreadable", "The file cannot be read")
+    if not stat.S_ISREG(info.st_mode) or info.st_size == 0 or info.st_size > PHOTO_MAX_SOURCE_BYTES:
+        raise PhotoError("photo_unreadable", "The file is not a photo the app can read")
+    with open(str(source), "rb") as fh:
+        is_png = fh.read(8) == PHOTO_TYPES[0][0]
+    folder = paths.profile_photos_dir(profile_id)
+    images: Dict[int, Any] = {}
+    for fmt, quality, side in _PHOTO_STEPS:
+        if fmt == "png" and not is_png:
+            continue
+        if side not in images:
+            try:
+                images[side] = _upright_image(source, side)
+            except Exception:
+                images[side] = None
+        if images[side] is None:
+            raise PhotoError("photo_unreadable", "The file is not a photo the app can read")
+        target = _new_photo_name(folder, ".png" if fmt == "png" else ".jpg")
+        try:
+            ok = _write_image(images[side], target, fmt, quality)
+            if ok:
+                clean = _without_metadata(target.read_bytes())
+                target.write_bytes(clean)
+                ok = 0 < len(clean) <= MAX_PHOTO_BYTES
+        except Exception:
+            ok = False
+        if ok:
+            return target.name
+        try:
+            target.unlink()
+        except OSError:
+            pass
+    raise PhotoError("photo_unreadable", "The photo could not be made smaller than 2 MB")
 
 
 def _run_reveal(argv: List[str]) -> None:

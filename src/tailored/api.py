@@ -114,6 +114,7 @@ ERROR_CODES = (
     "too_long",
     "copy_failed",
     "bad_photo",
+    "photo_unreadable",
     "internal",
     # Your Data: notes.NotesError, data_archive.ArchiveError and its own methods
     # (a cancelled dialog shares "cancelled" with the source files above)
@@ -800,17 +801,75 @@ class Api:
     # ---------- résumé rendering: photo and PDF ----------
 
     @_endpoint()
-    def document_photo(self, document_id: Any) -> Dict[str, str]:
-        """The header photo as a data: URL (no file path ever goes to the page)."""
+    def document_photo(self, document_id: Any, name: Any = None) -> Dict[str, str]:
+        """The header photo as a data: URL (no file path ever goes to the page). With a name:
+        that photo of the profile's photos folder instead (the editor's undo, redo and restored
+        versions may name another photo than the saved one)."""
         profile_id = self._profile_id()
         doc = documents.get(self._conn, profile_id, document_id)
-        name = doc["content"]["header"]["photo"] if doc["kind"] == "resume" else None  # a letter has none
+        if doc["kind"] != "resume":
+            raise ApiError("not_found", "This document has no photo")  # a letter has none
+        if name is None:
+            name = doc["content"]["header"]["photo"]
         if not name:
             raise ApiError("not_found", "This document has no photo")
         try:
             return {"data_url": doc_export.photo_data_url(profile_id, name)}
         except doc_export.PhotoError as exc:
             raise ApiError(exc.code, str(exc))
+
+    def _photo_resume(self, document_id: Any) -> str:
+        """The open profile's id, once the document is one of its résumés (under the lock)."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+            if documents.get(self._conn, profile_id, document_id)["kind"] != "resume":
+                raise ApiError("bad_request", "Only a résumé has a photo")
+        return profile_id
+
+    def _photo_stored(self, profile_id: str, path: Path) -> Dict[str, str]:
+        """A clean copy of the image in the photos folder (doc_export.store_photo): {name, data_url}."""
+        try:
+            name = doc_export.store_photo(profile_id, path)
+            return {"name": name, "data_url": doc_export.photo_data_url(profile_id, name)}
+        except doc_export.PhotoError as exc:
+            raise ApiError(exc.code, str(exc))
+
+    @_endpoint(locked=False)
+    def document_photo_choose(self, document_id: Any) -> Dict[str, Any]:
+        """Open the Mac file window for a photo (never under the lock), keep a copy of it in the
+        profile's photos folder: {name, data_url}, or {cancelled: true}. The document itself is
+        not changed: the editor sets header.photo (one undo step) and saves it."""
+        profile_id = self._photo_resume(document_id)
+        if self._window is None:
+            raise ApiError("no_window", "There is no window to show the file chooser in")
+        import webview  # pywebview: only inside the app, and only when the window exists
+
+        dialog_type = getattr(getattr(webview, "FileDialog", None), "OPEN", None)
+        if dialog_type is None:
+            dialog_type = webview.OPEN_DIALOG  # pywebview 5.0 before FileDialog
+        types = "Photo (%s)" % ";".join("*" + e for e in doc_export.PHOTO_EXTENSIONS)
+        chosen = self._window.create_file_dialog(dialog_type, allow_multiple=False, file_types=(types,))
+        if isinstance(chosen, (list, tuple)):
+            chosen = chosen[0] if chosen else None
+        if not isinstance(chosen, str) or not chosen:
+            return {"cancelled": True}
+        return self._photo_stored(profile_id, Path(chosen))
+
+    @_endpoint(locked=False)
+    def document_photo_add_dropped(self, document_id: Any, name: Any, data_base64: Any) -> Dict[str, Any]:
+        """A photo dropped on the page: the page sends its bytes, base64 encoded. {name, data_url}."""
+        profile_id = self._photo_resume(document_id)
+        if not isinstance(name, str):
+            raise ApiError("bad_request", "The file name must be text")
+        extension = os.path.splitext(name.replace("\\", "/").rsplit("/", 1)[-1])[1].lower()
+        if extension not in doc_export.PHOTO_EXTENSIONS:
+            raise ApiError("photo_unreadable", "Only PNG, JPEG and HEIC photos can be added")
+        data = _decode_upload(data_base64)
+        with tempfile.TemporaryDirectory(prefix="tailored-photo-") as folder:
+            staged = Path(folder) / ("upload" + extension)
+            staged.write_bytes(data)
+            del data
+            return self._photo_stored(profile_id, staged)
 
     @_endpoint(locked=False)
     def document_export_pdf(self, document_id: Any, paper: Any = "A4") -> Dict[str, Any]:
