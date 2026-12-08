@@ -24,6 +24,7 @@ def test_kinds():
         "data_exported", "data_imported", "source_added", "source_deleted",
         "job_ad_added", "resume_tailored",
         "application_recorded", "application_status",  # Analytics
+        "offers_added", "offer_stage",  # Job Spotter
     )
 
 

@@ -25,6 +25,7 @@ from . import documents, notes, paths
 from .content import ContentError
 from .documents import DocumentError
 from .notes import NotesError
+from . import job_spotter  # Job Spotter: spotter/ holds the offers and the targets
 
 APP_ID = "tailored-cv-cl"
 FORMAT = 1
@@ -109,6 +110,8 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
                 }
             )
 
+    spotter = job_spotter.archive_members(conn, profile_id)  # Job Spotter (none: as before)
+    members.extend(spotter)
     manifest = {
         "app": APP_ID,
         "format": FORMAT,
@@ -116,6 +119,8 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
         "notes": note_keys,
         "documents": described,
     }
+    if spotter:
+        manifest["spotter"] = [name for name, _ in spotter]
     members.insert(0, ("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8")))
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +135,10 @@ def export_zip(conn, profile_id: str, out_path: Path) -> Dict[str, Any]:
         except OSError:
             pass
         raise
-    return {"path": str(out_path), "notes": note_count, "documents": len(listed), "letters": len(letters)}
+    result = {"path": str(out_path), "notes": note_count, "documents": len(listed), "letters": len(letters)}
+    if spotter:
+        result["offers"] = conn.execute("SELECT COUNT(*) FROM job_offers WHERE profile_id = ?", (profile_id,)).fetchone()[0]
+    return result
 
 
 # ---------- import ----------
@@ -162,6 +170,8 @@ def _classify(rel: str) -> Optional[Tuple[str, str]]:
         return ("document", file[:-5])
     if folder == "letters" and file.endswith(".json") and len(file) > 5 and not file.startswith("."):
         return ("letter", file[:-5])
+    if job_spotter.is_archive_member(rel):
+        return ("spotter", file[:-5])
     return None
 
 
@@ -246,6 +256,7 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
     warnings: List[Dict[str, str]] = []
     note_items: List[Tuple[str, str, str]] = []
     doc_items: List[Tuple[str, str, Any]] = []
+    spotter_items: List[Tuple[str, bytes]] = []
     with zf:
         infos = zf.infolist()
         if len(infos) > MAX_MEMBERS:
@@ -292,6 +303,9 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
             if total > MAX_TOTAL:
                 raise ArchiveError("archive_too_big", "The archive is bigger than 50 MB once unpacked")
             kind, stem = found
+            if kind == "spotter":  # Job Spotter: read after the documents
+                spotter_items.append((name[len(prefix):], data))
+                continue
             if kind == "note":
                 try:
                     text = data.decode("utf-8-sig")
@@ -378,6 +392,10 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
             continue
         existing.add(key)
         result[counter + "_added"] += 1
+    if spotter_items:  # Job Spotter (an archive without spotter/ imports exactly as before)
+        added, spotter_warnings = job_spotter.import_members(conn, profile_id, spotter_items)
+        result.update(added)
+        warnings.extend(spotter_warnings)
     out: Dict[str, Any] = dict(result)
     out["warnings"] = warnings
     return out

@@ -37,6 +37,9 @@ KINDS = (
     # Analytics: an application recorded (by hand or by a tailoring), a change of its status
     "application_recorded",
     "application_status",
+    # Job Spotter: offers added (pasted or from files), an offer moved to another stage
+    "offers_added",
+    "offer_stage",
 )
 PAGE_SIZE = 100
 

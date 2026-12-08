@@ -43,8 +43,10 @@ from .tailoring import TailoringError
 
 from . import analytics, applications  # Analytics
 from .applications import ApplicationError
+from . import job_spotter, spotter_text  # Job Spotter
+from .job_spotter import SpotterError
 
-log = logging.getLogger(__name__)
+log =logging.getLogger(__name__)
 
 LANGUAGES = ("en", "fr")
 THEMES = ("light", "dark", "system")
@@ -125,6 +127,10 @@ ERROR_CODES = (
     "unreadable",
     # Analytics: applications.ApplicationError (its not_found is listed above)
     "invalid",
+    # Job Spotter: job_spotter.SpotterError (its other codes are listed above)
+    "bad_link",
+    "too_many",
+    "no_targets",
 )
 
 
@@ -1448,3 +1454,300 @@ class Api:
         return applications.for_document(self._conn, self._profile_id(), document_id)
 
     del _application_errors  # a decorator for the methods above, not a method of the bridge
+
+    # ---------- Job Spotter (job_spotter.py, spotter_text.py, spotter_score.py) ----------
+    # Offers come in by paste or by file only: no network call. Reading files and the file
+    # dialog run without the lock; the AI score goes through the same proposals as ai_prepare.
+
+    def _spotter_errors(fn: Callable) -> Callable:  # type: ignore[misc]  # a decorator, class-body only
+        @functools.wraps(fn)
+        def wrapper(self: "Api", *args: Any, **kwargs: Any) -> Any:
+            try:
+                return fn(self, *args, **kwargs)
+            except SpotterError as exc:
+                raise ApiError(exc.code, str(exc))
+            except JobAdError as exc:
+                raise ApiError(exc.code, str(exc))
+            except ApplicationError as exc:
+                raise ApiError(exc.code, str(exc), {"field": exc.field} if exc.code == "invalid" else None)
+
+        return wrapper
+
+    def _offers_added(self, profile_id: str, result: Dict[str, Any], source: str, name: Optional[str] = None) -> Dict[str, Any]:
+        if result["added"] or result["duplicates"]:
+            activity.log(
+                self._conn, profile_id, "offers_added", None,
+                {"count": len(result["added"]), "duplicates": result["duplicates"], "source": source, "file": name},
+            )
+        return result
+
+    def _offers_from_file(self, profile_id: str, path: Path, name: str) -> Dict[str, Any]:
+        text = spotter_text.file_text(path)  # never under the lock: a PDF can take a while
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed while the file was read")
+            result = job_spotter.add_text(self._conn, profile_id, text, None, "file", name)
+            return self._offers_added(profile_id, result, "file", name)
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_overview(self) -> Dict[str, Any]:
+        """Everything the Job Spotter view shows first: the offers (best first, without their
+        full text), the settings (targets, résumé compared with, view) and the résumés."""
+        profile_id = self._profile_id()
+        return {
+            "offers": job_spotter.list_offers(self._conn, profile_id),
+            "settings": job_spotter.settings(self._conn, profile_id),
+            "resumes": documents.list_all(self._conn, profile_id, "resume"),
+        }
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_list(self) -> List[Dict[str, Any]]:
+        return job_spotter.list_offers(self._conn, self._profile_id())
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_get(self, offer_id: Any) -> Dict[str, Any]:
+        return job_spotter.get(self._conn, self._profile_id(), offer_id)
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_counts(self) -> Dict[str, int]:
+        """Offers by stage (for Analytics)."""
+        return job_spotter.counts_by_stage(self._conn, self._profile_id())
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_add_text(self, text: Any, link: Any = None) -> Dict[str, Any]:
+        """Paste: one offer or several (split locally); {"added", "duplicates", "found"}."""
+        profile_id = self._profile_id()
+        result = job_spotter.add_text(self._conn, profile_id, text, link)
+        return self._offers_added(profile_id, result, "paste")
+
+    @_endpoint(locked=False)
+    @_spotter_errors
+    def spotter_add_dropped(self, name: Any, data_base64: Any) -> Dict[str, Any]:
+        """A file dropped on the page (.txt, .md, .eml, .pdf, .docx): its bytes come as base64."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+        if not isinstance(name, str):
+            raise ApiError("bad_request", "The file name must be text")
+        clean = name.replace("\\", "/").rsplit("/", 1)[-1]
+        extension = Path(clean).suffix.lower()
+        if extension not in spotter_text.FILE_TYPES:
+            raise ApiError("bad_type", "Only .txt, .md, .eml, PDF and Word (.docx) files can be read")
+        if not isinstance(data_base64, str):
+            raise ApiError("bad_payload", "The file data must be text")
+        if len(data_base64) > (spotter_text.MAX_FILE_BYTES + 2) // 3 * 4 + 4:
+            raise ApiError("too_big", "The file is larger than 10 MB")
+        try:
+            raw = base64.b64decode(data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ApiError("bad_payload", "The file data is not valid")
+        if len(raw) > spotter_text.MAX_FILE_BYTES:
+            raise ApiError("too_big", "The file is larger than 10 MB")
+        if not raw:
+            raise ApiError("no_text", job_ads.NO_TEXT_FILE)
+        with tempfile.TemporaryDirectory(prefix="tailored-offer-") as folder:
+            staged = Path(folder) / ("offer" + extension)
+            staged.write_bytes(raw)
+            del raw
+            return self._offers_from_file(profile_id, staged, clean)
+
+    @_endpoint(locked=False)
+    @_spotter_errors
+    def spotter_choose_files(self) -> Dict[str, Any]:
+        """The Mac file window (several files at once), then the offers of each file. A file
+        that cannot be read is said in its own line; the others are still added."""
+        with db.LOCK:
+            profile_id = self._profile_id()
+        types = ("Job offers (%s)" % ";".join("*" + e for e in spotter_text.FILE_TYPES),)
+        if self._window is None:
+            raise ApiError("no_window", "There is no window to show the dialog in")
+        chosen = self._window.create_file_dialog(dialogs.OPEN, allow_multiple=True, file_types=types)
+        if isinstance(chosen, str):
+            chosen = [chosen]
+        picked = [c for c in (chosen or []) if isinstance(c, str) and c]
+        if not picked:
+            raise ApiError("cancelled", "No file was chosen")
+        files = []
+        for item in picked[:20]:
+            path = Path(item)
+            try:
+                result = self._offers_from_file(profile_id, path, path.name)
+                files.append({"name": path.name, "ok": True, "added": result["added"],
+                              "duplicates": result["duplicates"], "found": result["found"]})
+            except (JobAdError, SpotterError) as exc:
+                files.append({"name": path.name, "ok": False, "error": {"code": exc.code, "message": str(exc)}})
+        return {"files": files}
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_update(self, offer_id: Any, fields: Any) -> Dict[str, Any]:
+        return job_spotter.update(self._conn, self._profile_id(), offer_id, fields)
+
+    def _log_stage(self, profile_id: str, before: str, offer: Dict[str, Any]) -> None:
+        if before != offer["stage"]:
+            activity.log(
+                self._conn, profile_id, "offer_stage", offer["id"],
+                {"title": offer["title"], "company": offer["company"], "stage": offer["stage"]},
+            )
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_set_stage(self, offer_id: Any, stage: Any) -> Dict[str, Any]:
+        profile_id = self._profile_id()
+        before = job_spotter.get(self._conn, profile_id, offer_id, with_text=False)["stage"]
+        offer = job_spotter.set_stage(self._conn, profile_id, offer_id, stage)
+        self._log_stage(profile_id, before, offer)
+        return offer
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_set_preference(self, offer_id: Any, preference: Any) -> Dict[str, Any]:
+        return job_spotter.set_preference(self._conn, self._profile_id(), offer_id, preference)
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_archive(self, offer_ids: Any) -> Dict[str, int]:
+        return {"archived": job_spotter.archive(self._conn, self._profile_id(), offer_ids)}
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_delete(self, offer_ids: Any) -> Dict[str, int]:
+        """Remove offers; their job ads, tailored résumés, letters and applications stay."""
+        return {"deleted": job_spotter.delete(self._conn, self._profile_id(), offer_ids)}
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_set_targets(self, targets: Any, resume_id: Any = None) -> Dict[str, Any]:
+        """Save My targets and the résumé to compare with; every offer is scored again."""
+        profile_id = self._profile_id()
+        saved = job_spotter.set_targets(self._conn, profile_id, targets, resume_id)
+        return {"settings": saved, "offers": job_spotter.list_offers(self._conn, profile_id)}
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_suggest_targets(self, resume_id: Any) -> Dict[str, Any]:
+        """Targets proposed from a résumé ("Fill from my résumé"); nothing is saved."""
+        return job_spotter.suggest_targets(self._conn, self._profile_id(), resume_id)
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_set_view(self, view: Any) -> str:
+        return job_spotter.set_view(self._conn, self._profile_id(), view)
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_tailor(self, offer_id: Any) -> Dict[str, Any]:
+        """The job ad for "Tailor my résumé for this offer" (made once, then reused)."""
+        profile_id = self._profile_id()
+        had = job_spotter.get(self._conn, profile_id, offer_id, with_text=False)["job_ad_id"]
+        ad = job_spotter.job_ad_for(self._conn, profile_id, offer_id)
+        if ad["id"] != had:
+            self._job_ad_added(profile_id, ad)
+        return {"job_ad_id": ad["id"]}
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_letter(self, offer_id: Any, from_resume_id: Any = None) -> Dict[str, Any]:
+        """A new cover letter for the offer: the recipient's company and the subject come from
+        the offer, the sender from the résumé when one is given. The letter is written later."""
+        profile_id = self._profile_id()
+        offer = job_spotter.get(self._conn, profile_id, offer_id, with_text=False)
+        language = offer["language"] if offer["language"] in content_model.LANGUAGES else self._language()
+        sender = None
+        if from_resume_id not in (None, ""):
+            source = documents.get(self._conn, profile_id, from_resume_id)  # not_found: another profile's
+            if source["kind"] != "resume":
+                raise ApiError("bad_request", "Choose a résumé to take the header from")
+            sender = source["content"]["header"]
+        letter = job_spotter.letter_from_offer(offer, letter_content.new_letter(language, sender))
+        title = " · ".join(p for p in (offer["company"], offer["title"]) if p) or letter["subject"]
+        created = documents.create(
+            self._conn, profile_id, "letter", title[: documents.MAX_TITLE_LENGTH], language, letter,
+            company=offer["company"], role=offer["title"],
+        )
+        activity.log(self._conn, profile_id, "document_created", created["id"], {"title": created["title"]})
+        return created
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_mark_applied(self, offer_id: Any) -> Dict[str, Any]:
+        """Applied: the linked application is marked sent; ``needs_form`` when there is none."""
+        profile_id = self._profile_id()
+        before = job_spotter.get(self._conn, profile_id, offer_id, with_text=False)["stage"]
+        result = job_spotter.mark_applied(self._conn, profile_id, offer_id)
+        self._log_stage(profile_id, before, result["offer"])
+        return result
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_link_application(self, offer_id: Any, application_id: Any) -> Dict[str, Any]:
+        """After the Record an application form: the offer keeps the application it made."""
+        return job_spotter.link_application(self._conn, self._profile_id(), offer_id, application_id)
+
+    @_endpoint(locked=False)
+    @_spotter_errors
+    def spotter_open_link(self, offer_id: Any) -> None:
+        """Open the offer's own link (http or https only) in the user's browser."""
+        with db.LOCK:
+            offer = job_spotter.get(self._conn, self._profile_id(), offer_id, with_text=False)
+        link = spotter_text.clean_link(offer.get("link"))
+        if link is None:
+            raise ApiError("bad_link", "This offer has no web link")
+        webbrowser.open(link)
+
+    @_endpoint(locked=False)
+    @_spotter_errors
+    def spotter_ai_prepare(self, offer_ids: Any) -> Dict[str, Any]:
+        """The AI request that rates up to 10 offers at once, for the AI panel."""
+        task = job_spotter.scoring.TASK
+        with db.LOCK:
+            profile_id = self._profile_id()
+            payload = job_spotter.ai_payload(self._conn, profile_id, offer_ids, self._language())
+        state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()  # may run claude
+        mode = state["mode"]
+        if mode == "none":
+            raise ApiError("no_ai", "No AI is connected")
+        provider = "claude_code" if mode == "connected" else "copy_paste"
+        definition = registry.get(task)
+        with db.LOCK:
+            if self._active_id != profile_id:
+                raise ApiError("no_profile", "The profile changed")
+            proposal_id = proposals.create(self._conn, profile_id, task, provider, payload)
+            activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": task, "provider": provider})
+        sent = prompting.sent_summary(definition, payload)
+        if "resume" in payload:
+            sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
+        return {
+            "proposal_id": proposal_id,
+            "prompt": prompting.build_prompt(definition, payload),
+            "sent": sent,
+            "mode": mode,
+            "task": task,
+            "count": len(job_spotter.scoring.sent_ids(payload)),
+        }
+
+    @_endpoint()
+    @_spotter_errors
+    def spotter_ai_apply(self, proposal_id: Any) -> Dict[str, Any]:
+        """Keep the AI scores of an answered request; the offers come back ranked again."""
+        profile_id = self._profile_id()
+        proposal = self._owned_proposal(proposal_id)
+        if proposal["profile_id"] != profile_id or proposal["task"] != job_spotter.scoring.TASK:
+            raise ApiError("not_found", "This answer is not for Job Spotter")
+        if proposal["status"] != "pending" or proposal["parsed"] is None:
+            raise ApiError("not_pending", "There is no answer to use yet")
+        sent = job_spotter.scoring.sent_ids(proposal["request"])
+        try:
+            result = job_spotter.store_ai(self._conn, profile_id, proposal["parsed"], sent)
+        except SpotterError:
+            proposals.decide(self._conn, str(proposal["id"]), "rejected")
+            raise
+        proposals.decide(self._conn, str(proposal["id"]), "accepted")
+        result["offers"] = job_spotter.list_offers(self._conn, profile_id)
+        return result
+
+    del _spotter_errors  # a decorator for the methods above, not a method of the bridge

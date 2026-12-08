@@ -1,0 +1,500 @@
+"""Job Spotter storage: migration 009, offers in and out, stages, preferences, targets, links to
+job ads and applications, AI scores, the archive. Every offer, person and company is invented."""
+from __future__ import annotations
+
+import json
+import shutil
+import sqlite3
+import time
+
+import pytest
+
+from sample_content import sample
+from tailored import applications, db, documents, job_ads, job_spotter, profiles
+from tailored.job_spotter import SpotterError
+from test_spotter_text import ALERT, EN_FREE, EN_OFFER, FR_OFFER
+
+LABELS_008 = """CREATE TABLE label_groups (
+    id TEXT PRIMARY KEY,
+    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    name_key TEXT NOT NULL,
+    color TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def _columns(conn, table):
+    return [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)]
+
+
+@pytest.fixture
+def pid(conn):
+    return profiles.create(conn, "Camille")["id"]
+
+
+def _resume(conn, pid):
+    return documents.create(conn, pid, "resume", "Sales résumé", "en", sample())["id"]
+
+
+# ---------- migration 009 ----------
+
+
+def test_tables_and_indexes(conn):
+    assert _columns(conn, "job_offers") == [
+        "id", "profile_id", "title", "company", "city", "country", "contract", "start_date", "link", "language",
+        "description", "source", "source_name", "source_key", "stage", "stage_dates", "quick_score",
+        "quick_reasons", "ai_score", "ai_reasons", "preference", "note", "job_ad_id", "application_id",
+        "created_at", "updated_at",
+    ]
+    assert _columns(conn, "job_spotter_settings") == ["profile_id", "targets_json", "resume_id", "view", "updated_at"]
+    indexes = {r["name"] for r in conn.execute("PRAGMA index_list(job_offers)")}
+    assert {"job_offers_by_key", "job_offers_by_profile"} <= indexes
+
+
+def _old_folder(tmp_path_factory, upto, with_labels=False):
+    old = tmp_path_factory.mktemp("old")
+    for f in sorted(db.MIGRATIONS_DIR.glob("*.sql")):
+        if int(f.name[:3]) <= upto:
+            shutil.copyfile(str(f), str(old / f.name))
+    if with_labels:
+        (old / "008_label_groups.sql").write_text(LABELS_008, encoding="utf-8")
+    return old
+
+
+def test_a_version_7_database_upgrades_to_9(data_dir, tmp_path_factory):
+    conn = db.connect()
+    assert db.migrate(conn, migrations_dir=_old_folder(tmp_path_factory, 7)) == 7
+    pid = profiles.create(conn, "Camille")["id"]
+    applications.create(conn, pid, company="Nordvik Pumps", role="Buyer")
+    assert db.migrate(conn) == 9
+    assert profiles.get(conn, pid)["name"] == "Camille"
+    assert applications.count(conn, pid) == 1
+    assert job_spotter.list_offers(conn, pid) == []
+    assert (data_dir / "app.db.bak-7").exists()
+    conn.close()
+
+
+def test_a_version_8_database_upgrades_to_9_and_reads_label_groups(data_dir, tmp_path_factory):
+    conn = db.connect()
+    assert db.migrate(conn, migrations_dir=_old_folder(tmp_path_factory, 7, with_labels=True)) == 8
+    pid = profiles.create(conn, "Camille")["id"]
+    conn.execute(
+        "INSERT INTO label_groups VALUES ('g1', ?, 'Leadership', 'leadership', '#2F5D46', 0, 't')", (pid,)
+    )
+    assert db.migrate(conn) == 9
+    assert job_spotter.label_group_names(conn, pid) == ["Leadership"]
+    resume_id = _resume(conn, pid)
+    assert "Leadership" in job_spotter.suggest_targets(conn, pid, resume_id)["wanted"]
+    conn.close()
+
+
+def test_without_the_labels_table_there_are_no_group_names(conn, pid):
+    assert job_spotter.label_group_names(conn, pid) == []
+
+
+def test_checks_on_stage_source_and_preference(conn, pid):
+    row = "INSERT INTO job_offers (id, profile_id, description, source, source_key, stage, preference, created_at, updated_at) VALUES (?, ?, 'x', ?, ?, ?, ?, 't', 't')"
+    for values in (("paste", "k1", "lost", "none"), ("radio", "k2", "new", "none"), ("paste", "k3", "new", "love")):
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(row, ("id-" + values[1], pid) + values)
+
+
+# ---------- offers in ----------
+
+
+def test_paste_one_offer(conn, pid):
+    result = job_spotter.add_text(conn, pid, EN_OFFER, "https://jobs.example.com/view/42")
+    assert result["found"] == 1 and result["duplicates"] == 0
+    offer = result["added"][0]
+    assert offer["title"] == "Field Service Engineer"
+    assert offer["company"] == "Nordvik Pumps"
+    assert offer["link"] == "https://jobs.example.com/view/42"
+    assert offer["source"] == "paste" and offer["stage"] == "new"
+    assert offer["quick_score"] is None and offer["quick_reasons"] == [{"key": "no_targets", "points": 0}]
+    assert "description" not in offer and offer["excerpt"].startswith("Job title:")
+    full = job_spotter.get(conn, pid, offer["id"])
+    assert full["description"] == EN_OFFER.strip()
+
+
+def test_paste_several_offers_each_keeps_its_own_link(conn, pid):
+    result = job_spotter.add_text(conn, pid, ALERT, "https://ignored.example.com")
+    assert result["found"] == 3 and len(result["added"]) == 3
+    links = sorted(o["link"] for o in result["added"])
+    assert links == ["https://jobs.example.com/view/1001", "https://jobs.example.com/view/1002", "https://jobs.example.com/view/1003"]
+
+
+def test_the_same_offer_is_not_added_twice(conn, pid):
+    job_spotter.add_text(conn, pid, ALERT)
+    again = job_spotter.add_text(conn, pid, ALERT.replace("Data Analyst\n", "data analyst \n", 1))
+    assert again["added"] == [] and again["duplicates"] == 3
+    within = job_spotter.add_text(conn, pid, EN_FREE + "\n-----\n" + EN_FREE)
+    assert len(within["added"]) == 1 and within["duplicates"] == 1
+
+
+def test_profiles_are_kept_apart(conn, pid):
+    other = profiles.create(conn, "Alex")["id"]
+    mine = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    assert job_spotter.add_text(conn, other, EN_OFFER)["added"]  # not a duplicate in another profile
+    assert len(job_spotter.list_offers(conn, other)) == 1
+    for call in (
+        lambda: job_spotter.get(conn, other, mine["id"]),
+        lambda: job_spotter.update(conn, other, mine["id"], {"title": "x"}),
+        lambda: job_spotter.set_stage(conn, other, mine["id"], "shortlisted"),
+        lambda: job_spotter.job_ad_for(conn, other, mine["id"]),
+    ):
+        with pytest.raises(SpotterError) as info:
+            call()
+        assert info.value.code == "not_found"
+    assert job_spotter.delete(conn, other, [mine["id"]]) == 0
+    assert job_spotter.archive(conn, other, [mine["id"]]) == 0
+    assert job_spotter.get(conn, pid, mine["id"])["stage"] == "new"
+
+
+def test_deleting_a_profile_deletes_its_offers_and_settings(conn, pid):
+    job_spotter.add_text(conn, pid, EN_OFFER)
+    job_spotter.set_view(conn, pid, "cards")
+    conn.execute("DELETE FROM profiles WHERE id = ?", (pid,))
+    assert conn.execute("SELECT COUNT(*) FROM job_offers").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM job_spotter_settings").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("text, link, code", [
+    ("", None, "empty_text"), ("   ", None, "empty_text"), (None, None, "empty_text"),
+    (EN_OFFER, "javascript:alert(1)", "bad_link"), ("x" * 400001, None, "too_long"),
+])
+def test_paste_refusals(conn, pid, text, link, code):
+    with pytest.raises(SpotterError) as info:
+        job_spotter.add_text(conn, pid, text, link)
+    assert info.value.code == code
+
+
+def test_a_long_offer_is_capped_and_control_characters_go(conn, pid):
+    text = "Job title: Buyer\x07\n\n" + "word " * 6000
+    offer = job_spotter.add_text(conn, pid, text)["added"][0]
+    full = job_spotter.get(conn, pid, offer["id"])
+    assert len(full["description"]) <= job_ads.MAX_TEXT
+    assert "\x07" not in full["description"]
+
+
+def test_add_offers_is_the_seam_for_other_sources(conn, pid):
+    result = job_spotter.add_offers(conn, pid, [{"text": EN_FREE, "title": "Given title"}], "mailbox", "alerts")
+    offer = result["added"][0]
+    assert offer["source"] == "mailbox" and offer["source_name"] == "alerts"
+    assert offer["title"] == "Given title"  # a field given is kept, the others are guessed
+    assert offer["company"] == "Calvane Freight"
+    with pytest.raises(SpotterError):
+        job_spotter.add_offers(conn, pid, [{"text": "x"}], "scraper")
+    with pytest.raises(SpotterError) as info:
+        job_spotter.add_offers(conn, pid, [{"text": "x %d" % i} for i in range(job_spotter.MAX_BATCH + 1)], "paste")
+    assert info.value.code == "too_many"
+
+
+# ---------- changes ----------
+
+
+def test_update_fields_and_score_follows(conn, pid):
+    job_spotter.set_targets(conn, pid, {"titles": ["product owner"]})
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    assert offer["quick_score"] == 0
+    changed = job_spotter.update(conn, pid, offer["id"], {"title": "Product Owner", "note": "Ask about travel.\nTwice.", "city": ""})
+    assert changed["title"] == "Product Owner" and changed["city"] is None
+    assert changed["note"] == "Ask about travel.\nTwice."
+    assert changed["quick_score"] == 100
+    with pytest.raises(SpotterError):
+        job_spotter.update(conn, pid, offer["id"], {"description": "x"})
+    with pytest.raises(SpotterError) as info:
+        job_spotter.update(conn, pid, offer["id"], {"link": "file:///etc/passwd"})
+    assert info.value.code == "bad_link"
+    with pytest.raises(SpotterError) as info:
+        job_spotter.update(conn, pid, offer["id"], {"title": "x" * 121})
+    assert info.value.code == "too_long"
+    with pytest.raises(SpotterError):
+        job_spotter.update(conn, pid, offer["id"], {"language": "de"})
+
+
+def test_stages_and_their_dates(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    assert list(offer["stage_dates"]) == ["new"]
+    for stage in ("shortlisted", "interview", "rejected"):
+        offer = job_spotter.set_stage(conn, pid, offer["id"], stage)
+    assert offer["stage"] == "rejected"
+    assert set(offer["stage_dates"]) == {"new", "shortlisted", "interview", "rejected"}
+    with pytest.raises(SpotterError):
+        job_spotter.set_stage(conn, pid, offer["id"], "hired")
+
+
+def test_preferences_rank_similar_offers_and_undo(conn, pid):
+    job_spotter.set_targets(conn, pid, {"wanted": ["analyst"]})
+    added = job_spotter.add_text(conn, pid, ALERT)["added"]
+    first = next(o for o in added if o["title"] == "Data Analyst")
+    job_spotter.set_preference(conn, pid, first["id"], "liked")
+    ranked = job_spotter.list_offers(conn, pid)
+    junior = next(o for o in ranked if o["title"] == "Junior Data Analyst")
+    assert junior["adjustment"] > 0 and junior["adjust_reasons"][0]["key"] == "like_similar"
+    job_spotter.set_preference(conn, pid, first["id"], "none")
+    assert all(o["adjustment"] == 0 for o in job_spotter.list_offers(conn, pid))
+    with pytest.raises(SpotterError):
+        job_spotter.set_preference(conn, pid, first["id"], "love")
+
+
+def test_archive_and_delete_in_bulk(conn, pid):
+    ids = [o["id"] for o in job_spotter.add_text(conn, pid, ALERT)["added"]]
+    assert job_spotter.archive(conn, pid, ids[:2] + ["unknown"]) == 2
+    stages = {o["id"]: o["stage"] for o in job_spotter.list_offers(conn, pid)}
+    assert [stages[i] for i in ids] == ["archived", "archived", "new"]
+    assert job_spotter.counts_by_stage(conn, pid)["archived"] == 2
+    assert job_spotter.delete(conn, pid, ids) == 3
+    assert job_spotter.list_offers(conn, pid) == []
+    for bad in ([], "x", [1], ["x"] * (job_spotter.MAX_IDS + 1)):
+        with pytest.raises(SpotterError):
+            job_spotter.delete(conn, pid, bad)
+
+
+# ---------- targets ----------
+
+
+def test_targets_are_saved_per_profile_and_score_every_offer(conn, pid):
+    resume_id = _resume(conn, pid)
+    job_spotter.add_text(conn, pid, EN_OFFER)
+    saved = job_spotter.set_targets(conn, pid, {"titles": ["service engineer"], "places_wanted": ["Rotterdam"]}, resume_id)
+    assert saved["targets"]["titles"] == ["service engineer"] and saved["resume_id"] == resume_id
+    offer = job_spotter.list_offers(conn, pid)[0]
+    assert offer["quick_score"] > 50
+    assert [r["key"] for r in offer["quick_reasons"]][:1] == ["target_title"]
+    other = profiles.create(conn, "Alex")["id"]
+    assert job_spotter.settings(conn, other)["targets"]["titles"] == []
+    with pytest.raises(SpotterError):
+        job_spotter.set_targets(conn, other, {}, resume_id)  # another profile's résumé
+    with pytest.raises(SpotterError):
+        job_spotter.set_targets(conn, pid, {"titles": "x"})
+
+
+def test_a_deleted_resume_is_no_longer_compared(conn, pid):
+    resume_id = _resume(conn, pid)
+    job_spotter.set_targets(conn, pid, {}, resume_id)
+    job_spotter.add_text(conn, pid, EN_OFFER)
+    documents.delete(conn, pid, resume_id)
+    job_spotter.rescore_all(conn, pid)
+    assert job_spotter.list_offers(conn, pid)[0]["quick_score"] is None
+
+
+def test_view_is_remembered(conn, pid):
+    assert job_spotter.settings(conn, pid)["view"] == "table"
+    job_spotter.set_view(conn, pid, "cards")
+    assert job_spotter.settings(conn, pid)["view"] == "cards"
+    with pytest.raises(SpotterError):
+        job_spotter.set_view(conn, pid, "grid")
+
+
+# ---------- job ads and applications ----------
+
+
+def test_tailor_makes_one_job_ad_and_reuses_it(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])
+    assert ad["company"] == "Nordvik Pumps" and ad["role"] == "Field Service Engineer"
+    assert ad["text"] == EN_OFFER.strip()
+    assert job_spotter.job_ad_for(conn, pid, offer["id"])["id"] == ad["id"]
+    job_ads.delete(conn, pid, ad["id"])
+    assert job_spotter.get(conn, pid, offer["id"])["job_ad_id"] is None  # ON DELETE SET NULL
+    assert job_spotter.job_ad_for(conn, pid, offer["id"])["id"] != ad["id"]
+
+
+def test_mark_applied_without_an_application_asks_for_the_form(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    result = job_spotter.mark_applied(conn, pid, offer["id"])
+    assert result["needs_form"] is True and result["application"] is None
+    assert result["offer"]["stage"] == "applied"
+    app = applications.create(conn, pid, company="Nordvik Pumps", role="Field Service Engineer")
+    linked = job_spotter.link_application(conn, pid, offer["id"], app["id"])
+    assert linked["application_id"] == app["id"]
+    with pytest.raises(SpotterError):
+        job_spotter.link_application(conn, pid, offer["id"], "unknown")
+
+
+def test_mark_applied_sends_the_draft_of_a_tailoring(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])
+    resume_id = _resume(conn, pid)
+    draft = applications.record_tailoring(conn, pid, ad, resume_id)
+    assert draft["status"] == "draft"
+    result = job_spotter.mark_applied(conn, pid, offer["id"])
+    assert result["needs_form"] is False
+    assert result["application"]["id"] == draft["id"] and result["application"]["status"] == "sent"
+    assert result["offer"]["application_id"] == draft["id"]
+
+
+def test_an_application_sent_in_analytics_moves_the_offer_to_applied(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])
+    draft = applications.record_tailoring(conn, pid, ad, _resume(conn, pid))
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "new"  # a draft is not sent yet
+    applications.set_status(conn, pid, draft["id"], "sent")
+    listed = job_spotter.list_offers(conn, pid)[0]
+    assert listed["stage"] == "applied" and listed["application_id"] == draft["id"]
+    # an offer already further along is left where it is
+    job_spotter.set_stage(conn, pid, offer["id"], "interview")
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "interview"
+
+
+def test_deleting_an_application_unlinks_the_offer(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    app = applications.create(conn, pid, company="Nordvik Pumps")
+    job_spotter.link_application(conn, pid, offer["id"], app["id"])
+    applications.delete(conn, pid, app["id"])
+    assert job_spotter.get(conn, pid, offer["id"])["application_id"] is None
+
+
+def test_letter_from_offer_fills_company_and_subject():
+    from tailored import letter_content
+
+    offer = {"company": "Nordvik Pumps", "title": "Field Service Engineer"}
+    en = job_spotter.letter_from_offer(offer, letter_content.new_letter("en"))
+    assert en["recipient"]["lines"][1]["text"] == "Nordvik Pumps"
+    assert en["subject"] == "Application for the position of Field Service Engineer"
+    fr = job_spotter.letter_from_offer(offer, letter_content.new_letter("fr"))
+    assert fr["subject"].endswith("candidature au poste de Field Service Engineer")
+    assert letter_content.validate(fr) == []
+    blank = letter_content.new_letter("en")
+    untouched = job_spotter.letter_from_offer({"company": None, "title": None}, letter_content.new_letter("en"))
+    assert untouched["subject"] == blank["subject"]
+    assert [l["text"] for l in untouched["recipient"]["lines"]] == [l["text"] for l in blank["recipient"]["lines"]]
+
+
+# ---------- the AI score ----------
+
+
+def test_ai_payload_needs_a_resume_or_targets(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    with pytest.raises(SpotterError) as info:
+        job_spotter.ai_payload(conn, pid, [offer["id"]], "en")
+    assert info.value.code == "no_targets"
+    job_spotter.set_targets(conn, pid, {"titles": ["engineer"]})
+    payload = job_spotter.ai_payload(conn, pid, [offer["id"]], "en")
+    assert json.loads(payload["offers"])[0]["id"] == offer["id"]
+    with pytest.raises(SpotterError) as info:
+        job_spotter.ai_payload(conn, pid, ["a%d" % i for i in range(11)], "en")
+    assert info.value.code == "too_many"
+
+
+def test_store_ai_keeps_scores_beside_and_never_touches_user_fields(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    job_spotter.update(conn, pid, offer["id"], {"title": "My own title"})
+    answer = {"scores": [{"id": offer["id"], "score": 77, "strengths": ["Pumps"], "gaps": ["Dutch"], "advice": "Mention it.",
+                          "title": "AI title"}]}
+    result = job_spotter.store_ai(conn, pid, answer, [offer["id"]])
+    assert result["rated"] == [offer["id"]]
+    stored = job_spotter.get(conn, pid, offer["id"])
+    assert stored["ai_score"] == 77 and stored["ai_reasons"]["gaps"] == ["Dutch"]
+    assert stored["title"] == "My own title"
+    with pytest.raises(SpotterError) as info:
+        job_spotter.store_ai(conn, pid, {"scores": [{"id": "other", "score": 5}]}, [offer["id"]])
+    assert info.value.code == "bad_answer"
+
+
+# ---------- the archive ----------
+
+
+def test_export_and_import_round_trip(conn, pid):
+    job_spotter.set_targets(conn, pid, {"titles": ["analyst"], "languages": ["en"]})
+    added = job_spotter.add_text(conn, pid, ALERT)["added"]
+    job_spotter.update(conn, pid, added[0]["id"], {"note": "Call on Monday."})
+    job_spotter.set_stage(conn, pid, added[0]["id"], "shortlisted")
+    job_spotter.set_preference(conn, pid, added[1]["id"], "liked")
+    job_spotter.store_ai(conn, pid, {"scores": [{"id": added[2]["id"], "score": 64, "strengths": [], "gaps": [], "advice": "Go."}]},
+                         [added[2]["id"]])
+    data = json.loads(json.dumps(job_spotter.export_data(conn, pid)))
+    assert len(data["offers"]) == 3 and data["targets"]["titles"] == ["analyst"]
+    assert all("job_ad_id" not in o and "id" not in o for o in data["offers"])
+
+    other = profiles.create(conn, "Alex")["id"]
+    result = job_spotter.import_data(conn, other, data)
+    assert result == {"offers_added": 3, "offers_skipped": 0, "targets_taken": 1}
+    theirs = {o["title"]: o for o in job_spotter.list_offers(conn, other)}
+    mine = {o["title"]: o for o in job_spotter.list_offers(conn, pid)}
+    assert set(theirs) == set(mine)
+    for title, offer in mine.items():
+        for key in ("company", "city", "country", "link", "stage", "preference", "note", "ai_score", "quick_score"):
+            assert theirs[title][key] == offer[key], (title, key)
+    again = job_spotter.import_data(conn, other, data)
+    assert again["offers_added"] == 0 and again["offers_skipped"] == 3 and again["targets_taken"] == 0
+
+
+def test_import_skips_bad_offers(conn, pid):
+    result = job_spotter.import_data(conn, pid, {"offers": [
+        {"description": EN_OFFER, "title": "x" * 500}, {"title": "no text"}, "nope", {"description": "   "},
+        {"description": FR_OFFER, "stage": "hired", "ai_score": 900, "ai_reasons": {"advice": "x"}},
+    ], "targets": {"titles": [1]}})
+    assert result == {"offers_added": 1, "offers_skipped": 4, "targets_taken": 0}
+    offer = job_spotter.list_offers(conn, pid)[0]
+    assert offer["stage"] == "new" and offer["ai_score"] is None
+    assert job_spotter.import_data(conn, pid, "nope") == {"offers_added": 0, "offers_skipped": 0, "targets_taken": 0}
+
+
+def test_download_my_data_carries_offers_and_targets(conn, pid, tmp_path):
+    import zipfile
+
+    from tailored import data_archive
+
+    job_spotter.set_targets(conn, pid, {"titles": ["analyst"]})
+    offers = [{"text": "Job title: Analyst %d\nCompany: Firm %d\n\n%s" % (i, i, EN_FREE)} for i in range(150)]
+    job_spotter.add_offers(conn, pid, offers, "paste")
+    out = data_archive.export_zip(conn, pid, tmp_path / "a.zip")
+    assert out["offers"] == 150
+    with zipfile.ZipFile(out["path"]) as zf:
+        names = sorted(n for n in zf.namelist() if n.startswith("spotter/"))
+        manifest = json.loads(zf.read("manifest.json"))
+    assert names == ["spotter/offers-001.json", "spotter/offers-002.json", "spotter/targets.json"]
+    assert manifest["spotter"] == ["spotter/targets.json", "spotter/offers-001.json", "spotter/offers-002.json"]
+
+    other = profiles.create(conn, "Alex")["id"]
+    result = data_archive.import_zip(conn, other, tmp_path / "a.zip")
+    assert (result["offers_added"], result["offers_skipped"], result["targets_taken"]) == (150, 0, 1)
+    assert result["warnings"] == []
+    assert len(job_spotter.list_offers(conn, other)) == 150
+    assert job_spotter.settings(conn, other)["targets"]["titles"] == ["analyst"]
+    again = data_archive.import_zip(conn, other, tmp_path / "a.zip")
+    assert (again["offers_added"], again["offers_skipped"]) == (0, 150)
+
+
+def test_an_archive_without_offers_has_no_spotter_files_and_a_bad_one_is_said(conn, pid, tmp_path):
+    import zipfile
+
+    from tailored import data_archive
+
+    out = data_archive.export_zip(conn, pid, tmp_path / "a.zip")
+    assert "offers" not in out
+    with zipfile.ZipFile(out["path"]) as zf:
+        assert not [n for n in zf.namelist() if n.startswith("spotter/")]
+        manifest = zf.read("manifest.json")
+    bad = tmp_path / "bad.zip"
+    with zipfile.ZipFile(str(bad), "w") as zf:
+        zf.writestr("manifest.json", manifest)
+        zf.writestr("spotter/offers-001.json", b"{not json")
+        zf.writestr("spotter/other.json", b"{}")
+    result = data_archive.import_zip(conn, pid, bad)
+    assert {"code": "bad_offers", "name": "spotter/offers-001.json"} in result["warnings"]
+    assert {"code": "unknown_file", "name": "spotter/other.json"} in result["warnings"]
+    assert result["offers_added"] == 0
+
+
+# ---------- speed ----------
+
+
+def test_two_thousand_offers_list_and_rescore_quickly(conn, pid):
+    offers = [{"text": "Job title: Analyst %d\nCompany: Firm %d\nLocation: Lyon, France\n\n%s" % (i, i % 50, EN_FREE)}
+              for i in range(2000)]
+    for start in range(0, 2000, job_spotter.MAX_BATCH):
+        job_spotter.add_offers(conn, pid, offers[start:start + job_spotter.MAX_BATCH], "paste")
+    resume_id = _resume(conn, pid)
+    started = time.perf_counter()
+    job_spotter.set_targets(conn, pid, {"titles": ["analyst"], "wanted": ["transport"]}, resume_id)
+    rescored = time.perf_counter() - started
+    started = time.perf_counter()
+    listed = job_spotter.list_offers(conn, pid)
+    listing = time.perf_counter() - started
+    assert len(listed) == 2000
+    assert rescored < 4.0 and listing < 1.5, (rescored, listing)
