@@ -23,6 +23,7 @@
 // ?source=cancel|slow|<error code> ("Choose a file" is cancelled, takes 4 s, or fails with that code;
 // without it, each choice adds the next invented sample file), ?sources=two (a profile starts with
 // two files in each zone).
+// ?tour=0 (the welcome tour was already seen in this version: it does not start by itself).
 // window.tailoredMockCalls counts the calls per method, for checks driven from DevTools.
 // Your Data's mock (notes, events, download, import) and its options: data/mock_your_data.js.
 
@@ -476,6 +477,7 @@ function createMock() {
         ai: aiState(),
         interrupted: interruptedList(),
         data_dir: '~/Library/Application Support/Tailored CV + CL (mock)',
+        tour_due: db.settings.tour_version !== '0.1.0' && params.get('tour') !== '0', // Welcome tour
       });
     },
     profiles_list: () => ok(copy(sorted())),
@@ -667,6 +669,11 @@ function createMock() {
       if (!db.sources.some((s) => s.id === id && s.profile_id === db.active)) return fail('not_found');
       console.info('[mock] would show the file in Finder');
       return ok(null);
+    },
+    // Welcome tour: skipped or finished in this version
+    tour_mark_seen() {
+      db.settings.tour_version = '0.1.0';
+      return ok({ tour_due: false });
     },
     settings_set(key, value) {
       const allowed = { language: ['en', 'fr'], theme: ['light', 'dark', 'system'], splash: [true, false] }[key];

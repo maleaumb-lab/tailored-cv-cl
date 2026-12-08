@@ -4,7 +4,7 @@ import { call } from './bridge.js';
 import { h, icon } from './dom.js';
 import { errorText, formatNumber, t } from './i18n.js';
 
-// ctx: { state, setLanguage(lang), setTheme(theme), setSplash(show) -> Promise, setAi(aiState) }
+// ctx: { state, setLanguage(lang), setTheme(theme), setSplash(show) -> Promise, setAi(aiState), showTour() }
 export function renderSettings(ctx) {
   const { state } = ctx;
   return h(
@@ -35,7 +35,8 @@ export function renderSettings(ctx) {
           ['system', t('settings.theme_system')],
         ], ctx.setTheme)
       ),
-      splashRow(ctx)
+      splashRow(ctx),
+      ctx.showTour ? tourRow(ctx) : null // Welcome tour
     ),
     aiSection(ctx),
     diagnosticsSection(),
@@ -136,6 +137,13 @@ function splashRow(ctx) {
     ),
     toggle
   );
+}
+
+// "Show the welcome tour again": the same tour as Help > Welcome tour, over Home.
+function tourRow(ctx) {
+  const button = h('button', { type: 'button', class: 'btn', id: 'settings-tour', text: t('tour.settings_button') });
+  button.addEventListener('click', () => ctx.showTour());
+  return row(t('tour.settings_label'), t('tour.settings_hint'), button);
 }
 
 function aiSummary(ai) {
