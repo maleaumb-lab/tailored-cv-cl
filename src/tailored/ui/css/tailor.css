@@ -356,3 +356,97 @@
   visibility: hidden;
   pointer-events: none;
 }
+
+/* ---------- "Examples of my tone": a collapsed section, then letters filed by industry ---------- */
+.tailor-tone { margin-top: 6px; min-width: 0; }
+.tailor-tone-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.tailor-tone-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+}
+.tailor-tone-summary.is-empty { color: var(--ink-3); }
+.tailor-tone-toggle { flex: none; }
+.tailor-tone-panel { margin-top: 8px; }
+.tailor-tone-panel > .tailor-hint { margin: 0 0 8px; }
+.tailor-tone-filter { width: 100%; max-width: 360px; margin-bottom: 8px; }
+.tailor-tone-empty { margin: 4px 0 0; }
+.tailor-folders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  max-height: 360px;
+  overflow-y: auto;
+}
+.tailor-folder + .tailor-folder { border-top: 1px solid var(--border); }
+.tailor-folder-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tailor-folder-head:hover { background: var(--hover); }
+.tailor-folder-head:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.tailor-folder-chevron, .tailor-folder-icon { display: inline-flex; flex: none; color: var(--ink-3); }
+.tailor-folder-chevron .icon { width: 14px; height: 14px; transition: transform 0.12s ease; }
+.tailor-folder.is-open .tailor-folder-chevron .icon { transform: rotate(90deg); }
+.tailor-folder-icon .icon { width: 16px; height: 16px; }
+.tailor-folder-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tailor-folder-count { flex: none; color: var(--ink-3); }
+.tailor-folder-ticked {
+  flex: none;
+  margin-left: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--fs-sm);
+}
+.tailor-folder-items { margin: 0; padding: 0 0 6px; list-style: none; }
+.tailor-folder-item[hidden], .tailor-folder[hidden] { display: none; }
+.tailor-voice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px 4px 52px;
+  cursor: pointer;
+}
+.tailor-voice:hover { background: var(--hover); }
+.tailor-voice input { flex: none; margin: 0; accent-color: var(--accent); }
+.tailor-voice-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tailor-lang-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  line-height: 16px;
+}
+.tailor-voice-base { flex: none; font-size: var(--fs-sm); color: var(--ink-3); white-space: nowrap; }
+.tailor-voice-base[hidden] { display: none; }
+.tailor-voice.is-base { cursor: default; }
+.tailor-voice.is-base .tailor-voice-name { color: var(--ink-3); }

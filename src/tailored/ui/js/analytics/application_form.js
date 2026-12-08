@@ -6,6 +6,7 @@
 import { call } from '../bridge.js';
 import { h, icon, keepTabInside } from '../dom.js';
 import { errorText, t } from '../i18n.js';
+import { groupedOptions } from '../doc_folders.js'; // long lists: grouped by industry
 
 const MAX_TEXT = 120;
 export const STATUSES = ['draft', 'sent', 'reply', 'interview', 'offer', 'rejected'];
@@ -88,8 +89,6 @@ function select(options, value) {
   return el;
 }
 
-const docTitle = (doc) => doc.title || t('analytics.day.untitled');
-
 // application: the one to edit, or null to record a new one. preset: fields for a new one
 // (for example the résumé open in the editor). onSaved(application) after a successful save.
 export async function openApplicationForm({ application = null, preset = {}, onSaved = null } = {}) {
@@ -114,10 +113,12 @@ export async function openApplicationForm({ application = null, preset = {}, onS
     : { company: '', role: '', industry: '', language: '', status: 'sent', sent_on: todayIso(), resume_document_id: '', letter_document_id: '', ...preset };
 
   const text = (value, list) => h('input', { class: 'field', type: 'text', maxlength: String(MAX_TEXT), autocomplete: 'off', list, props: { value } });
-  const docOptions = (docs, noneKey, current) => {
-    const options = [['', t(noneKey)]].concat(docs.map((d) => [d.id, docTitle(d)]));
-    if (current && !docs.some((d) => d.id === current)) options.push([current, t('analytics.table.removed')]);
-    return options;
+  // The résumés or letters, grouped by industry ("Company — Role · EN"), after "None".
+  const docSelect = (docs, noneKey, current) => {
+    const el = h('select', { class: 'field app-select' }, h('option', { value: '', text: t(noneKey) }), groupedOptions(docs, current));
+    if (current && !docs.some((d) => d.id === current)) el.append(h('option', { value: current, text: t('analytics.table.removed') }));
+    el.value = current;
+    return el;
   };
 
   const company = fieldBox('app-company', 'analytics.form.company', text(start.company, 'app-companies'));
@@ -126,8 +127,8 @@ export async function openApplicationForm({ application = null, preset = {}, onS
   const lang = fieldBox('app-language', 'analytics.form.language', select([
     ['', t('analytics.form.language_unset')], ['en', t('analytics.languages.en')], ['fr', t('analytics.languages.fr')],
   ], start.language));
-  const resume = fieldBox('app-resume', 'analytics.form.resume', select(docOptions(found.resumes, 'analytics.form.none', start.resume_document_id), start.resume_document_id));
-  const letterSelect = select(docOptions(found.letters, found.letters.length ? 'analytics.form.none' : 'analytics.form.no_letters', start.letter_document_id), start.letter_document_id);
+  const resume = fieldBox('app-resume', 'analytics.form.resume', docSelect(found.resumes, 'analytics.form.none', start.resume_document_id));
+  const letterSelect = docSelect(found.letters, found.letters.length ? 'analytics.form.none' : 'analytics.form.no_letters', start.letter_document_id);
   if (!found.letters.length && !start.letter_document_id) letterSelect.disabled = true;
   const letter = fieldBox('app-letter', 'analytics.form.letter', letterSelect);
   const status = fieldBox('app-status', 'analytics.form.status', select(STATUSES.map((s) => [s, t(`analytics.status.${s}`)]), start.status));

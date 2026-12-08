@@ -435,6 +435,149 @@ test('a recipient line left out says so once, in English and in French', async (
   }
 });
 
+// ---------- the letters filed by industry (doc_folders.js, the tone directory) ----------
+
+const FILED = [
+  { id: 'a1', title: 'Letter Kestrel', company: 'Kestrel Freight', role: 'Ops Analyst', industry: 'Shipping & Logistics', language: 'en', updated_at: '2026-12-01T10:00:00' },
+  { id: 'a2', title: 'Lettre Brume', company: 'Brume Cargo', role: 'Chargée de flux', industry: 'shipping & logistics', language: 'fr', updated_at: '2026-12-05T10:00:00' },
+  { id: 'a3', title: 'Open letter', company: null, role: null, industry: null, language: 'en', updated_at: '2026-12-07T10:00:00' },
+  { id: 'a4', title: 'Letter Calder', company: 'Calder Bank', role: 'Risk Associate', industry: 'Banking', language: 'en', updated_at: '2026-12-03T10:00:00' },
+  { id: 'a5', title: 'Letter Zephyr', company: 'Zephyr Air', role: '', industry: '  ', language: 'fr', updated_at: '2026-12-02T10:00:00' },
+  { id: 'a6', title: 'Letter Orbis', company: 'Orbis Energy', role: 'Analyst', industry: 'Energy', language: 'en', updated_at: '2026-12-04T10:00:00' },
+];
+
+test('letters are filed by industry: A to Z, Other last, newest first inside', async () => {
+  const folders = (await import('/js/doc_folders.js')).docFolders(FILED);
+  assertEqual(folders.map((f) => f.name), ['Banking', 'Energy', 'shipping & logistics', '']);
+  assertEqual(folders.map((f) => f.docs.map((d) => d.id)), [['a4'], ['a6'], ['a2', 'a1'], ['a3', 'a5']]);
+  assert(folders[3].other, 'the last folder is Other');
+  assertEqual((await import('/js/doc_folders.js')).docFolders([]), []);
+});
+
+test('a filed letter reads "Company — Role", else what it has, else its title', async () => {
+  const { docLine, docOptionText } = await import('/js/doc_folders.js');
+  assertEqual(docLine(FILED[0]), t('docs.company_role', { company: 'Kestrel Freight', role: 'Ops Analyst' }));
+  assertEqual(docLine(FILED[4]), 'Zephyr Air');
+  assertEqual(docLine(FILED[2]), 'Open letter');
+  assertEqual(docOptionText(FILED[0]), `${docLine(FILED[0])} · EN`);
+  assert(!docOptionText(FILED[0]).includes('ago'), 'no relative date');
+});
+
+test('the filter matches company, role and title, without accents or case', async () => {
+  const { matchesQuery } = await import('/js/doc_folders.js');
+  assert(matchesQuery(FILED[1], 'chargee'), 'accents ignored');
+  assert(matchesQuery(FILED[0], 'KESTREL'), 'case ignored');
+  assert(matchesQuery(FILED[0], 'ops'), 'role');
+  assert(matchesQuery(FILED[2], 'open'), 'title');
+  assert(matchesQuery(FILED[0], '  '), 'an empty filter keeps everything');
+  assert(!matchesQuery(FILED[0], 'calder'), 'no match');
+});
+
+test('the layout select groups its options by the same folders, Other last', async () => {
+  const { groupedOptions } = await import('/js/doc_folders.js');
+  const select = document.createElement('select');
+  select.append(...groupedOptions(FILED, 'a6'));
+  const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.label);
+  assertEqual(groups, ['Banking', 'Energy', 'shipping & logistics', t('docs.folder_other')]);
+  assertEqual(select.value, 'a6');
+  assertEqual(Array.from(select.querySelectorAll('optgroup')[2].children).map((o) => o.value), ['a2', 'a1']);
+  // one folder only: no group at all
+  const flat = document.createElement('select');
+  flat.append(...groupedOptions([FILED[2], FILED[4]], null));
+  assertEqual(flat.querySelectorAll('optgroup').length, 0);
+  assertEqual(flat.options.length, 2);
+});
+
+test('examples of my tone: collapsed at first, one line saying what is ticked', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const { docLine } = await import('/js/doc_folders.js');
+  const state = { base_letter_id: null, voice_ids: [] };
+  const picker = voicePicker(FILED, state);
+  document.body.append(picker.element);
+  const toggle = picker.element.querySelector('.tailor-tone-toggle');
+  const panelBox = picker.element.querySelector('.tailor-tone-panel');
+  const summary = picker.element.querySelector('.tailor-tone-summary');
+  assertEqual(toggle.getAttribute('aria-expanded'), 'false');
+  assert(panelBox.hidden, 'collapsed by default');
+  assertEqual(toggle.getAttribute('aria-controls'), panelBox.id);
+  assertEqual(summary.textContent, t('tailor.tone.none'));
+  assertEqual(toggle.textContent, t('tailor.tone.choose'));
+  toggle.click();
+  assert(!panelBox.hidden && toggle.getAttribute('aria-expanded') === 'true', 'opens');
+  const folders = panelBox.querySelectorAll('.tailor-folder');
+  assertEqual(folders.length, 4);
+  const heads = panelBox.querySelectorAll('.tailor-folder-head');
+  assert(Array.from(heads).every((b) => b.getAttribute('aria-expanded') === 'false'), 'folders collapsed');
+  assert(heads[2].textContent.includes('shipping & logistics') && heads[2].querySelector('.tailor-folder-count').textContent.includes('2'), heads[2].textContent);
+  assert(heads[3].textContent.includes(t('docs.folder_other')), 'Other');
+  heads[2].click();
+  assertEqual(heads[2].getAttribute('aria-expanded'), 'true');
+  const items = folders[2].querySelectorAll('.tailor-voice');
+  assert(!items[0].closest('.tailor-folder-items').hidden, 'the folder shows its letters');
+  assert(items[0].textContent.includes('Brume Cargo') && items[0].querySelector('.tailor-lang-tag').textContent === 'FR', items[0].textContent);
+  assert(!items[0].textContent.includes('ago'), 'no relative date in the row');
+  const box = items[0].querySelector('input');
+  box.checked = true;
+  box.dispatchEvent(new Event('change'));
+  assertEqual(state.voice_ids, ['a2']);
+  assertEqual(heads[2].querySelector('.tailor-folder-ticked').textContent, t('tailor.tone.folder_ticked_one', { count: 1 }));
+  assert(summary.textContent.includes(docLine(FILED[1])), summary.textContent);
+  toggle.click();
+  assert(panelBox.hidden, 'closes again');
+  assertEqual(toggle.textContent, t('tailor.tone.change'));
+  picker.element.remove();
+});
+
+test('examples of my tone: two at most, the base off, the filter opens matching folders', async () => {
+  const { voicePicker } = await import('/js/tailor/tailor.js');
+  const state = { base_letter_id: 'a4', voice_ids: [] };
+  const picker = voicePicker(FILED, state);
+  document.body.append(picker.element);
+  const tick = (id) => {
+    const box = picker.element.querySelector(`#tailor-voice-${id}`);
+    box.checked = true;
+    box.dispatchEvent(new Event('change'));
+  };
+  tick('a1');
+  tick('a2');
+  tick('a6');
+  assertEqual(state.voice_ids, ['a2', 'a6']);
+  assert(!picker.element.querySelector('#tailor-voice-a1').checked, 'the oldest tick goes');
+  const base = picker.element.querySelector('#tailor-voice-a4');
+  assert(base.disabled && !base.checked, 'the base letter is off');
+  const baseNote = base.closest('.tailor-voice').querySelector('.tailor-voice-base');
+  assert(!baseNote.hidden && baseNote.textContent === t('tailor.letter.voice_is_base'), 'its note');
+  tick('a4');
+  assertEqual(state.voice_ids, ['a2', 'a6']);
+  const filter = picker.element.querySelector('.tailor-tone-filter');
+  filter.value = 'orbis';
+  filter.dispatchEvent(new Event('input'));
+  const folders = Array.from(picker.element.querySelectorAll('.tailor-folder'));
+  assertEqual(folders.filter((f) => !f.hidden).length, 1);
+  const energy = folders.find((f) => !f.hidden);
+  assertEqual(energy.querySelector('.tailor-folder-head').getAttribute('aria-expanded'), 'true');
+  filter.value = 'nothing like it';
+  filter.dispatchEvent(new Event('input'));
+  assert(!picker.element.querySelector('.tailor-tone-empty').hidden, 'says nothing matches');
+  filter.value = '';
+  filter.dispatchEvent(new Event('input'));
+  assert(folders.every((f) => !f.hidden), 'all folders back');
+  assert(folders.every((f) => f.querySelector('.tailor-folder-head').getAttribute('aria-expanded') === 'false'), 'closed again as they were');
+  picker.element.remove();
+});
+
+test('the tone directory words exist in English and French, the French without em dashes', async () => {
+  const keys = ['docs.folder_other', 'docs.company_role', 'tailor.tone.none', 'tailor.tone.ticked', 'tailor.tone.choose', 'tailor.tone.change',
+    'tailor.tone.hide', 'tailor.tone.filter', 'tailor.tone.no_match', 'tailor.tone.folder_ticked_one', 'tailor.tone.folder_ticked_many'];
+  for (const key of keys) assert(t(key) !== key, key);
+  await i18n.load('fr');
+  try {
+    for (const key of keys) assert(t(key) !== key && !t(key).includes('—'), key);
+  } finally {
+    await i18n.load('en');
+  }
+});
+
 test('the base letter cannot also be ticked as an example of tone', async () => {
   const { voicePicker } = await import('/js/tailor/tailor.js');
   const letters = [
@@ -443,11 +586,11 @@ test('the base letter cannot also be ticked as an example of tone', async () => 
   ];
   const state = { base_letter_id: null, voice_ids: ['l1'] };
   const picker = voicePicker(letters, state);
-  const grid = document.createElement('div');
-  grid.append(...picker.labels);
+  const grid = picker.element;
   document.body.append(grid);
-  const boxes = grid.querySelectorAll('input[type=checkbox]');
-  const notes = grid.querySelectorAll('.tailor-voice-base');
+  assert(!grid.querySelector('.tailor-tone-filter'), 'no filter for two letters');
+  const boxes = ['l1', 'l2'].map((id) => grid.querySelector(`#tailor-voice-${id}`));
+  const notes = boxes.map((box) => box.closest('.tailor-voice').querySelector('.tailor-voice-base'));
   assert(!boxes[0].disabled && boxes[0].checked && notes[0].hidden, 'no base: l1 ticked and free');
   state.base_letter_id = 'l1';
   picker.sync();
