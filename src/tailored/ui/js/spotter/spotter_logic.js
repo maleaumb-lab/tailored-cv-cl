@@ -56,8 +56,8 @@ export function filterOffers(offers, { stage = 'active', minScore = 0, query = '
 const collator = typeof Intl !== 'undefined' ? new Intl.Collator(undefined, { sensitivity: 'base', numeric: true }) : null;
 const compareText = (a, b) => (collator ? collator.compare(a, b) : a < b ? -1 : a > b ? 1 : 0);
 
-// Sort a copy. Empty values always go last, whichever the direction; ties keep the given order
-// (the given order is Python's ranking: best first, then newest).
+// Sort a copy. Empty values always go last, whichever the direction; ties go newest first
+// (by the date added, then by the given order, which is the stored order: later means newer).
 export function sortOffers(offers, { key = 'score', dir = 'desc' } = {}) {
   const sign = dir === 'asc' ? 1 : -1;
   const value = (offer) => {
@@ -68,12 +68,18 @@ export function sortOffers(offers, { key = 'score', dir = 'desc' } = {}) {
     return offer[key] || null;
   };
   const indexed = offers.map((offer, index) => ({ offer, index, v: value(offer) }));
+  const newestFirst = (a, b) => {
+    const x = a.offer.created_at || '';
+    const y = b.offer.created_at || '';
+    if (x !== y) return x < y ? 1 : -1;
+    return b.index - a.index;
+  };
   indexed.sort((a, b) => {
-    if (a.v === null && b.v === null) return a.index - b.index;
+    if (a.v === null && b.v === null) return newestFirst(a, b);
     if (a.v === null) return 1;
     if (b.v === null) return -1;
     const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : compareText(String(a.v), String(b.v));
-    return c !== 0 ? sign * c : a.index - b.index;
+    return c !== 0 ? sign * c : newestFirst(a, b);
   });
   return indexed.map((x) => x.offer);
 }

@@ -56,10 +56,13 @@ const many = (n) => indexOffers(Array.from({ length: n }, (_, i) => offer(i)));
 
 // ---------- sorting and filtering ----------
 
-test('sort by score: highest first, offers without a score last, ties keep the given order', () => {
-  const list = [offer(1, { quick_score: 40 }), offer(2, { quick_score: null }), offer(3, { quick_score: 90 }), offer(4, { quick_score: 40 })];
-  assertEqual(sortOffers(list, { key: 'score', dir: 'desc' }).map((o) => o.id), ['o3', 'o1', 'o4', 'o2']);
-  assertEqual(sortOffers(list, { key: 'score', dir: 'asc' }).map((o) => o.id), ['o1', 'o4', 'o3', 'o2']);
+test('sort by score: highest first, offers without a score last, ties newest first', () => {
+  const at = (day) => ({ created_at: '2026-12-0' + day + 'T10:00:00' });
+  const list = [offer(1, { quick_score: 40, ...at(1) }), offer(2, { quick_score: null, ...at(2) }), offer(3, { quick_score: 90, ...at(3) }), offer(4, { quick_score: 40, ...at(4) }), offer(5, { quick_score: null, ...at(5) })];
+  assertEqual(sortOffers(list, { key: 'score', dir: 'desc' }).map((o) => o.id), ['o3', 'o4', 'o1', 'o5', 'o2']);
+  assertEqual(sortOffers(list, { key: 'score', dir: 'asc' }).map((o) => o.id), ['o4', 'o1', 'o3', 'o5', 'o2']);
+  const same = [offer(1, { quick_score: 40, ...at(1) }), offer(2, { quick_score: 40, ...at(1) })];
+  assertEqual(sortOffers(same, { key: 'score', dir: 'desc' }).map((o) => o.id), ['o2', 'o1'], 'same date: the later stored one first');
 });
 
 test('the AI score and the "more like this" ranking win over the quick score', () => {

@@ -1248,6 +1248,6 @@
   "labels.bands_hint": "Une fine bande de couleur à côté de chaque expérience, pour les distinguer (à l'écran seulement).",
   "labels.dropped_on_open": "Les étiquettes de groupes supprimés ont été retirées de ce document ({n}). Enregistrez pour le garder ainsi.",
   "labels.load_failed": "Les groupes d'étiquettes n'ont pas pu être chargés : {reason}",
-  "task.kind_spotter_rescore": "Job Spotter : nouvelle notation de vos offres",
+  "task.kind_spotter_rescore": "Repérage d'offres : nouvelle notation de vos offres",
   "spotter.ai.sent_targets_withheld": "Non envoyé : toute adresse e-mail ou tout numéro de téléphone écrit dans vos cibles (remplacé par un repère). Aucun CV n'est choisi, donc seuls ceux-là sont reconnus : les liens et adresses de vos cibles sont envoyés tels quels."
 }
