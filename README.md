@@ -18,6 +18,7 @@
 >   address written differently from your contact line (an abbreviation such as "r. des Lilas", the street name
 >   alone, a district); a square or place name without a number ("Place Bellecour"); a 4-digit postcode typed
 >   in an "Other" contact.
+> - **write a cover letter for a job ad**, alone or with the tailored résumé in one request (see below).
 >
 > Still to come: fonts per part of the document, turning a file you bring in into a
 > document you can edit, and the analytics.
@@ -42,6 +43,8 @@
 >   une adresse écrite autrement que dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la
 >   rue seul, un arrondissement) ; un nom de place ou de square sans numéro (« Place Bellecour ») ; un code
 >   postal à 4 chiffres tapé dans un contact « Autre ».
+> - **écrire une lettre de motivation pour une annonce**, seule ou avec le CV adapté en une seule demande (voir
+>   plus bas).
 >
 > À venir : les polices par partie du document, la transformation d'un fichier apporté en
 > document modifiable, et les statistiques.
@@ -78,6 +81,34 @@ Open **Cover Letter Editor** in the sidebar. It works like the Résumé Editor: 
 - **Save**, **History**, **Undo** and **Redo**, **Download PDF** (one A4 page) and **Mark as sent** (the
   application then records this letter) work as for a résumé. A cover letter cannot be the starting point of
   **Tailor to a job ad**: choose a résumé for that.
+
+### Write a cover letter for a job ad
+
+On the Tailor screen (from Home, from the Résumé Editor, or **New letter > For a job ad...** in the Cover Letter
+Editor), step 2 asks **What do you want?**: **Résumé** (the tailoring above, unchanged), **Cover letter** or
+**Both** (one request to the AI and one answer: in copy-paste mode, one copy and one paste).
+
+- The letter's facts come from the résumé you start from, the notes you tick and what you type. **Layout and
+  sender**: one of your letters (its template, typography and sender are reused, its text is not sent) or the
+  header of the résumé with the Classic template. **Examples of my tone**: up to two of your letters, none ticked at
+  first. **Why this employer**: one line. **Length**: Short (about 180 words), Standard (about 280) or Long (about
+  380). **Language**: the ad's by default.
+- The app adds your name, contact details, the place and date (from your city, today) and the signature itself.
+- **Facts to check** lists every number, date, name, tool, degree or language level of the letter that is not in
+  your own material, with its sentence. The job ad counts only for what is said about the employer. A name taken
+  from one of your example letters, a sentence copied from one, and a recipient line that is not in the ad (left
+  out) are listed too. Nothing is removed for you.
+- If the letter runs onto a second page, the result says so, with **Open in the editor**. With **Both**, if one
+  part of the answer cannot be used, the other is kept and **Ask again** asks only for the missing part.
+- One job is one application: **Mark as sent** on the résumé or on the letter marks it. **Write a cover letter for
+  this job** on a finished résumé starts the letter from that résumé.
+
+What is sent to the AI for a letter: the job ad as you pasted it, the company and role, your résumé (without your
+contact details), the notes you ticked, what you typed (emphasis, angle, notes, why this employer), the points you
+labelled, the length and language, and the paragraphs of the letters you ticked as examples. Withheld everywhere,
+including in the example letters and the hook: your email, phone, links, street address and postcode (and any other
+email address or phone number written there). Not sent: your other letters, and the text, recipient and sender of
+the letter chosen for the layout.
 
 ### Keyword labels
 
@@ -208,6 +239,38 @@ sur la page, et le panneau **Structure** à droite liste les parties de la lettr
 - **Enregistrer**, **Historique**, **Annuler** et **Rétablir**, **Télécharger le PDF** (une page A4) et
   **Marquer comme envoyée** (la candidature retient alors cette lettre) fonctionnent comme pour un CV. Une lettre
   ne peut pas servir de point de départ à **Adapter à une annonce** : choisissez un CV pour cela.
+
+### Écrire une lettre de motivation pour une annonce
+
+Sur l'écran Adapter (depuis l'Accueil, l'Éditeur de CV, ou **Nouvelle lettre > Pour une annonce…** dans l'Éditeur
+de lettre), l'étape 2 demande **Que voulez-vous ?** : **CV** (l'adaptation ci-dessus, inchangée), **Lettre de
+motivation** ou **Les deux** (une seule demande à l'IA et une seule réponse : en mode copier-coller, une copie et
+un collage).
+
+- Les faits de la lettre viennent du CV de départ, des notes cochées et de ce que vous saisissez. **Mise en page et
+  expéditeur** : une de vos lettres (son modèle, sa typographie et son expéditeur sont repris, son texte n'est pas
+  envoyé) ou l'en-tête du CV avec le modèle Classique. **Exemples de mon ton** : jusqu'à deux de vos lettres,
+  aucune cochée au départ. **Pourquoi cet employeur** : une ligne. **Longueur** : Courte (environ 180 mots),
+  Standard (environ 280) ou Longue (environ 380). **Langue** : celle de l'annonce par défaut.
+- L'application ajoute elle-même votre nom, vos coordonnées, le lieu et la date (votre ville, aujourd'hui) et la
+  signature.
+- **Faits à vérifier** liste chaque nombre, date, nom, outil, diplôme ou niveau de langue de la lettre absent de
+  vos propres éléments, avec sa phrase. L'annonce ne compte que pour ce qui est dit de l'employeur. Un nom repris
+  d'une de vos lettres d'exemple, une phrase copiée de l'une d'elles et une ligne de destinataire absente de
+  l'annonce (laissée de côté) sont aussi listés. Rien n'est retiré à votre place.
+- Si la lettre déborde sur une deuxième page, le résultat le dit, avec **Ouvrir dans l'éditeur**. Avec **Les
+  deux**, si une partie de la réponse ne peut pas être utilisée, l'autre est gardée et **Redemander** ne redemande
+  que la partie manquante.
+- Une offre, une candidature : **Marquer comme envoyée** sur le CV ou sur la lettre la marque. **Écrire une lettre
+  de motivation pour ce poste** sur un CV adapté fait partir la lettre de ce CV.
+
+Ce qui est envoyé à l'IA pour une lettre : l'annonce telle que vous l'avez collée, l'entreprise et le poste, votre
+CV (sans vos coordonnées), les notes cochées, ce que vous avez saisi (points à mettre en avant, angle, notes,
+pourquoi cet employeur), les points étiquetés, la longueur et la langue, et les paragraphes des lettres cochées
+comme exemples. Retirés partout, y compris dans les lettres d'exemple et l'accroche : votre e-mail, votre
+téléphone, vos liens, votre rue et votre code postal (et toute autre adresse e-mail ou numéro de téléphone écrit à
+ces endroits). Non envoyés : vos autres lettres, et le texte, le destinataire et l'expéditeur de la lettre choisie
+pour la mise en page.
 
 ### Étiquettes de mots-clés
 
