@@ -360,6 +360,32 @@ def offers_from_text(text: Any, link: Any = None) -> List[Dict[str, Any]]:
     return out
 
 
+def _valid_stamp(value: Any) -> bool:
+    """An ISO date-time with a time zone, as ``_now`` writes them (from an archive)."""
+    if not isinstance(value, str) or len(value) > 40:
+        return False
+    try:
+        return datetime.fromisoformat(value).tzinfo is not None
+    except ValueError:
+        return False
+
+
+def _valid_stage_dates(value: Any) -> Dict[str, str]:
+    """The stages of an archived ``stage_dates`` that carry a real date (YYYY-MM-DD). Keys
+    that point at this database's applications are not carried."""
+    out: Dict[str, str] = {}
+    if not isinstance(value, dict):
+        return out
+    for stage, day in value.items():
+        if stage in STAGES and isinstance(day, str) and len(day) == 10:
+            try:
+                date.fromisoformat(day)
+            except ValueError:
+                continue
+            out[stage] = day
+    return out
+
+
 def add_offers(
     conn: sqlite3.Connection,
     profile_id: str,
@@ -368,7 +394,7 @@ def add_offers(
     source_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Keep new offers. Each item is ``{"text", "link"?, and optionally any of FIELDS, "stage",
-    "note", "preference", "created_at"}`` (fields not given are guessed from the text). An offer
+    "note", "preference", "created_at", "stage_dates"}`` (fields not given are guessed from the text). An offer
     already kept (same source key) is not added again. Returns {"added": [summaries],
     "duplicates": n}. The one way in for every source (paste, file, later a mailbox or a search)."""
     if source not in SOURCES:
@@ -399,12 +425,14 @@ def add_offers(
         note = _clean_field("note", item.get("note")) if isinstance(item.get("note"), str) else None
         score, reasons = scoring.quick_score(fields, description, targets, profile)
         now = _now()
-        created = item.get("created_at") if isinstance(item.get("created_at"), str) and len(item["created_at"]) <= 40 else now
+        created = item.get("created_at") if _valid_stamp(item.get("created_at")) else now
+        dates = _valid_stage_dates(item.get("stage_dates"))
+        dates.setdefault(stage, date.today().isoformat())
         rows.append({
             "fields": fields, "description": description, "key": _source_key(fields, description),
             "stage": stage, "preference": preference, "note": note, "score": score, "reasons": reasons,
             "created": created, "now": now, "index": index,
-            "stage_dates": json.dumps({stage: date.today().isoformat()}),
+            "stage_dates": json.dumps(dates),
         })
     added: List[str] = []
     added_from: List[int] = []  # the position in ``offers`` of each added one
@@ -802,6 +830,8 @@ def import_data(conn: sqlite3.Connection, profile_id: str, value: Any) -> Dict[s
             offer["note"] = item["note"]
         if isinstance(item.get("link"), str):
             offer["link"] = item["link"]
+        if isinstance(item.get("stage_dates"), dict):
+            offer["stage_dates"] = item["stage_dates"]
         try:
             for key in FIELDS:
                 if key in offer:

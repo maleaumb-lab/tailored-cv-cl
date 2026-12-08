@@ -6,6 +6,7 @@ import json
 import shutil
 import sqlite3
 import time
+from datetime import date, datetime
 
 import pytest
 
@@ -512,6 +513,23 @@ def test_import_skips_bad_offers(conn, pid):
     offer = job_spotter.list_offers(conn, pid)[0]
     assert offer["stage"] == "new" and offer["ai_score"] is None
     assert job_spotter.import_data(conn, pid, "nope") == {"offers_added": 0, "offers_skipped": 0, "targets_taken": 0}
+
+
+def test_import_keeps_valid_stage_dates_and_created_at(conn, pid):
+    result = job_spotter.import_data(conn, pid, {"offers": [
+        {"description": EN_OFFER, "stage": "interview", "created_at": "2026-03-02T09:00:00.000000+00:00",
+         "stage_dates": {"new": "2026-03-02", "shortlisted": "2026-03-05", "interview": "2026-03-20",
+                         "applied": "not a date", "hired": "2026-03-21", "_synced_application": "abc"}},
+        {"description": FR_OFFER, "stage": "shortlisted", "created_at": "zzz", "stage_dates": ["nope"]},
+    ]})
+    assert result["offers_added"] == 2
+    offers = {o["stage"]: job_spotter.get(conn, pid, o["id"]) for o in job_spotter.list_offers(conn, pid)}
+    kept = offers["interview"]
+    assert kept["created_at"] == "2026-03-02T09:00:00.000000+00:00"
+    assert kept["stage_dates"] == {"new": "2026-03-02", "shortlisted": "2026-03-05", "interview": "2026-03-20"}
+    fixed = offers["shortlisted"]
+    assert datetime.fromisoformat(fixed["created_at"]).tzinfo is not None
+    assert fixed["stage_dates"] == {"shortlisted": date.today().isoformat()}
 
 
 def test_download_my_data_carries_offers_and_targets(conn, pid, tmp_path):
