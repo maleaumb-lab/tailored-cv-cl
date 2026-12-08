@@ -611,3 +611,36 @@ def test_letter_sender_street_is_withheld_after_closing(language, greeting, clos
     assert "Hauptstraße 12" in mapping.values()
     assert "Hauptstraße 12" not in payload["lines"]
     assert "I opened 3 stores on Calle Mayor." in payload["lines"]
+
+
+@pytest.mark.parametrize("zone", [False, True])
+@pytest.mark.parametrize("line", [
+    "2023 PR Campaign", "Led the 2023 PR Campaign for Acme", "2022 PR Manager", "2021 PR Team, Lyon",
+    "2020 PR Agency of the year",
+])
+def test_a_year_before_a_common_word_is_not_a_dutch_postcode(line, zone):
+    _, spans = A.address_pieces(line, zone)
+    assert spans == [], [line[a:b] for a, b in spans]
+
+
+@pytest.mark.parametrize("ps", ["P.S. I visited your Rue de la Paix store.", "PS: I visited your Rue de la Paix store.",
+                                "P.-S. J'ai visité votre boutique Rue de la Paix."])
+def test_a_postscript_ends_the_contact_zone_after_the_closing(ps):
+    source = X._Lines()
+    source.add("Dear Hiring Team,")
+    for _ in range(9):
+        source.add("I bring ten years of service work to the team.")
+    source.add("Yours sincerely,")
+    source.add("Avery Finch")
+    source.add("Hauptstraße 12")
+    source.add(ps)
+    source.add("Rue de la Paix is where I first met your team.")
+    extracted = {"file_type": "docx", "lines": source.items}
+    local = P.parse(source.items, "letter", "en")
+    zone = A.contact_zone(extracted, local)
+    numbers = [line["n"] for line in source.items]
+    assert numbers[-3] in zone, "the signature block stays in the zone"
+    assert numbers[-2] not in zone and numbers[-1] not in zone, "the postscript and what follows are text"
+    payload, mapping = A.build_payload(extracted, local, "letter", "en")
+    assert "Hauptstraße 12" in mapping.values()
+    assert "Rue de la Paix" not in mapping.values()

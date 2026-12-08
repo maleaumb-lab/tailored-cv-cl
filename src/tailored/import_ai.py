@@ -239,6 +239,17 @@ _POSTCODE = re.compile(
     r"|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
 _DUTCH_PROSE_CODES = frozenset("AG AI BI BV EU FC HR IT NL QA SA UK US".split())
+# Words that follow a year and two capitals in a résumé ("2023 PR Campaign", "2022 PR Manager")
+# and are no town: the two capitals are then not the letters of a Dutch postcode.
+_NOT_TOWN_WORDS = frozenset("""
+    account accounts agency analyst assistant award awards brief budget campaign campaigns
+    consultant coordinator department director event events executive firm intern internship
+    launch lead leader management manager officer plan programme program project projects report
+    role specialist strategy team work workshop
+""".split())
+# A postscript after the closing ("P.S.", "PS:", "P.-S."): the letter's text again, not its
+# signature block.
+_POSTSCRIPT = re.compile(r"^\s*P\.?\s*-?\s*S\b\.?\s*[:.\-–]?(?:\s|$)")
 _DUTCH_TOWNS = frozenset({
     "alkmaar", "almere", "amersfoort", "amsterdam", "apeldoorn", "arnhem", "assen", "breda",
     "delft", "den bosch", "den haag", "deventer", "dordrecht", "eindhoven", "enschede", "gouda",
@@ -363,6 +374,9 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                 if _year(token):
                     continue
                 dutch = match.group("dutch")
+                following = segment[match.end():].split()
+                if dutch and following and following[0].casefold() in _NOT_TOWN_WORDS:
+                    continue  # "2023 PR Campaign": a year and an acronym
                 if dutch and _year(dutch[:4]):
                     town = segment[match.end():].strip()
                     needs_known_town = not in_contact_zone or dutch[-2:] in _DUTCH_PROSE_CODES
@@ -412,7 +426,9 @@ def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
         closing = set(local.get("roles", {}).get("closing", []))
         after = next((i + 1 for i in range(len(order) - 1, -1, -1)
                       if order[i] in closing or "closing" in paths[order[i]]), len(order))
-        return set(top) | margins | contacts | set(order[after:])
+        texts = {line["n"]: str(line.get("text") or "") for line in extracted["lines"]}
+        end = next((i for i in range(after, len(order)) if _POSTSCRIPT.match(texts[order[i]])), len(order))
+        return set(top) | margins | contacts | set(order[after:end])
     end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
     zone = set(order[: min(end, _ZONE_LINES)]) | margins
     zone.update(n for n in order if any(p.startswith("header.") for p in paths[n]))
