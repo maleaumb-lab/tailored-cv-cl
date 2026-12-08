@@ -713,9 +713,27 @@ def test_reported_employer_facts_are_not_candidate_claims(sentence):
     "Your team needs SAP skills, which I bring to the role.",
     "I read that your team needs SAP skills, which I bring to the role.",
     "Votre équipe recherche des compétences SAP, que j’apporte à ce poste.",
+    "Your team uses SAP, which I know well.",
+    "Your team needs SAP skills which I bring.",
+    "Your team needs SAP skills, and I bring them.",
+    "Your team of 12 uses SAP, which I know well.",
 ])
 def test_candidate_skill_claim_can_refer_back_to_the_job_requirement(sentence):
     assert truth(sentence) == [("from_ad", "SAP")]
+
+
+def test_a_candidate_can_claim_a_language_qualification_by_reference():
+    assert truth("I know that you need a German speaker; I am one.") == [("from_ad", "German")]
+
+
+@pytest.mark.parametrize("sentence", [
+    "Your team uses SAP, which I hope to learn.",
+    "Your team needs SAP skills, and I bring a different perspective.",
+    "Your team uses SAP, which I have read about.",
+    "I know that your team uses SAP; I am one of your applicants.",
+])
+def test_candidate_references_without_a_skill_claim_do_not_flag_the_employer_skill(sentence):
+    assert truth(sentence) == []
 
 
 def test_reporting_an_employer_fact_does_not_hide_a_separate_candidate_claim():

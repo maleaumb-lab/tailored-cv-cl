@@ -701,9 +701,16 @@ _REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j['’]ai lu 
 _REPORTED_EMPLOYER = re.compile(r"^(?:l entreprise|la societe|l equipe)\b")
 _FIRST_PERSON_MARKER = re.compile(r"\b(?:%s)\b" % "|".join(sorted(FIRST_PERSON)), re.IGNORECASE)
 _BEFORE_CANDIDATE = re.compile(r"\s+(?:(?:and|et)(?:\s+(?:that|que))?|which|que)\s*$", re.IGNORECASE)
+_INLINE_QUALIFICATION = re.compile(r"\s+(?=(?:which i|and i bring them)\b)", re.IGNORECASE)
 _CLAIMED_QUALIFICATION = re.compile(
-    r"^(?:which i (?:bring|have|offer|possess)|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
+    r"^(?:which i (?:bring|offer|possess|know well|have(?:$| (?:used|worked with)))"
+    r"|(?:and )?i bring them|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
 )
+_SKILL_SUFFIX = re.compile(r"\s+(?:skills?|experience|expertise)$", re.IGNORECASE)
+_SKILL_CONTEXT = re.compile(
+    r"\b(?:uses?|needs?|requires?|utilise|recherche|compétences|skills in)\s+$", re.IGNORECASE,
+)
+_REQUESTED_SPEAKER = re.compile(r"\byou (?:need|seek) (?:a|an) (\w+) speaker\s*$", re.IGNORECASE)
 _CAPITAL_WORD = re.compile(r"(?<![\w'’])[A-ZÀ-ÖØ-Þ][\w'’-]*")
 # Level words a letter's prose uses beside the résumé check's ("je parle couramment"); for the
 # letter's check only, so a résumé's check is exactly what it always was.
@@ -778,6 +785,15 @@ def _reported_parts(segment: str, employer_keys: Sequence[str]) -> Tuple[str, st
     return segment[:reported.end() + boundary].rstrip(), body[claim:].lstrip()
 
 
+def _named_qualification(segment: str) -> str:
+    """Find the preceding skill's name without attaching the employer's other facts."""
+    target = _SKILL_SUFFIX.sub("", segment.rstrip(" .!?"))
+    names = list(truth_check.names(target, LETTER_OPENERS))
+    if names and target.endswith(names[-1]) and _SKILL_CONTEXT.search(target[:-len(names[-1])]):
+        return names[-1]
+    return ""
+
+
 def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) -> List[Tuple[str, bool]]:
     """(text, about the employer) for the parts of a clause read on their own. A clause is one
     part, about the employer when it names the employer or the role or says your/vous/votre,
@@ -796,8 +812,9 @@ def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) ->
         report, claim = _reported_parts(segment.strip(), employer_keys)
         if report:
             parts.append((report, "employer", True))
-        if claim:
-            parts.append((claim, _owner(claim, employer_keys), False))
+        for part in _INLINE_QUALIFICATION.split(claim):
+            if part:
+                parts.append((part, _owner(part, employer_keys), False))
     if not about_employer and not any(owner == "employer" for _, owner, _ in parts):
         return [(clause, False)]
     main = next((owner for _, owner, reported in parts if owner and not reported), "user")
@@ -808,7 +825,9 @@ def _units(clause: str, speaks_to_reader: bool, employer_keys: Sequence[str]) ->
             continue
         if not about_employer and i and (parts[i - 1][1] or main) == "employer":
             if _CLAIMED_QUALIFICATION.match(" ".join(_words(segment))):
-                units.append((parts[i - 1][0], False))
+                qualification = _named_qualification(parts[i - 1][0])
+                if qualification:
+                    units.append((qualification, False))
         units.append((segment, about_employer))
     return units
 
@@ -913,6 +932,7 @@ def letter_checks(
         for sentence in sentences(field):
             if len(out) >= MAX_CHECKS:
                 break
+            previous = ""
             for clause in clauses(sentence):
                 plain = truth_check.strip_markup(clause)
                 word_list = _words(plain)
@@ -920,6 +940,10 @@ def letter_checks(
                 units = _units(plain, path in ("greeting", "closing"), employer_keys)
                 for text, about_employer in units:
                     check_unit(path, sentence, text, about_employer)
+                if folded == "i am one":
+                    speaker = _REQUESTED_SPEAKER.search(previous)
+                    if speaker and truth_check.fold(speaker[1]) in truth_check.LANGUAGES:
+                        check_unit(path, sentence, speaker[1], False)
                 # A language named in a clause that speaks of the user anywhere ("Votre équipe a
                 # besoin de l'allemand, que je parle couramment") is the user's to prove.
                 if not all(about for _, about in units):
@@ -931,6 +955,7 @@ def letter_checks(
                 if voice_re is not None:
                     for match in voice_re.finditer(folded):
                         add(path, shown_voice[match.group(0)], "other_letter", sentence)
+                previous = plain
             plain_sentence = truth_check.strip_markup(sentence)
             sentence_words = _words(plain_sentence)
             if len(sentence_words) >= COPY_MIN_WORDS and copied(sentence_words):
