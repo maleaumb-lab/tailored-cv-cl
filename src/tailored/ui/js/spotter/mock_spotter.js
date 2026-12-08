@@ -130,10 +130,12 @@ export function installSpotterMock(api, env) {
     return list;
   }
 
-  // The ranked list in pages of 500, as job_spotter.list_page.
+  // The offers in pages of 500 in the order they were stored, each with its rank score, as
+  // job_spotter.list_page (the page sorts).
   const PAGE_SIZE = 500;
   function pageOf(page) {
-    const all = ranked();
+    const scored = new Map(ranked().map((o) => [o.id, o]));
+    const all = mine().map((o) => scored.get(o.id));
     return { offers: all.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), total: all.length, page, pages: Math.max(1, Math.ceil(all.length / PAGE_SIZE)) };
   }
 

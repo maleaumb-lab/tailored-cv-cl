@@ -1884,6 +1884,8 @@ class Api:
         sent = prompting.sent_summary(definition, payload)
         if "resume" in payload:
             sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
+        elif "targets" in payload:  # no résumé chosen: only emails and phone numbers are found
+            sent.append({"label_key": "spotter.ai.sent_targets_withheld", "chars": None})
         return {
             "proposal_id": proposal_id,
             "prompt": prompting.build_prompt(definition, payload),

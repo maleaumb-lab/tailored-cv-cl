@@ -395,9 +395,22 @@ def _check_headers(part: Message) -> None:
         raise JobAdError("unreadable", "The email's headers are too large to be read")
 
 
+# The only charsets a mail part is decoded with (codecs' own names): the usual Western, Central
+# European, Cyrillic and CJK ones, all decoded in C at a steady speed. Any other is read as UTF-8
+# with replacement: some codecs (punycode) take minutes on a large part.
+_EMAIL_CHARSETS = frozenset(
+    ["utf-8", "utf-8-sig", "ascii", "utf-16", "utf-16-le", "utf-16-be", "utf-32", "utf-32-le", "utf-32-be",
+     "mac-roman", "koi8-r", "koi8-u"]
+    + ["iso8859-%d" % n for n in range(1, 17) if n != 12]
+    + ["cp125%d" % n for n in range(9)]
+    + ["shift_jis", "cp932", "euc_jp", "iso2022_jp", "gb2312", "gbk", "gb18030", "big5", "big5hkscs",
+       "euc_kr", "cp949", "iso2022_kr"]
+)
+
+
 def _decoded(part: Message) -> str:
     """A text part's body, decoded by hand: transfer encoding by the standard library, then the
-    charset named in Content-Type when Python knows it as a text encoding, else UTF-8."""
+    charset named in Content-Type when it is one of _EMAIL_CHARSETS, else UTF-8."""
     payload = part.get_payload(decode=True)
     if not isinstance(payload, bytes):
         return ""
@@ -405,9 +418,10 @@ def _decoded(part: Message) -> str:
     match = _CHARSET.search(_header(part, "Content-Type"))
     charset = match.group(1).lower() if match else "utf-8"
     try:
-        if not codecs.lookup(charset)._is_text_encoding:  # e.g. base64_codec, rot13
-            charset = "utf-8"
+        charset = codecs.lookup(charset).name
     except LookupError:
+        charset = "utf-8"
+    if charset not in _EMAIL_CHARSETS:  # punycode, utf-7, idna, base64_codec...: slow or not text
         charset = "utf-8"
     try:
         text = payload.decode(charset, errors="replace")

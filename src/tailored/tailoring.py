@@ -458,6 +458,21 @@ def withhold_contacts(content: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str
     return w.apply_deep(copy.deepcopy(content)), dict(w.mapping)
 
 
+def withhold_texts(
+    content: Optional[Dict[str, Any]], extra_texts: Sequence[str]
+) -> Tuple[Optional[Dict[str, Any]], List[str]]:
+    """``withhold_contacts`` for a résumé and some other texts of the person (targets, group
+    names) at once, with the same placeholders: (a copy of ``content`` with its contact details
+    withheld, or None without a résumé; the texts withheld). Without a résumé only email
+    addresses and phone numbers are found in the texts (there is no header to learn links from)."""
+    texts = [t if isinstance(t, str) else "" for t in extra_texts]
+    resume = content if isinstance(content, dict) else None
+    base = resume if resume is not None and isinstance(resume.get("header", {}), dict) else {}
+    w = _Withholder.for_content(base, placeholder_literals(list(_strings(resume or {})) + texts))
+    withheld = w.apply_deep(copy.deepcopy(resume)) if resume is not None else None
+    return withheld, [w.apply(t) for t in texts]
+
+
 def _path(parent: str, key: Any) -> str:
     return "%s.%s" % (parent, key) if parent else str(key)
 

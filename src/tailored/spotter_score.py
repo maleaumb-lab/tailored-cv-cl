@@ -12,7 +12,6 @@
 """
 from __future__ import annotations
 
-import copy
 import json
 import re
 from collections import defaultdict
@@ -221,11 +220,12 @@ def targets_from_resume(content: Optional[Dict[str, Any]], group_names: Sequence
     profile = resume_profile(content, group_names)
     if profile is None:
         return out
-    w = tailoring._Withholder.for_content(content, tailoring.placeholder_literals(list(tailoring._strings(content))))
-    clean = lambda s: w.apply(s) == s  # noqa: E731
-    if profile["headline"] and clean(profile["headline"]):
+    proposed = [profile["headline"] or ""] + list(profile["skills"])
+    _, withheld = tailoring.withhold_texts(content, proposed)
+    clean = {text for text, after in zip(proposed, withheld) if text == after}
+    if profile["headline"] and profile["headline"] in clean:
         out["titles"].append(profile["headline"][:MAX_TARGET_TEXT])
-    out["wanted"] = [s for s in profile["skills"] if len(s) <= MAX_TARGET_TEXT and clean(s)][:15]
+    out["wanted"] = [s for s in profile["skills"] if len(s) <= MAX_TARGET_TEXT and s in clean][:15]
     language = content.get("language") if isinstance(content, dict) else None
     if language in LANGUAGES:
         out["languages"] = [language]
@@ -254,11 +254,12 @@ class Text:
 
 @lru_cache(maxsize=4096)
 def _phrase(phrase: str) -> Tuple[str, Tuple[str, ...]]:
-    """("caps", ("IT",)) for a two-letter all-capital target, matched with its case as a whole
-    word; else ("words", stems in order) matched as consecutive whole tokens."""
+    """("exact", (word,)) for a one-word target of three letters or fewer ("IT", "Go", "SQL"),
+    matched with its case exactly as typed, as a whole word: "IT" never matches "it", "Go"
+    never "to go further"; else ("words", stems in order) matched as consecutive whole tokens."""
     clean = phrase.strip()
-    if re.fullmatch(r"[A-Z]{2}", clean):
-        return "caps", (clean,)
+    if re.fullmatch(r"[^\W_]{1,3}", clean):
+        return "exact", (clean,)
     return "words", tuple(stem(w) for w in _TOKEN.findall(fold(clean)))
 
 
@@ -268,8 +269,8 @@ def matches(phrase: str, text: Text) -> bool:
     kind, parts = _phrase(phrase)
     if not parts:
         return False
-    if kind == "caps":
-        return re.search(r"(?<![A-Za-z0-9])%s(?![A-Za-z0-9])" % parts[0], text.raw) is not None
+    if kind == "exact":
+        return re.search(r"(?<![^\W_])%s(?![^\W_])" % re.escape(parts[0]), text.raw) is not None
     n = len(parts)
     for start in text.where.get(parts[0], ()):
         if tuple(text.seq[start:start + n]) == parts:
@@ -583,17 +584,13 @@ def build_ai_payload(
     (each text cut to MAX_AI_OFFER_TEXT)."""
     payload: Dict[str, Any] = {"user_language": user_language if user_language in LANGUAGES else "en"}
     text = _targets_text(targets)
-    resume = content if isinstance(content, dict) else {}
-    header = resume.get("header") if isinstance(resume.get("header"), dict) else {}
-    contacts = [c for c in header.get("contacts") or [] if isinstance(c, dict)] if isinstance(header, dict) else []
-    shim = {"header": {"contacts": contacts}}
-    taken = tailoring.placeholder_literals(list(tailoring._strings(resume)) + [text])
-    # the résumé itself when there is one (exactly what tailoring.withhold_contacts does)
-    w = tailoring._Withholder.for_content(resume if resume and isinstance(resume.get("header"), dict) else shim, taken)
-    if resume:
-        payload["resume"] = json.dumps(tailoring.compact(w.apply_deep(copy.deepcopy(resume))), ensure_ascii=False, separators=(",", ":"))
+    # One seam: the résumé and the targets withheld together, with the same placeholders.
+    # Without a résumé only emails and phone numbers are found in the targets.
+    resume, (targets_text,) = tailoring.withhold_texts(content if isinstance(content, dict) else None, [text])
+    if resume is not None:
+        payload["resume"] = json.dumps(tailoring.compact(resume), ensure_ascii=False, separators=(",", ":"))
     if text:
-        payload["targets"] = w.apply(text)
+        payload["targets"] = targets_text
     items = []
     for offer in list(offers)[:MAX_AI_OFFERS]:
         place = ", ".join(p for p in (offer.get("city"), offer.get("country")) if p)

@@ -346,7 +346,15 @@ function build(root, data, ctx, me, live) {
   async function inBatches(name, ids, key) {
     let total = 0;
     for (let start = 0; start < ids.length; start += BULK_BATCH) {
-      const done = await call(name, ids.slice(start, start + BULK_BATCH));
+      let done;
+      try {
+        done = await call(name, ids.slice(start, start + BULK_BATCH));
+      } catch (exc) {
+        // the batches before this one are done: the list is read again so it shows them,
+        // then the error is said
+        if (start > 0 && live()) await reload();
+        throw exc;
+      }
       total += Number(done[key]) || 0;
     }
     return total;

@@ -1247,5 +1247,7 @@
   "labels.bands": "Experience bands",
   "labels.bands_hint": "A thin colour band beside each experience entry, to tell them apart (on screen only).",
   "labels.dropped_on_open": "Labels of deleted groups were removed from this document ({n}). Save to keep it this way.",
-  "labels.load_failed": "The label groups could not be loaded: {reason}"
+  "labels.load_failed": "The label groups could not be loaded: {reason}",
+  "task.kind_spotter_rescore": "Job Spotter: scoring your offers again",
+  "spotter.ai.sent_targets_withheld": "Not sent: any email address or phone number written in your targets (replaced by a placeholder). No résumé is chosen, so only those are recognised: links and addresses in your targets are sent as written."
 }

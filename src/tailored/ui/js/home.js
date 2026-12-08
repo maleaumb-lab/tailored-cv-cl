@@ -262,6 +262,7 @@ function aiCard(ctx) {
 // ---------- (d) interrupted tasks ----------
 
 function kindLabel(kind) {
+  if (kind === 'spotter_rescore') return t('task.kind_spotter_rescore'); // Job Spotter
   return kind === 'ai' ? t('task.kind_ai') : t('task.kind_other');
 }
 

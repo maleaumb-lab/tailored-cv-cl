@@ -237,6 +237,18 @@ def test_ai_score_in_copy_paste_mode(api):
     assert err(api.spotter_ai_prepare(ids))["code"] == "no_ai"
 
 
+def test_ai_request_without_a_resume_says_what_is_withheld_from_targets(api):
+    open_new(api)
+    ids = [o["id"] for o in ok(api.spotter_add_text(ALERT))["added"]]
+    targets = {"titles": ["analyst"], "wanted": ["ask lea.morel@example.org", "+33 6 11 22 33 44"]}
+    api._runner.wait(ok(api.spotter_set_targets(targets, None))["task_id"], 10)
+    prepared = ok(api.spotter_ai_prepare(ids))
+    assert "lea.morel@example.org" not in prepared["prompt"] and "11 22 33 44" not in prepared["prompt"]
+    labels = [s["label_key"] for s in prepared["sent"]]
+    assert "spotter.ai.sent_targets_withheld" in labels and "ai.sent.contacts_withheld" not in labels
+    assert "spotter.ai.sent_resume" not in labels
+
+
 def test_ai_apply_refuses_another_task_or_profile(api):
     open_new(api)
     other = ok(api.ai_prepare("ping", {"language": "en"}))

@@ -318,10 +318,19 @@ def test_keywords_match_whole_words_and_in_order():
 
 
 def test_short_targets_it_and_go_can_match():
+    """Targets of three letters or fewer match with their case exactly as typed, as a whole word."""
     it = _reasons({"title": "Support"}, "Our IT team runs the network.", wanted=["IT"])
     assert "wanted" in _keys(it)
     assert "wanted" not in _keys(_reasons({"title": "Support"}, "It is a great place to work.", wanted=["IT"]))
+    assert "wanted" not in _keys(_reasons({"title": "Support"}, "We love it.", wanted=["IT"]))
     assert "wanted" in _keys(_reasons({"title": "Backend"}, "Services written in Go and Rust.", wanted=["Go"]))
+    assert "wanted" in _keys(_reasons({"title": "Backend"}, "We hire a Go developer.", wanted=["Go"]))
+    assert "wanted" not in _keys(_reasons({"title": "Backend"}, "Ready to go further with us.", wanted=["Go"]))
+    assert "wanted" in _keys(_reasons({"title": "Data"}, "Daily SQL queries.", wanted=["SQL"]))
+    assert "wanted" not in _keys(_reasons({"title": "Data"}, "A sequel to the sql course.", wanted=["SQL"]))
+    assert "wanted" not in _keys(_reasons({"title": "Data"}, "The GoSQL tool.", wanted=["SQL"]))
+    # four letters and more: case and word forms aside, as before
+    assert "wanted" in _keys(_reasons({"title": "Backend"}, "We use rust daily.", wanted=["Rust"]))
 
 
 def test_every_reason_shown_has_a_whole_word_occurrence():

@@ -378,6 +378,36 @@ def test_eml_charsets_are_decoded_by_hand_with_a_safe_fallback():
         assert "Chargée" in spotter_text.email_text(raw), charset
 
 
+@pytest.mark.parametrize("charset", ["punycode", "utf-7", "idna", "hz", "x-unknown"])
+def test_eml_slow_or_exotic_charsets_are_read_as_utf8_quickly(charset):
+    import time
+
+    body = ("Sales Manager at Nordvik Pumps. " + "a" * 1_460_000).encode("ascii")
+    for kind in ("plain", "html"):
+        raw = (
+            b"Subject: x\r\nContent-Type: text/" + kind.encode() + b"; charset=" + charset.encode() + b"\r\n"
+            b"Content-Transfer-Encoding: 8bit\r\n\r\n" + body
+        )
+        started = time.perf_counter()
+        text = spotter_text.email_text(raw)
+        assert time.perf_counter() - started < 1.5, charset
+        assert "Nordvik Pumps" in text
+
+
+def test_eml_usual_charsets_are_still_decoded():
+    body = "Chargée de communication à Bordeaux"
+    for charset in ("iso-8859-15", "windows-1252", "macintosh", "utf-16"):
+        raw = (
+            b"Subject: x\r\nContent-Type: text/plain; charset=" + charset.encode() + b"\r\n"
+            b"Content-Transfer-Encoding: base64\r\n\r\n" + __import__("base64").b64encode(body.encode(charset))
+        )
+        assert "Chargée de communication" in spotter_text.email_text(raw), charset
+    jp = "営業マネージャー"
+    raw = (b"Subject: x\r\nContent-Type: text/plain; charset=shift_jis\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+           + __import__("base64").b64encode(jp.encode("shift_jis")))
+    assert jp in spotter_text.email_text(raw)
+
+
 def test_txt_md_pdf_docx(tmp_path):
     (tmp_path / "a.txt").write_text(EN_OFFER, encoding="utf-8")
     (tmp_path / "b.md").write_text("# " + FR_FREE, encoding="utf-8")

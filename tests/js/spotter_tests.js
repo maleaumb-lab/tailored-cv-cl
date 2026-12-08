@@ -573,6 +573,44 @@ test('bulk archive of more than 2,000 selected offers goes in batches', async ()
   }
 });
 
+test('pages come in stored order; the view ranks them by score', async () => {
+  reset();
+  const list = many(620).map((o, i) => ({ ...o, quick_score: i % 97, rank_score: i % 97 }));
+  handlers.spotter_overview = () => overview(list); // stored order, not ranked
+  const host = await openView();
+  try {
+    await until(() => host.querySelector('.sp-count').textContent.includes('620'), 'all pages');
+    const scores = Array.from(host.querySelectorAll('tr[data-id]')).slice(0, 5).map((tr) => tr.dataset.id);
+    const best = list.filter((o) => o.rank_score === 96).map((o) => o.id);
+    assert(best.includes(scores[0]), `the best offer first, got ${scores[0]}`);
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
+test('a later bulk batch that fails: the list is read again, then the error is said', async () => {
+  reset();
+  const list = many(2300).map((o) => ({ ...o, stage: 'new' }));
+  handlers.spotter_overview = () => overview(list);
+  handlers.spotter_archive = (ids) => (ids.length === 2000 ? okEnv({ archived: 2000 }) : failEnv('internal', 'The disk is full'));
+  const host = await openView();
+  try {
+    await until(() => host.querySelector('.sp-count').textContent.includes('2,300'), 'all pages');
+    const before = calls.filter((c) => c[0] === 'spotter_list').length;
+    host.querySelector('th.sp-col-check .sp-check').click();
+    Array.from(host.querySelectorAll('.sp-selection button')).find((b) => b.textContent === 'Archive').click();
+    await until(() => host.querySelector('.sp-notice').textContent === i18n.t('error.internal'), () => `the error (${host.querySelector('.sp-notice').textContent})`);
+    assert(calls.filter((c) => c[0] === 'spotter_list').length > before, 'the list was read again');
+    const listIndex = calls.map((c) => c[0]).lastIndexOf('spotter_list');
+    const archiveIndex = calls.map((c) => c[0]).lastIndexOf('spotter_archive');
+    assert(listIndex > archiveIndex, 'read again after the failed batch');
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
 // ---------- fit at the app window's widths ----------
 
 for (const ui of ['fr', 'en']) {

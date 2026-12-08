@@ -368,6 +368,20 @@ def test_a_shortlisted_offer_still_moves_when_its_application_is_sent_later(conn
     assert job_spotter.list_offers(conn, pid)[0]["stage"] == "applied"
 
 
+def test_a_hand_move_while_the_application_is_a_draft_keeps_the_automatic_applied(conn, pid):
+    offer = job_spotter.add_text(conn, pid, EN_OFFER)["added"][0]
+    ad = job_spotter.job_ad_for(conn, pid, offer["id"])  # Tailor from the offer
+    draft = applications.record_tailoring(conn, pid, ad, _resume(conn, pid))
+    assert draft["status"] == "draft"
+    job_spotter.set_stage(conn, pid, offer["id"], "shortlisted")  # by hand, application still a draft
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "shortlisted"
+    applications.set_status(conn, pid, draft["id"], "sent")  # marked sent in Analytics
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "applied"
+    # a hand move made after it was sent is never overridden
+    job_spotter.set_stage(conn, pid, offer["id"], "new")
+    assert job_spotter.list_offers(conn, pid)[0]["stage"] == "new"
+
+
 # ---------- the same offer twice ----------
 
 _INTRO = ("Nordvik Pumps is a family-owned maker of industrial pumps founded in 1962. " * 9)[:600]
@@ -389,6 +403,24 @@ def test_the_same_title_and_company_in_another_city_is_another_offer(conn, pid):
     # a difference after the first 500 characters is enough
     late = lyon.replace("Based in our Lyon office.", "Based in our Lyon office, two days at home.")
     assert len(job_spotter.add_text(conn, pid, late)["added"]) == 1
+
+
+def test_the_same_offer_pasted_again_with_its_link_filled_is_one_offer(conn, pid):
+    assert len(job_spotter.add_text(conn, pid, EN_OFFER)["added"]) == 1
+    again = job_spotter.add_text(conn, pid, EN_OFFER, "https://jobs.example.com/offers/4471")
+    assert again["added"] == [] and again["duplicates"] == 1
+
+
+def test_two_alert_emails_differing_by_a_tracking_parameter_give_one_offer(conn, pid):
+    base = "Job title: Sales Manager\nCompany: Nordvik Pumps\nLocation: Lyon, France\n\n%s\nApply: %s\n"
+    first = base % (_INTRO, "https://jobs.example.com/offers/4471?utm_source=alert&utm_campaign=monday")
+    second = base % (_INTRO, "https://jobs.example.com/offers/4471?utm_source=alert&utm_campaign=tuesday")
+    assert len(job_spotter.add_text(conn, pid, first)["added"]) == 1
+    again = job_spotter.add_text(conn, pid, second)
+    assert again["added"] == [] and again["duplicates"] == 1
+    # the round-1 guarantee holds: same title and company in another city is another offer
+    oslo = first.replace("Lyon, France", "Oslo, Norway")
+    assert len(job_spotter.add_text(conn, pid, oslo)["added"]) == 1
 
 
 def test_import_is_capped_with_one_warning(conn, pid, monkeypatch):
@@ -658,8 +690,54 @@ def test_list_comes_in_pages_that_fit_together(conn, pid):
     second = job_spotter.list_page(conn, pid, 1)
     assert first["total"] == job_spotter.PAGE_SIZE + 20 and first["pages"] == 2
     assert len(first["offers"]) == job_spotter.PAGE_SIZE and len(second["offers"]) == 20
-    whole = [o["id"] for o in job_spotter.list_offers(conn, pid)]
-    assert [o["id"] for o in first["offers"] + second["offers"]] == whole
+    whole = job_spotter.list_offers(conn, pid)
+    paged = first["offers"] + second["offers"]
+    assert sorted(o["id"] for o in paged) == sorted(o["id"] for o in whole)
+    # ranked on all offers: the page carries the same rank scores as the whole list
+    ranks = {o["id"]: o["rank_score"] for o in whole}
+    assert all(o["rank_score"] == ranks[o["id"]] for o in paged)
+
+
+def test_pages_read_while_scores_change_still_hold_every_offer_once(conn, pid):
+    _fill(conn, pid, 700)
+    resume_id = _resume(conn, pid)
+    job_spotter.set_targets(conn, pid, {"titles": ["analyst"]}, resume_id, rescore=False)
+    job_spotter.rescore_all(conn, pid)
+    first = job_spotter.list_page(conn, pid, 0)
+    # scores change between the two pages (a rescore under way)
+    job_spotter.set_targets(conn, pid, {"titles": ["sales manager"], "wanted": ["negotiation"]}, resume_id, rescore=False)
+    job_spotter.rescore_all(conn, pid)
+    second = job_spotter.list_page(conn, pid, 1)
+    ids = [o["id"] for o in first["offers"] + second["offers"]]
+    assert len(ids) == 700 and len(set(ids)) == 700
+
+
+def test_an_edit_saved_while_its_chunk_is_scored_keeps_its_true_score(conn, pid, monkeypatch):
+    _fill(conn, pid, 10)
+    resume_id = _resume(conn, pid)
+    job_spotter.set_targets(conn, pid, {"titles": ["field service engineer"]}, resume_id, rescore=False)
+    job_spotter.rescore_all(conn, pid)
+    ids = [o["id"] for o in job_spotter.list_offers(conn, pid)]
+    edited = ids[-1]
+    real = job_spotter.scoring.quick_score
+    state = {"edited": False}
+
+    def scoring_with_an_edit(*args, **kwargs):
+        if not state["edited"]:
+            state["edited"] = True  # the user saves a new title while the chunk is scored
+            job_spotter.update(conn, pid, edited, {"title": "Field Service Engineer"})
+        return real(*args, **kwargs)
+
+    before = job_spotter.get(conn, pid, edited)["title"]
+    assert before != "Field Service Engineer"
+    monkeypatch.setattr(job_spotter.scoring, "quick_score", scoring_with_an_edit)
+    job_spotter.rescore_all(conn, pid)
+    monkeypatch.undo()
+    offer = job_spotter.get(conn, pid, edited)
+    targets, profile = job_spotter._scoring_context(conn, pid)
+    true_score = real(offer, offer["description"], targets, profile)[0]
+    assert offer["title"] == "Field Service Engineer"
+    assert offer["quick_score"] == true_score
     with pytest.raises(SpotterError):
         job_spotter.list_page(conn, pid, -1)
 

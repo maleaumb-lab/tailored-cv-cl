@@ -84,18 +84,23 @@ def _norm(value: Any) -> str:
     return " ".join(text_rules.fold(str(value or "")).split())
 
 
+_URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+
+
 def _source_key(fields: Dict[str, Any], description: str) -> str:
-    """The same offer twice gives the same key: its title, company, city, country, link and its
-    WHOLE text, with case, accents and spacing aside. The same title at the same company in
-    another city, or with any other difference in the text, is another offer.
-    (Rows kept before 2026-12-08 have keys made from the first 500 characters only; they are
-    not rewritten, so pasting one of those offers again adds it once more, and from then on
-    the new key catches repeats.)"""
+    """The same offer twice gives the same key: its title, company, city, country and its WHOLE
+    text, with case, accents, spacing and web addresses aside. The link field is left out and
+    the addresses in the text too: the same offer pasted again with its link filled in, or
+    arriving in two alert emails that differ only by a tracking parameter, is one offer. The
+    same title at the same company in another city, or with any other difference in the
+    words of the text, is another offer.
+    (Rows kept before this version have other keys; they are not rewritten, so pasting one of
+    those offers again adds it once more, and from then on the new key catches repeats.)"""
     parts = [
-        "v2",
+        "v3",
         _norm(fields.get("title")), _norm(fields.get("company")), _norm(fields.get("city")),
-        _norm(fields.get("country")), str(fields.get("link") or "").strip(),
-        _norm(description),
+        _norm(fields.get("country")),
+        _norm(_URL.sub(" ", str(description or ""))),
     ]
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
@@ -282,24 +287,34 @@ def rescore_all(
         chunk = ids[start:start + RESCORE_CHUNK]
         with db.LOCK:
             rows = conn.execute(
-                "SELECT id, title, company, city, country, contract, language, description FROM job_offers "
+                "SELECT id, title, company, city, country, contract, language, description, updated_at FROM job_offers "
                 "WHERE profile_id = ? AND id IN (%s)" % ",".join("?" * len(chunk)),
                 [profile_id] + chunk,
             ).fetchall()
         updates = []
         for row in rows:
             score, reasons = scoring.quick_score(dict(row), row["description"], targets, profile)
-            updates.append((score, json.dumps(reasons, ensure_ascii=False), row["id"], profile_id))
+            updates.append((score, json.dumps(reasons, ensure_ascii=False), row["id"], profile_id, row["updated_at"]))
         with db.LOCK:
+            changed = []  # saved by the user while the chunk was scored: scored again below
             conn.execute("BEGIN")
             try:
-                conn.executemany(
-                    "UPDATE job_offers SET quick_score = ?, quick_reasons = ? WHERE id = ? AND profile_id = ?", updates
-                )
+                for update_row in updates:
+                    cursor = conn.execute(
+                        "UPDATE job_offers SET quick_score = ?, quick_reasons = ? "
+                        "WHERE id = ? AND profile_id = ? AND updated_at IS ?", update_row,
+                    )
+                    if cursor.rowcount == 0:
+                        changed.append(update_row[2])
                 conn.execute("COMMIT")
             except Exception:
                 conn.execute("ROLLBACK")
                 raise
+            for offer_id in changed:  # a few rows at most; under the lock, so nothing comes between
+                try:
+                    _rescore_one(conn, profile_id, offer_id)
+                except SpotterError:
+                    pass  # deleted meanwhile
         done += len(rows)
         if report is not None:
             report("spotter.rescore.stage", done / float(len(ids)))
@@ -464,15 +479,23 @@ def list_offers(conn: sqlite3.Connection, profile_id: str) -> List[Dict[str, Any
 
 
 def list_page(conn: sqlite3.Connection, profile_id: Any, page: Any = 0) -> Dict[str, Any]:
-    """One page of the ranked list (PAGE_SIZE offers): the interface asks for the pages one
-    after the other, so no single answer carries thousands of offers. Ranking runs on all
-    offers each time, so the pages always fit together."""
+    """One page of the offers (PAGE_SIZE of them): the interface asks for the pages one after
+    the other, so no single answer carries thousands of offers. The pages follow the order the
+    offers were stored in, which a rescore never changes, so pages read while scores change
+    still hold every offer once; each offer carries its rank_score (ranked on all offers) and
+    the interface sorts."""
     if isinstance(page, bool) or not isinstance(page, int) or page < 0:
         raise SpotterError("bad_request", "page must be a whole number from 0")
-    ranked = list_offers(conn, profile_id)
+    sync_applied(conn, profile_id)
+    with db.LOCK:
+        rows = conn.execute(
+            "SELECT %s FROM job_offers WHERE profile_id = ? ORDER BY rowid" % _SUMMARY, (profile_id,)
+        ).fetchall()
+    stored = [_public(r) for r in rows]
+    scoring.rank(stored)  # rank_score and adjustment on every offer; the order stays the stored one
     start = page * PAGE_SIZE
-    pages = max(1, (len(ranked) + PAGE_SIZE - 1) // PAGE_SIZE)
-    return {"offers": ranked[start:start + PAGE_SIZE], "total": len(ranked), "page": page, "pages": pages}
+    pages = max(1, (len(stored) + PAGE_SIZE - 1) // PAGE_SIZE)
+    return {"offers": stored[start:start + PAGE_SIZE], "total": len(stored), "page": page, "pages": pages}
 
 
 def counts_by_stage(conn: sqlite3.Connection, profile_id: str) -> Dict[str, int]:
@@ -511,7 +534,8 @@ def update(conn: sqlite3.Connection, profile_id: str, offer_id: Any, fields: Any
 
 SYNCED_KEY = "_synced_application"  # in stage_dates: the application that moved it to Applied
 MANUAL_KEY = "_manual_application"  # in stage_dates: the user set the stage by hand while this
-# application was linked: that application never moves the offer again (a later one still can)
+# application was linked AND already sent: that application never moves the offer again (a later
+# one still can; a draft linked at the time still moves it once it is sent)
 
 
 def _set_stage_row(
@@ -539,7 +563,10 @@ def set_stage(conn: sqlite3.Connection, profile_id: str, offer_id: Any, stage: A
         row = _fetch(conn, profile_id, offer_id)
         if row["stage"] != stage:
             app = _linked_application(conn, profile_id, row)
-            _set_stage_row(conn, profile_id, row, str(stage), manual_application=app["id"] if app else None)
+            # Only an application already sent is marked: while it is a draft, the move to
+            # Applied when it is sent later is still to come.
+            sent = app if app is not None and app["status"] != "draft" else None
+            _set_stage_row(conn, profile_id, row, str(stage), manual_application=sent["id"] if sent else None)
     return get(conn, profile_id, offer_id)
 
 
