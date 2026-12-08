@@ -84,3 +84,11 @@ def test_final_message_does_not_promise_an_update_at_every_launch():
 
 def test_an_install_drops_any_update_watch():
     assert '"$RUNTIME/update-watch.json"' in TEXT
+
+
+def test_every_requirement_is_pinned_so_a_restore_brings_back_the_exact_set():
+    # restore_libraries (and the launcher's rollback) reinstall the old requirements.txt over
+    # the newer libraries: only exact pins, transitive ones included, give back the old set.
+    lines = [line.split("#")[0].strip() for line in (ROOT / "requirements.txt").read_text().splitlines()]
+    lines = [line for line in lines if line]
+    assert lines and all(re.fullmatch(r"[A-Za-z0-9_.-]+==[0-9][A-Za-z0-9.]*", line) for line in lines), lines

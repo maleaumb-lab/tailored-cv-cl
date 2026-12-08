@@ -1,5 +1,7 @@
 # The exact versions Tailored CV + CL was tested with. pywebview needs the pyobjc
-# packages on macOS; they are pinned here so every Mac gets the same ones.
+# packages on macOS; they are pinned here so every Mac gets the same ones. Pin every
+# library with ==, the transitive ones too: a failed upgrade puts the libraries back by
+# reinstalling the previous version's file (install.sh restore_libraries, the launcher).
 pywebview==6.2.1
 python-docx==1.2.0
 pypdf==6.21.4

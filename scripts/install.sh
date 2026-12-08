@@ -66,6 +66,8 @@ bundle_id() {
 # After a failed upgrade: install again, with the environment's python $1, the libraries of
 # the version still in place ($2, its requirements.txt) when they differ from the new ones
 # ($3), so that version keeps running. Output goes to the log $4. Never fails.
+# This gives back the old set only because requirements.txt pins every library with ==,
+# the transitive ones included: keep it that way (tests/test_install_script.py checks it).
 restore_libraries() {
   [ -f "$2" ] || return 0
   cmp -s "$2" "$3" && return 0
