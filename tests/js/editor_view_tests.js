@@ -162,4 +162,96 @@ test('opening another résumé from the list updates the router parameters', asy
   assertEqual(view.querySelector('.ed-doc-title').textContent, 'Second résumé', 'a refresh keeps the document');
 });
 
+// ---------- fix pass A6 ----------
+
+// Wraps one mock method for the time of a test; returns the function that puts it back.
+function wrapMock(name, wrapper) {
+  const mock = window.tailoredMock;
+  const original = mock[name];
+  mock[name] = (...args) => wrapper(original, ...args);
+  return () => { mock[name] = original; };
+}
+
+test('Discard while a save is running waits for it: the editor and the stored résumé agree', async () => {
+  await openEditor();
+  const doc = await openDoc();
+  const restore = wrapMock('document_save', async (original, ...args) => { await sleep(400); return original(...args); });
+  try {
+    typeInto('header.title', 'Being saved');
+    actions()[1].click(); // Save: still running for 400 ms
+    typeInto('header.title', 'Being saved, then discarded');
+    const leaving = confirmLeaveEditor();
+    (await dialogButton(i18n.t('editor.unsaved.discard'))).click();
+    assertEqual(await leaving, true);
+    const stored = await call('document_get', doc.id);
+    assertEqual(stored.content.header.title, 'Being saved', 'the save had ended when Discard went back to it');
+  } finally {
+    restore();
+  }
+});
+
+test('Save as a new résumé that fails half-way leaves no empty résumé behind', async () => {
+  const ctx = await openEditor();
+  typeInto('header.title', 'Kept after deletion');
+  const doc = await openDoc();
+  await call('document_delete', doc.id);
+  const before = (await call('documents_list', 'resume')).map((d) => d.id);
+  rerender(ctx);
+  const notice = await until(() => Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text'))), 'the missing-document notice');
+  let restore = wrapMock('document_save', async () => ({ ok: false, error: { code: 'internal', message: 'disk full' } }));
+  try {
+    button(notice, i18n.t('editor.missing.save_new')).click();
+    await until(() => view.querySelectorAll('.ed-notice.is-error').length >= 2, 'the save error next to the missing notice');
+    assertEqual((await call('documents_list', 'resume')).map((d) => d.id), before, 'the new, empty résumé was taken back');
+    assert(Array.from(view.querySelectorAll('.ed-notice')).some((n) => n.textContent.includes(i18n.t('editor.missing.text'))), 'still offered as a new résumé');
+    assertEqual(field('header.title').textContent, 'Kept after deletion', 'the work is still on the page');
+  } finally {
+    restore();
+  }
+  const again = Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text')));
+  button(again, i18n.t('editor.missing.save_new')).click();
+  await until(() => status().startsWith('Saved at'), 'saved the second time');
+  const list = await call('documents_list', 'resume');
+  assertEqual(list.length, before.length + 1, 'exactly one new résumé');
+  assertEqual((await call('document_get', list[0].id)).content.header.title, 'Kept after deletion');
+});
+
+test('Command+Z and Shift+Command+Z work while a size menu has the focus', async () => {
+  await openEditor();
+  view.querySelector('.ed-fonts').click(); // the Typography tab
+  const size = await until(() => { const s = view.querySelector('[data-part="body"] select.ty-size'); return s && !s.closest('[hidden]') && s; }, 'the size menu');
+  size.focus();
+  size.value = '11';
+  size.dispatchEvent(new Event('change', { bubbles: true }));
+  const sheet = () => view.querySelector('.ed-page .doc-sheet');
+  assertEqual(sheet().style.getPropertyValue('--doc-size-body'), '11pt');
+  const press = (shiftKey) => size.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', metaKey: true, shiftKey, bubbles: true, cancelable: true }));
+  press(false);
+  assertEqual(size.value, '', 'undone');
+  assertEqual(sheet().style.getPropertyValue('--doc-size-body'), '');
+  press(true);
+  assertEqual(size.value, '11', 'redone');
+  assertEqual(sheet().style.getPropertyValue('--doc-size-body'), '11pt');
+});
+
+// Last: the failing dialog leaves the dialog counter as it was when it threw.
+test('when the quit question cannot be shown, the changes are saved and the app quits', async () => {
+  await openEditor();
+  const doc = await openDoc();
+  typeInto('header.title', 'Unsaved at quit');
+  const quits = window.tailoredMockCalls.app_quit || 0;
+  const append = document.body.append;
+  document.body.append = () => { throw new Error('no dialog'); };
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    assertEqual(window.__tailoredConfirmQuit(), true);
+    await until(() => (window.tailoredMockCalls.app_quit || 0) > quits, 'the quit');
+  } finally {
+    document.body.append = append;
+    console.error = errors;
+  }
+  assertEqual((await call('document_get', doc.id)).content.header.title, 'Unsaved at quit', 'saved before quitting');
+});
+
 run();

@@ -41,11 +41,22 @@ export function fieldKind(el) {
   return 'line';
 }
 
+// A browser shows a typed space that would otherwise collapse (at the start or the end of a
+// line, or next to another space) as a no-break space (U+00A0): that one is a plain space. A
+// no-break space between two characters ("Objet :", "12 000") was typed or stored as
+// one and stays, as does every narrow no-break space (U+202F), which a browser never adds.
+export function browserSpaces(text) {
+  return text.replace(/ /g, (nbsp, at, all) => {
+    const loose = (ch) => ch === undefined || ch === ' ' || ch === ' ' || ch === '\n';
+    return loose(all[at - 1]) || loose(all[at + 1]) ? ' ' : nbsp;
+  });
+}
+
 export function readField(el) {
   let text = isRich(el) ? inline.fromNode(el) : el.textContent;
   // A browser keeps a <br> at the end of an edited line so the caret has a place to be.
   if (el.lastChild && el.lastChild.nodeName === 'BR' && text.endsWith('\n')) text = text.slice(0, -1);
-  text = text.replace(/ /g, ' ');
+  text = browserSpaces(text);
   return keepsBreaks(el) ? text : text.replace(/\n/g, ' ');
 }
 
@@ -277,7 +288,7 @@ export function attachEditing(element, ctx) {
     const { sectionId, entryId, id } = parsePath(field.dataset.path);
     const offsets = rich.selectionOffsets(field) || { start: field.textContent.length, end: field.textContent.length };
     // A trailing <br> is the browser's caret holder, not text; a bullet is one line.
-    const clean = (text) => text.replace(/\n+$/, '').replace(/ /g, ' ').replace(/\n/g, ' ');
+    const clean = (text) => browserSpaces(text.replace(/\n+$/, '')).replace(/\n/g, ' ');
     const before = clean(rich.textBefore(field, offsets.start));
     const after = clean(rich.textAfter(field, offsets.end)).replace(/^ +/, '');
     const result = state.apply({ type: 'splitBullet', sectionId, entryId, id, before, after });

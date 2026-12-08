@@ -71,7 +71,17 @@ let quitAsking = false;
 
 async function confirmQuit() {
   for (const editor of editors) {
-    if (!(await editor.askBeforeQuit())) return;
+    let fine;
+    try {
+      fine = await editor.askBeforeQuit();
+    } catch (exc) {
+      // The question could not be shown: rather than losing the changes or ignoring the
+      // quit, they are saved (with history, as Save does) and the app quits only when that
+      // worked; otherwise it stays open with the save error on screen.
+      console.error('Tailored CV + CL: the quit question failed', exc);
+      fine = await editor.saveBeforeQuit();
+    }
+    if (!fine) return;
   }
   call('app_quit').catch(() => {});
 }
@@ -102,8 +112,12 @@ function setChecked(group, value) {
 }
 
 export function toolButton(iconName, label, onClick, extra = {}) {
-  return h('button', { type: 'button', class: 'btn btn-quiet ed-tool', title: label, on: { click: onClick }, ...extra }, icon(iconName), h('span', { class: 'ed-tool-label', text: label }));
+  return h('button', { type: 'button', class: 'btn btn-quiet ed-tool', title: label, 'aria-label': label, on: { click: onClick }, ...extra }, icon(iconName), h('span', { class: 'ed-tool-label', text: label }));
 }
+
+// What the tool row gives up, in this order, when it is short of room (editor.css): first the
+// group names and the labels of Undo, Redo, Aa and the panel; then every tool's label.
+const TOOL_STEPS = ['is-tight', 'is-icons'];
 
 function timeText(date) {
   try {
@@ -142,17 +156,31 @@ export function createDocumentEditor(kind) {
     if (s.saving) return s.saving;
     const snapshot = s.state.snapshot();
     s.saving = (async () => {
+      let undoCreate = null; // a document made for this save, taken back if the save fails
       try {
         if (s.missing) {
           // Deleted elsewhere while it had unsaved changes: saved as a new document.
           const created = await call('document_create', kind.kind, s.doc.title, snapshot.content.language === 'fr' ? 'fr' : 'en');
+          const before = { doc: s.doc, list: s.list, notices: s.notices };
+          undoCreate = async () => {
+            await call('document_delete', created.id).catch(() => {});
+            Object.assign(s, before, { missing: true });
+            setRouteParams({ documentId: before.doc.id });
+          };
           s.list = [created].concat((s.list || []).filter((d) => d.id !== s.doc.id));
           s.doc = { ...s.doc, ...created };
           s.missing = false;
           s.notices = s.notices.filter((n) => n.kind !== 'missing');
           setRouteParams({ documentId: created.id });
         }
-        const doc = await call('document_save', s.doc.id, snapshot.content, snapshot.template, null);
+        let doc;
+        try {
+          doc = await call('document_save', s.doc.id, snapshot.content, snapshot.template, null);
+        } catch (exc) {
+          // The new document holds only the starter content: never left behind as an orphan.
+          if (undoCreate) await undoCreate();
+          throw exc;
+        }
         s.state.markSaved(snapshot);
         s.doc = { ...s.doc, ...doc };
         s.list = (s.list || []).map((d) => (d.id === doc.id ? { ...d, ...doc } : d));
@@ -183,15 +211,28 @@ export function createDocumentEditor(kind) {
     return ok && !hasUnsavedChanges();
   }
 
+  // A save still running ends first: what it sends is then saved, and "Discard" goes back to
+  // that, never to an older state the document on disk no longer has.
+  async function saveSettled(s) {
+    if (s && s.saving) await s.saving;
+  }
+
+  // "Discard": back to the saved document, with no undo step that could bring the changes back.
+  async function discard() {
+    const s = session;
+    await saveSettled(s);
+    if (session !== s || !s) return;
+    s.state.discardChanges();
+    syncUnsaved();
+  }
+
   // true when it is fine to go on (nothing unsaved, saved now, or discarded).
   async function guard(reasonKey) {
     if (!hasUnsavedChanges()) return true;
     const choice = await dialogs.askUnsaved(session.doc.title, k(reasonKey));
     if (choice === 'save') return saveAll();
     if (choice === 'discard') {
-      // Back to the saved document, with no undo step that could bring the changes back.
-      session.state.discardChanges();
-      syncUnsaved();
+      await discard();
       return true;
     }
     return false;
@@ -210,7 +251,14 @@ export function createDocumentEditor(kind) {
     const choice = await dialogs.askUnsaved(session.doc.title, 'editor.unsaved.quit');
     if (choice === 'cancel') return false;
     if (choice === 'save' && !(await saveAll())) return false;
+    await saveSettled(session); // "Discard": the app never closes in the middle of a save
     return true;
+  }
+
+  // When the quit question cannot be asked: true once nothing is left unsaved.
+  async function saveBeforeQuit() {
+    if (!hasUnsavedChanges()) return true;
+    return saveAll();
   }
 
   // ---------------------------------------------------------------------------
@@ -291,7 +339,9 @@ export function createDocumentEditor(kind) {
         { label: t(k('editor.missing.save_new')), icon: 'save', run: () => save() },
         {
           label: t('editor.missing.discard'),
-          run: () => {
+          run: async () => {
+            await saveSettled(s);
+            if (session !== s) return;
             const m = mounted;
             dropSession();
             setRouteParams({});
@@ -424,7 +474,7 @@ export function createDocumentEditor(kind) {
       ui.zoom = value;
       page.setZoom(value);
     });
-    const panelToggle = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-panel-toggle', 'aria-controls': 'ed-panel', title: t('editor.panel.toggle') },
+    const panelToggle = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-panel-toggle', 'aria-controls': 'ed-panel', title: t('editor.panel.toggle'), 'aria-label': t('editor.panel.title') },
       icon('panel'), h('span', { class: 'ed-tool-label', text: t('editor.panel.title') }));
     const endGroup = h('div', { class: 'ed-group ed-group-end' }, applicationTool(s.doc, { ...ctx, notify: (text) => showText(text) }), panelToggle); // Analytics: Mark as sent
     const tools = h('div', { class: 'ed-tools', role: 'toolbar', 'aria-label': t('editor.tools') },
@@ -751,8 +801,9 @@ export function createDocumentEditor(kind) {
         save();
         return;
       }
-      const typing = event.target && /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName);
-      if (typing || s.mode === 'history') return; // their own undo
+      // A text field has its own undo; a <select> (a size, a weight) has none: the document's.
+      const typing = event.target && /^(INPUT|TEXTAREA)$/.test(event.target.tagName);
+      if (typing || s.mode === 'history') return;
       if (key === 'z' || key === 'y') {
         event.preventDefault();
         if (key === 'y' || event.shiftKey) state.redo();
@@ -772,11 +823,31 @@ export function createDocumentEditor(kind) {
       },
     };
 
+    // The tool row fits its width: when it does not, labels give way step by step (TOOL_STEPS),
+    // each button keeping its icon, its name (aria-label or title) and its place in the tab
+    // order. Checked again when the window changes size and when a tool appears or changes its
+    // label (Mark as sent, shown once loaded).
+    function fitTools() {
+      tools.classList.remove(...TOOL_STEPS);
+      for (const step of TOOL_STEPS) {
+        if (tools.scrollWidth <= tools.clientWidth + 1) return;
+        tools.classList.add(step);
+      }
+    }
+    const toolWatcher = new MutationObserver(() => fitTools());
+    toolWatcher.observe(tools, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+    window.addEventListener('resize', fitTools);
+    cleanup.push(() => {
+      toolWatcher.disconnect();
+      window.removeEventListener('resize', fitTools);
+    });
+
     applyPanel();
     refreshChrome(false, true);
     page.render();
     if (ui.zoom !== 'fit') page.setZoom(ui.zoom);
     if (s.mode === 'history') showHistory(true);
+    fitTools();
     title.focus({ preventScroll: true });
   }
 
@@ -786,6 +857,7 @@ export function createDocumentEditor(kind) {
     leave,
     confirmLeave,
     askBeforeQuit,
+    saveBeforeQuit,
     hasUnsavedChanges,
     // what a view built on this editor needs to read about the open document
     session: () => session,

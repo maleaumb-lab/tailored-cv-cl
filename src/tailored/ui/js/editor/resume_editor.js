@@ -134,7 +134,7 @@ async function createResume(ctx, title, lang) {
 function build({ ctx, session: s, state, stage, showToast, guard, dropSession }) {
   // Tailor a résumé to a job ad: this résumé (saved first) is the one to start from. In the tool
   // row, which has room for it (the top bar would squeeze the title).
-  const tailorButton = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-tailor', title: t('tailor.editor_hint') }, icon('spark'), h('span', { class: 'ed-tool-label', text: t('tailor.editor_button') }));
+  const tailorButton = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-tailor', title: t('tailor.editor_hint'), 'aria-label': t('tailor.editor_button') }, icon('spark'), h('span', { class: 'ed-tool-label', text: t('tailor.editor_button') }));
   tailorButton.addEventListener('click', async () => {
     const wasDirty = hasUnsavedChanges();
     if (!(await guard('tailor.editor_unsaved'))) return;

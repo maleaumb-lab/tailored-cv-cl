@@ -831,6 +831,8 @@ function createMock() {
       return later(api[name](...args));
     };
   }
+  // The JS tests wrap a method here (a slower save, a failing one); never in the app.
+  window.tailoredMock = delayed;
   console.info('[Tailored CV + CL] No Python bridge: using the in-memory browser mock.');
   return delayed;
 }

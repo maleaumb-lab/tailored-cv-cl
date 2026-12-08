@@ -47,6 +47,14 @@
       for (const el of tools.querySelectorAll('button, .segmented label')) {
         if (visible(el) && el.scrollWidth > el.clientWidth + 1) problems.push(`clipped: ${el.textContent.trim()}`);
       }
+      // every tool stays on screen, in the tab order and named, even with its label hidden
+      for (const el of tools.querySelectorAll('button, input')) {
+        if (el.closest('[hidden]') || el.type === 'radio') continue;
+        const label = el.querySelector('.ed-tool-label');
+        const named = el.getAttribute('aria-label') || (label ? label.getClientRects().length > 0 && label.textContent.trim() : el.textContent.trim());
+        if (!visible(el) || el.tabIndex < 0 || el.disabled === undefined) problems.push(`out of reach: ${el.className}`);
+        else if (!named) problems.push(`no name: ${el.className}`);
+      }
       const doc = root.querySelector('.ed-doc');
       const actions = root.querySelector('.ed-actions');
       if (rect(doc).right > rect(actions).left + 0.5) problems.push('the title runs under the actions');
@@ -56,9 +64,15 @@
       for (let i = 1; i < shown.length; i += 1) {
         if (rect(shown[i - 1]).right > rect(shown[i]).left + 0.5) problems.push(`top bar overlap: ${shown[i - 1].className} / ${shown[i].className}`);
       }
+      const title = root.querySelector('.ed-doc-title');
       return {
         problems,
+        // the document's title: how wide it is drawn, and how wide it would be in full
+        title: { shown: Math.round(rect(title).width), full: title.scrollWidth },
+        bar: shown.map((el) => `${el.textContent.trim() || el.className}:${Math.round(rect(el).width)}`),
         toolsWidth: tools.clientWidth,
+        toolsNeeded: tools.scrollWidth,
+        toolsClass: tools.className,
         labels: items.map((el) => `${el.textContent.trim() || el.className}:${Math.round(rect(el).width)}`),
         groups: groups.map((g) => Math.round(rect(g).width)),
         window: window.innerWidth,
@@ -66,12 +80,16 @@
     }
 
     window.__measure = (async () => {
-      await i18n.load('fr');
+      // ?ui=en: the interface in English (French otherwise)
+      const params = new URLSearchParams(location.search);
+      const ui = params.get('ui') === 'en' ? 'en' : 'fr';
+      document.documentElement.lang = ui;
+      await i18n.load(ui);
       const profile = await call('profile_create', 'Mesure');
       await call('profile_open', profile.id);
       const out = {};
       // ?only=letter: the letter alone (to look at it in a screenshot)
-      const only = new URLSearchParams(location.search).get('only') === 'letter';
+      const only = params.get('only') === 'letter';
       const views = [['letter', renderLetterEditor], ['resume', renderResumeEditor]].slice(0, only ? 1 : 2);
       for (const [name, renderView] of views) {
         const main = document.getElementById('view');
@@ -80,6 +98,8 @@
         await sleep(100);
         out[name] = measure(main);
       }
+      // ?dump=1: the measurements in the title, for a look from the command line
+      if (params.get('dump') === '1') document.title = JSON.stringify(out);
       return out;
     })();
   </script>

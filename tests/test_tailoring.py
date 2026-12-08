@@ -528,6 +528,21 @@ def test_digit_groups_are_one_number_in_english_and_french():
     assert "limits" in tailoring.truth_check.__doc__.lower()
 
 
+def test_no_break_spaces_in_text_change_nothing_for_validation_withholding_or_the_truth_check():
+    # The editors now keep U+00A0 and U+202F typed between characters (fix pass A3).
+    base = sample()
+    bullet(base, "b10")["text"] = "Objet : opened 3 400 accounts ; call +33 6 00 00 00 00."
+    assert content_model.validate(base) == []
+    payload, mapping = sent(base)
+    assert "+33 6" not in payload["resume"] and "[PHONE" in payload["resume"]
+    answer = answer_from(payload)
+    bullet(answer["resume"], "b10")["text"] = "Opened 3400 accounts ; call [PHONE]."
+    result = tailoring.apply_answer(base, answer, mapping)
+    assert tailoring.truth_check(result["content"], tailoring.source_texts(base, [])) == []
+    restored, _ = tailoring.restore_contacts(json.loads(payload["resume"]), mapping)
+    assert bullet(restored, "b10")["text"] == bullet(base, "b10")["text"]
+
+
 # ---------- the truth check ----------
 
 

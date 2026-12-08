@@ -437,15 +437,17 @@
   padding-top: 2.4mm;
 }
 
+/* The side column draws entry titles and text smaller than the main column (8.8 pt for 10,
+   8.4 pt for 9.5): a size chosen in the Typography tab keeps that proportion. */
 .doc-tpl-modern .doc-side .doc-compact .doc-entry-title {
   display: block;
-  font-size: var(--doc-size-entry-title, 8.8pt);
+  font-size: calc(var(--doc-size-entry-title, 10pt) * 8.8 / 10);
 }
 
 .doc-tpl-modern .doc-side .doc-compact .doc-entry-text {
   display: block;
   color: var(--doc-muted);
-  font-size: var(--doc-size-body, 8.4pt);
+  font-size: calc(var(--doc-size-body, 9.5pt) * 8.4 / 9.5);
   line-height: 1.35;
 }
 
@@ -466,6 +468,12 @@
 
 .doc-tpl-modern .doc-side .doc-tag::after {
   content: none;
+}
+
+/* In Modern the chips of the side column are the tags' own size (8 pt); tags in the main
+   column (a custom section) are drawn at 9.5 pt and keep that proportion to a chosen size. */
+.doc-tpl-modern .doc-main .doc-tag {
+  font-size: calc(var(--doc-size-tags, 8pt) * 9.5 / 8);
 }
 
 .doc-tpl-modern .doc-bullet::before {

@@ -443,6 +443,14 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     return Object.keys(style).length ? { ...rest, style } : rest;
   }
 
+  // The same font settings, whatever the order of their keys (style holds only small objects).
+  function sameStyle(a, b) {
+    const canon = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+      ? `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`
+      : JSON.stringify(v));
+    return canon(a) === canon(b);
+  }
+
   // Steps that are one undo step when they follow each other within MERGE_MS.
   function mergeable(a, b) {
     if (a.type === 'setText' && b.type === 'setText') return !a.noMerge && !b.noMerge && a.path === b.path;
@@ -468,6 +476,17 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     const time = now();
     const last = past[past.length - 1];
     const merge = mergeOpen && last && mergeable(last.op, op) && time - last.time < MERGE_MS;
+    if (merge && op.type === 'setFont' && last.before.template === next.template
+      && sameStyle(last.before.content.style, next.content.style)) {
+      // Back to where the merged step started (a size tried and put back): no step is left,
+      // and the document is the one it was, so it is not unsaved if that one was saved.
+      past.pop();
+      future = [];
+      mergeOpen = false;
+      current = last.before;
+      emit(op, 'apply', step.changed);
+      return { ok: true, ...made };
+    }
     if (merge) {
       last.after = next;
       last.op = op;

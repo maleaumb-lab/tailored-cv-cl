@@ -3,7 +3,7 @@
 import { test, assert, assertEqual, run } from './harness.js';
 import { createEditorState, LIMITS } from '/js/editor/state.js';
 import { createPage } from '/js/editor/page.js';
-import { pastedText } from '/js/editor/page_edit.js';
+import { browserSpaces, pastedText } from '/js/editor/page_edit.js';
 import * as render from '/js/doc/render.js';
 import * as templates from '/js/doc/templates.js';
 import { createRouter } from '/js/router.js';
@@ -544,7 +544,12 @@ test('page: typing changes the state and re-renders nothing', () => {
   org.focus();
   typeInto(org, 'Brightfield ');
   assertEqual(entry(state.get(), 's2', 'e2').bullets[0].text, 'Opened 4 markets');
-  assertEqual(entry(state.get(), 's2', 'e3').organisation, 'Brightfield ', 'a typed no-break space is a space');
+  // Changed on purpose in the fix pass (A3): only the browser's no-break space (at an end or
+  // next to another space) becomes a plain one; one between two characters stays.
+  assertEqual(entry(state.get(), 's2', 'e3').organisation, 'Brightfield ', 'the browser\'s trailing no-break space is a space');
+  typeInto(org, 'Brightfield Instruments SA  x');
+  assertEqual(entry(state.get(), 's2', 'e3').organisation, 'Brightfield Instruments SA  x', 'between characters: kept');
+  assertEqual(browserSpaces(' a b  c '), ' a b  c ');
   const after = Array.from(page.element.querySelectorAll('.doc-section, .doc-header'));
   assert(blocks.length === after.length && blocks.every((el, i) => el === after[i]), 'no block replaced');
   assert(state.dirty(), 'dirty');

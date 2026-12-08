@@ -144,6 +144,8 @@ function place(el, rect, align = 'start') {
   const height = el.offsetHeight;
   let top = rect.bottom + 6;
   if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - 6 - height);
+  // Never partly off screen, wherever the anchor is (scrolled away, near an edge).
+  top = Math.max(8, Math.min(window.innerHeight - height - 8, top));
   let left = align === 'end' ? rect.right - width : rect.left;
   left = Math.max(8, Math.min(window.innerWidth - width - 8, left));
   el.style.top = `${Math.round(top)}px`;

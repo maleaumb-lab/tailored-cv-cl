@@ -244,7 +244,7 @@ export function createPanelTabs({ box, panels, selected, onSelect }) {
 }
 
 export function typographyButton(onClick) {
-  return h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-fonts', 'aria-controls': 'ed-panel', title: t('typography.open'), on: { click: onClick } },
+  return h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-fonts', 'aria-controls': 'ed-panel', title: t('typography.open'), 'aria-label': t('typography.tab'), on: { click: onClick } },
     h('span', { class: 'ed-aa', 'aria-hidden': 'true', text: 'Aa' }),
     h('span', { class: 'ed-tool-label', text: t('typography.tab') }));
 }

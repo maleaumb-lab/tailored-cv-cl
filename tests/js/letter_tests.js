@@ -335,6 +335,19 @@ test('page: every letter field is editable in place; typing redraws nothing', ()
   page.destroy();
 });
 
+test('page: a typed or stored no-break space stays (French "Objet :" never breaks at the colon)', () => {
+  const { state, page, field } = setup();
+  const subject = field('subject');
+  subject.focus();
+  typeInto(subject, 'Objet : candidature à Lyon ');
+  assertEqual(state.get().subject, 'Objet : candidature à Lyon ', 'between words kept; the trailing one is the browser\'s');
+  const paragraph = field('paragraphs.p1.text');
+  paragraph.focus();
+  typeInto(paragraph, '« Merci » et 12 000 €');
+  assertEqual(state.get().paragraphs[0].text, '« Merci » et 12 000 €');
+  page.destroy();
+});
+
 test('page: Enter in a paragraph makes a new paragraph after it (one undo step); at the end, an empty one', () => {
   const { state, page, field } = setup();
   const p2 = field('paragraphs.p2.text');
@@ -619,27 +632,31 @@ test('view: unsaved letter changes are asked about when quitting; the letter kee
   await until(() => status().startsWith('Saved at'), 'saved');
 });
 
-// The French tool row and top bar at the app window's usual widths: nothing wraps, overlaps
-// or is cut (measured in an iframe that wide, so editor.css's media queries apply).
-for (const width of [1100, 1280]) {
-  test(`toolbar: in French at ${width} px, the letter's top bar and tool row fit`, async () => {
-    const frame = document.createElement('iframe');
-    frame.style.cssText = `width: ${width}px; height: 800px; border: 0; position: absolute; left: -${width + 50}px; top: 0`;
-    frame.src = '/tests/letter_toolbar_frame.html?lang=fr&splash=0';
-    document.body.appendChild(frame);
-    try {
-      await until(() => frame.contentWindow && frame.contentWindow.__measure, 'the frame', 10000);
-      const result = await frame.contentWindow.__measure;
-      const r = result.letter;
-      assertEqual(r.problems, [], `letter at ${width} px (window ${r.window}, row ${r.toolsWidth}, groups ${r.groups.join('/')}; ${r.labels.join(' | ')})`);
-      // The résumé's row is measured too but not asserted: in French it already ran past the
-      // window's edge before the letter work (1,025 px of tools for 784 at 1,100 px, 1,110 for
-      // 964 at 1,280 px, with "Enregistrer une candidature" and "Adapter à une annonce…").
-      assert(Array.isArray(result.resume.problems), 'the résumé measured');
-    } finally {
-      frame.remove();
-    }
-  });
+// The tool row and top bar of both editors at the app window's usual widths, in French and in
+// English: nothing wraps, overlaps or is cut, and the document's title keeps room (measured in
+// an iframe that wide, so editor.css's media queries apply).
+const TITLE_MIN = 160; // px of the title drawn, unless the whole title is shorter
+const described = (name, r, width) => `${name} at ${width} px (window ${r.window}, row ${r.toolsWidth} for ${r.toolsNeeded} [${r.toolsClass}], title ${r.title.shown} of ${r.title.full}, bar ${r.bar.join(' | ')}, groups ${r.groups.join('/')}; ${r.labels.join(' | ')})`;
+for (const ui of ['fr', 'en']) {
+  for (const width of [1100, 1280]) {
+    test(`toolbar: in ${ui === 'fr' ? 'French' : 'English'} at ${width} px, both editors' top bar and tool row fit`, async () => {
+      const frame = document.createElement('iframe');
+      frame.style.cssText = `width: ${width}px; height: 800px; border: 0; position: absolute; left: -${width + 50}px; top: 0`;
+      frame.src = `/tests/letter_toolbar_frame.html?lang=${ui}&ui=${ui}&splash=0`;
+      document.body.appendChild(frame);
+      try {
+        await until(() => frame.contentWindow && frame.contentWindow.__measure, 'the frame', 10000);
+        const result = await frame.contentWindow.__measure;
+        for (const name of ['letter', 'resume']) {
+          const r = result[name];
+          assertEqual(r.problems, [], described(name, r, width));
+          assert(r.title.shown >= Math.min(TITLE_MIN, r.title.full) - 1, `the title keeps room: ${described(name, r, width)}`);
+        }
+      } finally {
+        frame.remove();
+      }
+    });
+  }
 }
 
 run();

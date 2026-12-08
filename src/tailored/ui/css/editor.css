@@ -205,12 +205,21 @@
 }
 .ed-docs-btn { width: 28px; height: 28px; }
 .ed-docs-btn svg.icon { width: 17px; height: 17px; }
+/* When the bar is short of room: the title gives way first, down to a floor of about 160 px
+   (the .ed-doc min-width below, smaller only in a window too narrow for it beside the buttons);
+   then the word count, then the save state (cut with "…"); the buttons never shrink. */
+.ed-bar > .ed-doc { flex: 0 1000 auto; min-width: clamp(0px, 100% - 460px, 240px); }
 .ed-actions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 8px;
 }
+.ed-actions > .btn { flex: none; }
+.ed-actions > .ed-status-extra { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ed-actions > .ed-status { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.ed-status-text { overflow: hidden; text-overflow: ellipsis; }
 
 .ed-status {
   display: inline-flex;
@@ -274,6 +283,17 @@
   .ed-tool-label { display: none; }
   .ed-tool { padding: 0 7px; }
 }
+/* Short of room whatever the window's width (a language with longer words, a larger font):
+   editor_shell.js's fitTools adds these in turn until the row fits. Each button keeps its icon
+   and its name (aria-label, title). */
+.ed-tools.is-tight .ed-group-label,
+.ed-tools.is-tight .ed-group:first-child .ed-tool-label,
+.ed-tools.is-tight .ed-fonts .ed-tool-label,
+.ed-tools.is-tight .ed-panel-toggle .ed-tool-label { display: none; }
+.ed-tools.is-tight .ed-group:first-child .ed-tool { padding: 0 7px; }
+.ed-tools.is-tight .ed-seg label { padding: 3px 8px; }
+.ed-tools.is-icons .ed-tool-label { display: none; }
+.ed-tools.is-icons .ed-tool { padding: 0 7px; }
 
 /* notices under the bar (repaired, save problems, the PDF) */
 .ed-notices:empty { display: none; }

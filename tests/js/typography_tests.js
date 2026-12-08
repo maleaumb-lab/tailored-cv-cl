@@ -32,6 +32,17 @@ function main(sheet, partKey) {
   return all.find((el) => !el.closest('.doc-side')) || all[0];
 }
 
+// Where Modern draws a part at another size than the Typography tab's "Default", a chosen
+// size keeps that proportion (doc.css): the side column's entry titles and text, main-column tags.
+function scale(el, partKey, template) {
+  if (template !== 'modern') return 1;
+  const inSide = Boolean(el.closest('.doc-side'));
+  if (inSide && partKey === 'entry_title') return 8.8 / 10;
+  if (inSide && partKey === 'body') return 8.4 / 9.5;
+  if (!inSide && partKey === 'tags') return 9.5 / 8;
+  return 1;
+}
+
 function looks(sheet) {
   const out = {};
   for (const p of typo.PARTS) {
@@ -121,7 +132,8 @@ test('render: each override reaches its part and only its part, in both template
       for (const el of sheet.querySelectorAll(p.selector)) {
         const cs = getComputedStyle(el);
         assertEqual(cs.fontFamily, typo.font(want.family).stack, `${template} ${p.key} family`);
-        near(parseFloat(cs.fontSize), want.size * PT, `${template} ${p.key} size`);
+        // Changed on purpose in the fix pass (A4): Modern's side column keeps its proportion.
+        near(parseFloat(cs.fontSize), want.size * scale(el, p.key, template) * PT, `${template} ${p.key} size`);
         assertEqual(cs.fontWeight, String(want.weight), `${template} ${p.key} weight`);
       }
       for (const other of typo.PARTS) {
@@ -130,6 +142,21 @@ test('render: each override reaches its part and only its part, in both template
       }
     }
   }
+});
+
+test('render: in Modern, a chosen size keeps the side column smaller than the main column', () => {
+  const content = copy(sample);
+  content.style = { fonts: { body: { size: 12 }, entry_title: { size: 13 } } };
+  const sheet = sheetOf(content, 'modern');
+  const sideText = sheet.querySelector('.doc-side .doc-compact .doc-entry-text');
+  const sideTitle = sheet.querySelector('.doc-side .doc-compact .doc-entry-title');
+  assert(sideText && sideTitle, 'the sample has side entries');
+  near(parseFloat(getComputedStyle(sideText).fontSize), 12 * 8.4 / 9.5 * PT, 'side text');
+  near(parseFloat(getComputedStyle(sideTitle).fontSize), 13 * 0.88 * PT, 'side entry title');
+  near(parseFloat(getComputedStyle(main(sheet, 'body')).fontSize), 12 * PT, 'main text at the chosen size');
+  // the custom properties hold the chosen, validated values; the proportion is CSS's
+  assertEqual(sheet.style.getPropertyValue('--doc-size-body'), '12pt');
+  assertEqual(sheet.style.getPropertyValue('--doc-size-entry-title'), '13pt');
 });
 
 test('render: the name weight covers the surname; without one the surname stays bold', () => {
@@ -272,6 +299,30 @@ test('setFont: the same value again makes no step; a text edit in between is not
   state.undo();
   state.undo();
   assert(!state.canUndo());
+});
+
+test('setFont: a merged step back to its start value leaves no step and nothing unsaved', () => {
+  let clock = 0;
+  const state = fresh('classic', copy(sample), { now: () => clock });
+  const original = state.get();
+  state.apply({ type: 'setFont', part: 'body', size: 10 });
+  assert(state.dirty(), 'dirty while a size is tried');
+  clock += 300;
+  state.apply({ type: 'setFont', part: 'body', size: 11 });
+  clock += 300;
+  state.apply({ type: 'setFont', part: 'body', size: null });
+  assert(state.get() === original, 'the document as it was');
+  assert(!state.dirty(), 'not unsaved');
+  assert(!state.canUndo(), 'no empty undo step');
+  // the same with an earlier step kept: only the merged one goes
+  state.apply({ type: 'setFont', part: 'name', size: 30 });
+  clock += 2000;
+  state.apply({ type: 'setFont', part: 'name', size: 31 });
+  clock += 300;
+  state.apply({ type: 'setFont', part: 'name', size: 30 });
+  assertEqual(state.get().style.fonts.name, { size: 30 });
+  state.undo();
+  assert(!('style' in state.get()) && !state.canUndo(), 'one step left, for the 30');
 });
 
 test('resetFonts: one part, then all; nothing to reset makes no step', () => {
@@ -432,6 +483,22 @@ test('panel: the family list shows each name in its own font and a choice keeps 
   assertEqual(button.style.fontFamily, typo.font('georgia').stack);
   const weights = Array.from(row.querySelectorAll('select.ty-weight option'), (o) => o.value);
   assertEqual(weights, ['', '400', '700']);
+  panel.destroy();
+  page.destroy();
+});
+
+test('panel: the family list always opens inside the window', () => {
+  const { panel, page } = setupPanel();
+  for (const key of ['name', 'tags']) { // the first row, and the last one (below the window here)
+    const button = panel.element.querySelector(`[data-part="${key}"] .ty-family`);
+    button.click();
+    const list = document.querySelector('.ty-font-list');
+    const r = list.getBoundingClientRect();
+    assert(r.top >= 7.5 && r.bottom <= window.innerHeight - 7.5, `${key}: ${r.top}..${r.bottom} in 0..${window.innerHeight}`);
+    assert(r.left >= 7.5 && r.right <= window.innerWidth - 7.5, `${key}: ${r.left}..${r.right}`);
+    list.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert(!document.querySelector('.ty-font-list'), 'closed');
+  }
   panel.destroy();
   page.destroy();
 });

@@ -474,7 +474,9 @@ def _fix_style(fx: _Fixer, raw: Any, parts: Dict[str, Tuple[int, int]] = FONT_PA
             continue
         bad = {key for key, _ in _font_problems(part, setting, parts)}
         fx.notes.add("style", len(bad))
-        fonts[part] = {k: v for k, v in setting.items() if k not in bad}
+        kept = {k: v for k, v in setting.items() if k not in bad}
+        if kept:  # a part left with nothing is no setting (as the editor stores it)
+            fonts[part] = kept
     style["fonts"] = fonts
     return style
 

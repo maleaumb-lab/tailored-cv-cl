@@ -31,6 +31,7 @@ export function applicationTool(doc, ctx = {}) {
     const sent = current && current.status !== 'draft';
     const key = !current ? 'analytics.record' : sent ? 'analytics.editor.sent' : 'analytics.mark_sent';
     label.textContent = t(key);
+    button.setAttribute('aria-label', t(key)); // its name when the tool row shows icons only
     glyph.replaceChildren(icon(sent ? 'check' : current ? 'upload' : 'plus'));
     button.title = sent ? t('analytics.sent_on', { date: longDate(current.sent_on) }) : t(key);
     button.classList.toggle('is-done', Boolean(sent));

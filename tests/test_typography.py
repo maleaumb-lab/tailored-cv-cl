@@ -24,7 +24,6 @@ STYLE = {
         "headline": {"size": 12.5},
         "body": {"family": "helvetica_neue", "size": 10},
         "section_title": {"weight": 500},
-        "tags": {},
     }
 }
 
@@ -62,7 +61,26 @@ def test_a_valid_style_validates_and_repair_keeps_it_as_it_is():
 def test_an_empty_style_is_valid(style):
     doc = styled(style)
     assert content.validate(doc) == []
-    assert content.repair(clone(doc)) == (doc, [])
+    # an empty part is dropped by repair (fix pass A5), with no note: nothing was damaged
+    assert content.repair(clone(doc)) == (styled({"fonts": {}} if "fonts" in style else {}), [])
+
+
+def test_an_empty_part_is_dropped_by_repair_and_on_save(conn, pid):
+    # Changed on purpose in the fix pass (A5): STYLE used to hold "tags": {}, kept as it was;
+    # an empty part is no setting, so repair (and a save) drops it, as the editor does.
+    with_empty = styled(dict(STYLE, fonts=dict(STYLE["fonts"], tags={})))
+    fixed, notes = content.repair(clone(with_empty))
+    assert fixed == styled() and notes == []
+    doc = documents.create(conn, pid, "resume", "Styled", "en", sample())
+    documents.save(conn, pid, doc["id"], with_empty, "modern")
+    assert documents.get(conn, pid, doc["id"])["content"] == styled()
+
+
+def test_repair_drops_a_part_left_empty_by_its_bad_fields():
+    doc = styled({"fonts": {"meta": {"size": 99}, "body": {"size": 10}}})
+    fixed, notes = content.repair(doc)
+    assert fixed["style"] == {"fonts": {"body": {"size": 10}}}
+    assert notes == ["Dropped 1 font setting(s) that could not be used"]
 
 
 def test_the_parts_families_weights_and_ranges():
