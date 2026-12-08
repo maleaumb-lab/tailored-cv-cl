@@ -222,6 +222,7 @@
   "doc.template.editorial": "Éditorial",
   "doc.template.banner": "Bandeau",
   "doc.template.timeline": "Chronologie",
+  "doc.template.contrast": "Contraste",
   "doc.page": "Page {n}",
   "doc.field.name": "Votre nom",
   "doc.field.headline": "Titre du CV",

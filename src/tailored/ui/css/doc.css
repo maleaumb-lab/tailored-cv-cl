@@ -897,6 +897,129 @@
   border-left: 1mm solid var(--doc-rule);
 }
 
+/* ---------- Contrast ---------- */
+
+.doc-tpl-contrast {
+  --doc-accent: #293E4E;
+}
+
+.doc-tpl-contrast .doc-columns {
+  display: flow-root;
+}
+
+.doc-tpl-contrast .doc-side {
+  float: left;
+  width: 56mm;
+  margin-left: 12mm;
+  color: #FFFFFF;
+  background: var(--doc-accent);
+}
+
+.doc-tpl-contrast .doc-side-head,
+.doc-tpl-contrast .doc-side .doc-section {
+  padding: 4mm 5mm 0;
+}
+
+.doc-tpl-contrast .doc-side > :last-child {
+  /* Draw the foot without adding trailing space to the page flow. */
+  box-shadow: 0 3mm 0 var(--doc-accent);
+}
+
+.doc-tpl-contrast .doc-side-head:empty {
+  display: none;
+}
+
+.doc-tpl-contrast .doc-main {
+  margin-left: 68mm;
+  padding: 0 13mm 0 7mm;
+}
+
+.doc-tpl-contrast .doc-header {
+  padding-top: 2mm;
+}
+
+.doc-tpl-contrast .doc-name {
+  color: var(--doc-accent);
+  font: var(--doc-weight-name, 750) var(--doc-size-name, 25pt)/1.1 var(--doc-font-name, var(--doc-sans));
+  letter-spacing: -0.025em;
+}
+
+.doc-tpl-contrast .doc-headline {
+  padding-top: 1.4mm;
+  font: var(--doc-weight-headline, 500) var(--doc-size-headline, 11pt)/1.3 var(--doc-font-headline, var(--doc-sans));
+}
+
+.doc-tpl-contrast .doc-section-title {
+  padding: 1.1mm 2mm;
+  color: #FFFFFF;
+  background: var(--doc-accent);
+  font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 10pt)/1.3 var(--doc-font-section-title, var(--doc-sans));
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.doc-tpl-contrast .doc-side .doc-section-title {
+  padding: 0 0 1mm;
+  border-bottom: 0.65pt solid #A9BBC7;
+}
+
+.doc-tpl-contrast .doc-side .doc-compact {
+  display: block;
+}
+
+.doc-tpl-contrast .doc-side .doc-compact .doc-entry-text,
+.doc-tpl-contrast .doc-side .doc-contact-label,
+.doc-tpl-contrast .doc-side .doc-tag::after {
+  color: #DCE7EC;
+}
+
+.doc-tpl-contrast .doc-side .doc-entry-title {
+  display: block;
+}
+
+.doc-tpl-contrast .doc-side .doc-contacts {
+  font: var(--doc-weight-contacts, 400) var(--doc-size-contacts, 8.6pt)/1.4 var(--doc-font-contacts, var(--doc-sans));
+}
+
+.doc-tpl-contrast .doc-side .doc-contact {
+  padding-top: 1.2mm;
+}
+
+.doc-tpl-contrast .doc-side .doc-contact-label {
+  display: block;
+}
+
+.doc-tpl-contrast .doc-photo-frame {
+  width: 28mm;
+  height: 28mm;
+  margin: 0 auto 3mm;
+  border: 0.7mm solid #FFFFFF;
+  border-radius: 0;
+}
+
+.doc-tpl-contrast .doc-dates {
+  white-space: normal;
+}
+
+.doc-letter.doc-tpl-contrast .lt-sender {
+  padding: 5mm;
+  color: #FFFFFF;
+  background: var(--doc-accent);
+}
+
+.doc-letter.doc-tpl-contrast .lt-sender .doc-name,
+.doc-letter.doc-tpl-contrast .lt-sender-title {
+  color: inherit;
+}
+
+.doc-letter.doc-tpl-contrast .lt-sender .doc-contact-label {
+  color: #DCE7EC;
+}
+
+.doc-letter.doc-tpl-contrast .lt-subject {
+  color: var(--doc-accent);
+}
+
 /* ---------- editing and hidden parts ---------- */
 
 .doc-sheet .is-hidden {

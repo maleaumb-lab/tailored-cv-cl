@@ -33,6 +33,12 @@ const TEMPLATES = [
     nameKey: 'doc.template.timeline',
     layout: 'single',
   },
+  {
+    key: 'contrast',
+    nameKey: 'doc.template.contrast',
+    layout: 'sidebar',
+    sideTypes: ['skills', 'languages', 'interests'],
+  },
 ];
 
 export function list() {

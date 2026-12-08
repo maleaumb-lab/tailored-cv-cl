@@ -222,6 +222,7 @@
   "doc.template.editorial": "Editorial",
   "doc.template.banner": "Banner",
   "doc.template.timeline": "Timeline",
+  "doc.template.contrast": "Contrast",
   "doc.page": "Page {n}",
   "doc.field.name": "Your name",
   "doc.field.headline": "Headline",
