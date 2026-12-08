@@ -4,7 +4,7 @@
 
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
-import { t } from '../i18n.js';
+import { errorText, t } from '../i18n.js';
 import { openApplicationForm } from './application_form.js';
 import { longDate } from './calendar.js';
 
@@ -17,6 +17,9 @@ function presetFor(doc) {
 }
 
 // The editor's tool: hidden until it knows the application of `doc` (a document summary).
+// ctx.go(view) opens a view; ctx.notify(text) shows a message to the user. A failure to mark
+// as sent is always said in plain words (here through ctx.notify, on the tailoring result in
+// the bar's own line), never only in the console.
 export function applicationTool(doc, ctx = {}) {
   const label = h('span', { class: 'ed-tool-label' });
   const glyph = h('span', { class: 'btn-glyph', 'aria-hidden': 'true' });
@@ -55,7 +58,7 @@ export function applicationTool(doc, ctx = {}) {
     try {
       current = await call('application_set_status', current.id, 'sent');
     } catch (exc) {
-      console.error('mark as sent', exc);
+      if (ctx.notify) ctx.notify(errorText(exc));
     }
     button.disabled = false;
     paint();
@@ -70,6 +73,7 @@ export function applicationTool(doc, ctx = {}) {
 export function sentBar(documentId) {
   const bar = h('div', { class: 'notice sent-bar', hidden: true, 'aria-live': 'polite' });
   let current = null;
+  let failure = '';
 
   function paint() {
     if (!current) {
@@ -87,14 +91,19 @@ export function sentBar(documentId) {
         button.disabled = true;
         try {
           current = await call('application_set_status', current.id, 'sent');
+          failure = '';
           paint();
           bar.querySelector('.sent-bar-text').focus();
         } catch (exc) {
           button.disabled = false;
-          console.error('mark as sent', exc);
+          failure = errorText(exc);
+          paint();
         }
       });
-      bar.replaceChildren(h('p', { class: 'sent-bar-text', tabindex: '-1', text: t('analytics.tailor.lead') }), button);
+      bar.replaceChildren(
+        h('p', { class: 'sent-bar-text', tabindex: '-1', text: t('analytics.tailor.lead') }),
+        failure ? h('p', { class: 'field-error sent-bar-error', role: 'alert', text: failure }) : null,
+        button);
     }
     bar.hidden = false;
   }

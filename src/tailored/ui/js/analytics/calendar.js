@@ -243,8 +243,15 @@ export function renderCalendar(opts) {
   });
 
   // Redraw when the room changes enough to change the cell size (window resized).
+  // The observer is let go of by destroy(), and by itself once the element has left the page
+  // (a reload, another measure, another view): a removed element reports a size of 0.
+  let observer = null;
   if (typeof ResizeObserver === 'function') {
-    const observer = new ResizeObserver(() => {
+    observer = new ResizeObserver(() => {
+      if (!element.isConnected) {
+        observer.disconnect();
+        return;
+      }
       const width = element.clientWidth;
       if (!width) return;
       const next = layout(width);
@@ -257,5 +264,10 @@ export function renderCalendar(opts) {
   }
 
   draw();
-  return { element, select, focusDay };
+  return {
+    element, select, focusDay,
+    destroy() {
+      if (observer) observer.disconnect();
+    },
+  };
 }

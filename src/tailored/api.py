@@ -56,6 +56,8 @@ EXTERNAL_TARGETS = {
     "claude_code_install": "https://code.claude.com/docs/en/setup",
 }
 
+MAX_PAGE = 5000  # the most applications one applications_list call returns
+
 # Every code an envelope can carry; the UI has an "error.<code>" message for each.
 ERROR_CODES = (
     # profiles.ProfileError
@@ -1367,8 +1369,19 @@ class Api:
         return applications.set_status(self._conn, self._profile_id(), application_id, status)
 
     @_endpoint()
-    def applications_list(self) -> List[Dict[str, Any]]:
-        return applications.list_all(self._conn, self._profile_id())
+    def applications_list(self, limit: Any = 200, offset: Any = 0) -> Dict[str, Any]:
+        """One page of the applications (drafts first, then the latest sent) and the total, so
+        the view can reach every one of them."""
+        profile_id = self._profile_id()
+        for value, low in ((limit, 1), (offset, 0)):
+            if isinstance(value, bool) or not isinstance(value, int) or value < low:
+                raise ApiError("bad_request", "The page must be given as whole numbers")
+        if limit > MAX_PAGE:
+            raise ApiError("bad_request", "A page can hold at most %d applications" % MAX_PAGE)
+        return {
+            "items": applications.list_all(self._conn, profile_id, limit, offset),
+            "total": applications.count(self._conn, profile_id),
+        }
 
     @_endpoint()
     @_application_errors

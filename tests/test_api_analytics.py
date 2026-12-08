@@ -54,7 +54,8 @@ def test_record_list_update_and_delete(api):
     today = date.today().isoformat()
     created = ok(api.application_create({"company": " Nordvik ", "role": "Export Sales", "industry": "Pumps", "language": "en"}))
     assert created["company"] == "Nordvik" and created["status"] == "sent" and created["sent_on"] == today
-    assert [a["id"] for a in ok(api.applications_list())] == [created["id"]]
+    listed = ok(api.applications_list())
+    assert listed["total"] == 1 and [a["id"] for a in listed["items"]] == [created["id"]]
     updated = ok(api.application_update(created["id"], {"role": "Export Sales Manager"}))
     assert updated["role"] == "Export Sales Manager"
     replied = ok(api.application_set_status(created["id"], "reply"))
@@ -64,7 +65,7 @@ def test_record_list_update_and_delete(api):
     day = ok(api.analytics_day(today, "applications"))
     assert [d["id"] for d in day] == [created["id"]]
     ok(api.application_delete(created["id"]))
-    assert ok(api.applications_list()) == []
+    assert ok(api.applications_list()) == {"items": [], "total": 0}
 
 
 def test_bad_input_gives_plain_errors_with_the_field(api):
@@ -85,7 +86,7 @@ def test_another_profiles_application_is_not_found(api):
     open_new(api, "Camille")
     mine = ok(api.application_create({"company": "Nordvik"}))
     open_new(api, "Alex")
-    assert ok(api.applications_list()) == []
+    assert ok(api.applications_list()) == {"items": [], "total": 0}
     assert err(api.application_update(mine["id"], {"role": "x"}))["code"] == "not_found"
     assert err(api.application_set_status(mine["id"], "reply"))["code"] == "not_found"
     assert err(api.application_delete(mine["id"]))["code"] == "not_found"
@@ -108,3 +109,26 @@ def test_recording_logs_events_for_your_data(api):
     ok(api.application_set_status(made["id"], "interview"))
     kinds = [e["kind"] for e in activity.list_events(api._conn, profile["id"])]
     assert kinds[:2] == ["application_status", "application_recorded"]
+
+
+def test_the_list_is_paged_so_every_application_is_reachable(api):
+    open_new(api)
+    for n in range(230):
+        ok(api.application_create({"company": "C%03d" % n, "sent_on": "2026-01-%02d" % (1 + n % 28)}))
+    first = ok(api.applications_list())
+    assert first["total"] == 230 and len(first["items"]) == 200  # the default page
+    second = ok(api.applications_list(200, 200))
+    assert second["total"] == 230 and len(second["items"]) == 30
+    ids = [a["id"] for a in first["items"]] + [a["id"] for a in second["items"]]
+    assert len(set(ids)) == 230
+    assert len(ok(api.applications_list(25, 0))["items"]) == 25
+    for bad in ((0, 0), (-1, 0), (10, -1), ("10", 0), (10, "0"), (True, 0), (1.5, 0), (5001, 0)):
+        assert err(api.applications_list(*bad))["code"] == "bad_request", bad
+
+
+def test_an_unnamed_draft_can_be_marked_sent_through_the_api(api):
+    open_new(api)
+    draft = ok(api.application_create({"company": "Nordvik", "status": "draft"}))
+    api._conn.execute("UPDATE applications SET company = NULL, role = NULL WHERE id = ?", (draft["id"],))
+    sent = ok(api.application_set_status(draft["id"], "sent"))
+    assert sent["status"] == "sent" and sent["sent_on"]

@@ -4,10 +4,38 @@ import { test, assert, assertEqual, run } from './harness.js';
 import { buildGrid, stepOf, layout, renderCalendar } from '/js/analytics/calendar.js';
 import { buildBody, rankingBars } from '/js/analytics/analytics.js';
 import { checkFields } from '/js/analytics/application_form.js';
+import { applicationTool, sentBar } from '/js/analytics/mark_sent.js';
 import * as i18n from '/js/i18n.js';
 
 await i18n.load('en');
 const t = i18n.t;
+
+// A stand-in for the desktop bridge, installed before the first call so every call lands here.
+// `handlers` is what each test changes; answers are the app's envelopes.
+const handlers = {};
+window.pywebview = { api: new Proxy({ boot() {} }, {
+  get: (target, name) => (name === 'then' ? undefined : name in target ? target[name] : (...args) => (handlers[name] ? handlers[name](...args) : { ok: true, data: null })),
+}) };
+const okEnv = (data) => ({ ok: true, data });
+const failEnv = (code, message) => ({ ok: false, error: { code, message } });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+// A ResizeObserver we drive by hand (the headless page renders too few frames for a real one to
+// report in time): it records who made it, what it watches, and whether it was let go of.
+const observers = [];
+window.ResizeObserver = class {
+  constructor(callback) {
+    this.callback = callback;
+    this.targets = [];
+    this.disconnected = false;
+    observers.push(this);
+  }
+
+  observe(target) { this.targets.push(target); }
+
+  disconnect() { this.disconnected = true; }
+};
+const live = () => observers.filter((o) => !o.disconnected);
 
 const nextDay = (iso) => new Date(Date.parse(`${iso}T00:00:00Z`) + 86400000).toISOString().slice(0, 10);
 
@@ -225,6 +253,177 @@ test('the form checks its fields in plain words', () => {
   for (const key of ['analytics.form.error.company', 'analytics.form.error.sent_on', 'analytics.form.error.future', 'analytics.form.error.too_long']) {
     assert(t(key) !== key, key);
   }
+});
+
+// ---------- fix round 1 ----------
+
+const unnamed = { id: 'a1', status: 'draft', sent_on: null, company: null, role: null };
+
+test('the editor button says in words why Mark as sent failed, and can be tried again', async () => {
+  let refuse = true;
+  handlers.application_for_document = () => okEnv(unnamed);
+  handlers.application_set_status = (id, status) => (refuse
+    ? failEnv('invalid', 'Give the company or the job title')
+    : okEnv({ ...unnamed, status, sent_on: '2026-12-08' }));
+  const messages = [];
+  const button = applicationTool({ id: 'd1', kind: 'resume' }, { notify: (text) => messages.push(text) });
+  document.body.append(button);
+  await settle();
+  assertEqual(button.textContent, t('analytics.mark_sent'));
+  button.click();
+  await settle();
+  assertEqual(messages, [t('error.invalid')]);
+  assert(t('error.invalid') !== 'error.invalid' && !messages[0].includes('error.'), 'a sentence, not a key');
+  assert(!button.disabled, 'the button can be used again');
+  assertEqual(button.textContent, t('analytics.mark_sent'));
+  refuse = false;
+  button.click();
+  await settle();
+  assertEqual(button.textContent, t('analytics.editor.sent'));
+  assertEqual(messages.length, 1);
+  button.remove();
+});
+
+test('the tailoring result bar shows the failure next to the button and keeps it usable', async () => {
+  let refuse = true;
+  handlers.application_for_document = () => okEnv(unnamed);
+  handlers.application_set_status = (id, status) => (refuse
+    ? failEnv('internal', 'disk is full')
+    : okEnv({ ...unnamed, status, sent_on: '2026-12-08' }));
+  const bar = sentBar('d1');
+  document.body.append(bar);
+  await settle();
+  assert(!bar.hidden && bar.querySelector('button'), 'the bar offers Mark as sent');
+  assert(!bar.querySelector('.sent-bar-error'), 'no error before a click');
+  bar.querySelector('button').click();
+  await settle();
+  const error = bar.querySelector('.sent-bar-error');
+  assert(error, 'an error line');
+  assertEqual(error.textContent, t('error.internal'));
+  assertEqual(error.getAttribute('role'), 'alert');
+  assert(!bar.querySelector('button').disabled, 'the button can be used again');
+  refuse = false;
+  bar.querySelector('button').click();
+  await settle();
+  assert(!bar.querySelector('.sent-bar-error') && !bar.querySelector('button'), 'sent: the line and the button are gone');
+  assert(bar.textContent.includes('8 December 2026'), bar.textContent);
+  bar.remove();
+});
+
+test('the calendar lets go of its ResizeObserver when it is destroyed or has left the page', () => {
+  const before = observers.length;
+  const { cal } = calendar();
+  assertEqual(observers.length - before, 1);
+  const first = observers[before];
+  assertEqual(first.targets, [cal.element]);
+  cal.destroy();
+  assert(first.disconnected, 'destroy() disconnects');
+  cal.element.remove();
+  const second = calendar();
+  const other = observers[before + 1];
+  second.cal.element.remove(); // the view is left: the element goes away without a call to destroy
+  assert(!other.disconnected, 'not yet: nothing has reported');
+  other.callback([]); // the observer reports the element gone (size 0)
+  assert(other.disconnected, 'a detached calendar is let go of when it reports');
+});
+
+test('a calendar still on the page keeps its observer when it reports', () => {
+  const { cal } = calendar();
+  const mine = observers[observers.length - 1];
+  mine.callback([]);
+  assert(!mine.disconnected, 'still watching');
+  cal.element.remove();
+  mine.callback([]);
+  assert(mine.disconnected, 'let go once gone');
+});
+
+test('switching measure replaces the calendar and its observer: one live observer at a time', () => {
+  const before = live().length;
+  const body = buildBody(EMPTY, [], { go() {}, reload() {}, width: 824 });
+  document.body.append(body);
+  assertEqual(live().length - before, 1);
+  for (const measure of ['applications', 'documents', 'applications']) {
+    body.querySelector(`input[value="${measure}"]`).click();
+    assertEqual(live().length - before, 1, `after switching to ${measure}`);
+  }
+  const last = live()[live().length - 1];
+  body.remove(); // leaving the view
+  last.callback([]);
+  assertEqual(live().length - before, 0, 'leaving the view lets go of the last one');
+  body.querySelector('input[value="documents"]').click(); // back to the first measure for the next tests
+  live().forEach((o) => o.disconnect());
+});
+
+test('a late error for one measure does not overwrite the day panel of another', async () => {
+  const gate = {};
+  const never = (name) => new Promise((resolve) => { gate[name] = resolve; });
+  handlers.analytics_day = (iso, measure) => (measure === 'documents' ? never('documents') : okEnv([]));
+  const data = JSON.parse(JSON.stringify(EMPTY));
+  data.calendar.documents = { '2026-03-12': 2 };
+  data.calendar.max_documents = 2;
+  const body = buildBody(data, [], { go() {}, reload() {}, width: 824 });
+  document.body.append(body);
+  body.querySelector('input[value="documents"]').click();
+  body.querySelector('[data-date="2026-03-12"]').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  await settle(); // the documents list is on its way
+  body.querySelector('input[value="applications"]').click();
+  await settle();
+  const panel = body.querySelector('.an-day');
+  assert(panel.textContent.includes(t('analytics.day.none_applications')), panel.textContent);
+  gate.documents(failEnv('internal', 'late'));
+  await settle();
+  assert(!panel.textContent.includes(t('error.internal')), `the late error must not show: ${panel.textContent}`);
+  assert(panel.textContent.includes(t('analytics.day.none_applications')), panel.textContent);
+  body.remove();
+  delete handlers.analytics_day;
+});
+
+test('the table reaches every application: 230 rows, 25 more at a time, and says how many are left', async () => {
+  const all = Array.from({ length: 230 }, (_, i) => ({
+    id: `a${i}`, company: `Company ${i}`, role: 'Analyst', industry: null, language: 'en', status: 'sent',
+    sent_on: '2026-01-01', resume: null, letter: null,
+  }));
+  const asked = [];
+  handlers.applications_list = (limit, offset) => {
+    asked.push([limit, offset]);
+    return okEnv({ items: all.slice(offset, offset + limit), total: all.length });
+  };
+  const body = buildBody(EMPTY, { items: all.slice(0, 10), total: 230 }, { go() {}, reload() {}, width: 824 });
+  document.body.append(body);
+  const rows = () => body.querySelectorAll('.an-table tbody tr').length;
+  const more = () => [...body.querySelectorAll('.an-table-card button')].find((b) => !(b.closest('.an-actions') || { hidden: true }).hidden && /^Show \d+ more$/.test(b.textContent));
+  assertEqual(rows(), 10);
+  assertEqual(more().textContent, t('analytics.table.more', { count: '25' }));
+  let clicks = 0;
+  while (more() && clicks < 20) {
+    more().click();
+    await settle();
+    clicks += 1;
+  }
+  assertEqual(rows(), 230);
+  assertEqual(clicks, 9); // 10 + 8 x 25 = 210, then the last 20
+  assertEqual(asked[0], [25, 10]);
+  assertEqual(asked[asked.length - 1], [25, 210]);
+  const last = [...body.querySelectorAll('.an-table tbody tr')].pop();
+  assert(last.textContent.includes('Company 229'), 'the very last application is there');
+  assert(!more(), 'no button left');
+  assert(body.querySelector('.an-table-card .an-actions').hidden, 'the actions row is hidden');
+  body.remove();
+  delete handlers.applications_list;
+});
+
+test('a failed "Show more" says so and leaves the rows', async () => {
+  handlers.applications_list = () => failEnv('internal', 'x');
+  const items = Array.from({ length: 10 }, (_, i) => ({ id: `b${i}`, company: `Co ${i}`, status: 'sent', sent_on: '2026-01-01', resume: null, letter: null }));
+  const notes = [];
+  const body = buildBody(EMPTY, { items, total: 40 }, { go() {}, reload() {}, width: 824, notify: (text) => notes.push(text) });
+  document.body.append(body);
+  [...body.querySelectorAll('.an-table-card button')].find((b) => b.textContent.includes('more')).click();
+  await settle();
+  assertEqual(notes, [t('error.internal')]);
+  assertEqual(body.querySelectorAll('.an-table tbody tr').length, 10);
+  body.remove();
+  delete handlers.applications_list;
 });
 
 run();

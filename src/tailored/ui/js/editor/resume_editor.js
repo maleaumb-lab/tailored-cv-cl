@@ -474,7 +474,7 @@ function mount(ctx, root) {
     h('div', { class: 'ed-group' }, undoButton, redoButton),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.template') }), templatePicker),
     h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.zoom') }), zoomPicker),
-    h('div', { class: 'ed-group ed-group-end' }, applicationTool(s.doc, ctx), tailorButton, panelToggle)); // Analytics: Mark as sent
+    h('div', { class: 'ed-group ed-group-end' }, applicationTool(s.doc, { ...ctx, notify: (text) => showText(text) }), tailorButton, panelToggle)); // Analytics: Mark as sent
 
   // ---- body ----
   const notices = h('div', { class: 'ed-notices', 'aria-live': 'polite' });
@@ -487,7 +487,10 @@ function mount(ctx, root) {
 
   let toastTimer = null;
   function showToast(key, vars) {
-    toast.textContent = t(key, vars);
+    showText(t(key, vars));
+  }
+  function showText(text) {
+    toast.textContent = text;
     toast.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {

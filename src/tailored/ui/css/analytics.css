@@ -76,6 +76,7 @@
   color: var(--ink-2);
 }
 .an-actions { display: flex; gap: 8px; margin-top: 12px; }
+.an-actions[hidden] { display: none; }
 
 /* ---------- totals ---------- */
 
@@ -336,12 +337,14 @@
 .sent-bar {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 16px;
 }
 .sent-bar[hidden] { display: none; }
 .sent-bar-text { flex: 1; margin: 0; }
 .sent-bar-text:focus { outline: none; }
+.sent-bar-error { order: 3; flex-basis: 100%; margin: 0; }
 .sent-bar-icon { display: inline-flex; color: var(--success); }
 
 /* ---------- narrow windows ---------- */

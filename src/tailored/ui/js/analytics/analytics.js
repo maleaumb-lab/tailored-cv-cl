@@ -63,6 +63,7 @@ function calendarCard(data, env) {
     summary.textContent = total ? plural(total, `analytics.calendar.total_${measure}`) : '';
     empty.textContent = total ? '' : t(`analytics.calendar.empty_${measure}`);
     empty.hidden = Boolean(total);
+    if (current) current.destroy(); // the old calendar's observer goes with it
     current = renderCalendar({
       start: cal.start, end: cal.end, counts, max: cal[`max_${measure}`], measure, selected: memory.selected,
       width: env.width || box.clientWidth || 800,
@@ -86,7 +87,7 @@ function calendarCard(data, env) {
     try {
       rows = await call('analytics_day', iso, measure);
     } catch (exc) {
-      if (memory.selected === iso) dayPanel.replaceChildren(head, quiet(errorText(exc)));
+      if (memory.selected === iso && memory.measure === measure) dayPanel.replaceChildren(head, quiet(errorText(exc)));
       return;
     }
     if (memory.selected !== iso || memory.measure !== measure) return; // another day was chosen meanwhile
@@ -335,27 +336,53 @@ function applicationRow(app, env) {
     h('td', { class: 'col-actions' }, edit, remove));
 }
 
-function tableCard(apps, env) {
+// page: {items, total}: the first rows and how many there are in all (an array counts as all of them).
+function tableCard(page, env) {
   const record = h('button', { type: 'button', class: 'btn', on: { click: () => openApplicationForm({ onSaved: () => env.reload({}) }) } }, icon('plus'), h('span', { text: t('analytics.record') }));
-  if (!apps.length) return card('an-table-card', t('analytics.table.title'), quiet(t('analytics.table.empty')), h('div', { class: 'an-actions' }, record));
-  const shown = apps.slice(0, memory.shown);
+  const items = page.items.slice();
+  let total = Math.max(page.total, items.length);
+  if (!items.length) return card('an-table-card', t('analytics.table.title'), quiet(t('analytics.table.empty')), h('div', { class: 'an-actions' }, record));
   const columns = { company: 'col-app', industry: 'col-industry', sent_on: 'col-sent', status: 'col-status' };
   const head = h('tr', {}, Object.keys(columns).map((key) => h('th', { scope: 'col', class: columns[key], text: t(`analytics.table.${key}`) })),
     h('th', { scope: 'col' }, h('span', { class: 'visually-hidden', text: t('analytics.table.actions') })));
-  const more = apps.length > shown.length
-    ? h('button', { type: 'button', class: 'btn btn-quiet', text: t('analytics.table.more', { count: formatNumber(Math.min(TABLE_MORE, apps.length - shown.length)) }),
-      on: { click: () => { memory.shown += TABLE_MORE; env.reload({ keep: true }); } } })
-    : null;
+  const tbody = h('tbody', {});
+  const more = h('button', { type: 'button', class: 'btn btn-quiet' });
+  const actions = h('div', { class: 'an-actions' }, more);
+  const paint = () => {
+    tbody.replaceChildren(...items.map((app) => applicationRow(app, env)));
+    more.textContent = t('analytics.table.more', { count: formatNumber(Math.min(TABLE_MORE, total - items.length)) });
+    actions.hidden = items.length >= total;
+  };
+  // The next rows come from the app, so every application can be reached however many there are.
+  more.addEventListener('click', async () => {
+    more.disabled = true;
+    const firstNew = items.length;
+    try {
+      const next = await call('applications_list', TABLE_MORE, items.length);
+      items.push(...next.items);
+      total = next.total;
+      memory.shown = Math.max(items.length, TABLE_FIRST);
+    } catch (exc) {
+      env.notify(errorText(exc));
+    }
+    more.disabled = false;
+    paint();
+    const target = tbody.rows[firstNew] && tbody.rows[firstNew].querySelector('select');
+    if (target && actions.hidden) target.focus({ preventScroll: true });
+  });
+  paint();
   return card('an-table-card', t('analytics.table.title'),
     h('div', { class: 'data-table-wrap an-table-wrap' },
-      h('table', { class: 'data-table an-table' }, h('thead', {}, head), h('tbody', {}, shown.map((app) => applicationRow(app, env))))),
-    more ? h('div', { class: 'an-actions' }, more) : null);
+      h('table', { class: 'data-table an-table' }, h('thead', {}, head), tbody)),
+    actions);
 }
 
 // ---------- the body (exported for the tests) ----------
 
 // env: { go(view, params), reload({focusKey}), notify(text), width (px, optional) }
+// apps: {items, total} (the rows to show and how many applications there are), or a plain array.
 export function buildBody(data, apps, env) {
+  const page = Array.isArray(apps) ? { items: apps, total: apps.length } : (apps || { items: [], total: 0 });
   const size = (data.window && data.window.size) || 0;
   const full = { notify: () => {}, ...env };
   return h('div', { class: 'an-body' },
@@ -373,7 +400,7 @@ export function buildBody(data, apps, env) {
       streakCard(data.streak || {}),
       weekdayCard(data.busiest_weekday),
       notesCard(data.notes || {}, full)),
-    tableCard(apps || [], full));
+    tableCard(page, full));
 }
 
 // ---------- the view ----------
@@ -395,7 +422,7 @@ export function renderAnalytics(ctx) {
     let data;
     let apps;
     try {
-      [data, apps] = await Promise.all([call('analytics'), call('applications_list')]);
+      [data, apps] = await Promise.all([call('analytics'), call('applications_list', Math.min(Math.max(memory.shown, TABLE_FIRST), 5000), 0)]);
     } catch (exc) {
       if (mine !== generation) return;
       const retry = h('button', { type: 'button', class: 'btn', text: t('data.retry'), on: { click: () => load({}) } });

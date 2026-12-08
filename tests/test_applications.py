@@ -253,3 +253,95 @@ def test_a_failing_application_never_fails_the_tailoring(conn, pid, monkeypatch)
     done = _tailor(conn, pid, base, ad)
     assert done["status"] == "done"
     assert applications.list_all(conn, pid) == []
+
+
+# ---------- fix round 1 ----------
+
+
+def test_an_unnamed_tailoring_draft_can_be_marked_sent(conn, pid):
+    base = _resume(conn, pid, "Sample résumé")
+    ad = job_ads.add(conn, pid, "Looking for someone who likes spreadsheets and calm people.")
+    assert not ad["company"] and not ad["role"]
+    _tailor(conn, pid, base, ad)
+    draft = applications.list_all(conn, pid)[0]
+    assert draft["status"] == "draft" and not draft["company"] and not draft["role"]
+    sent = applications.set_status(conn, pid, draft["id"], "sent", today=TODAY)
+    assert sent["status"] == "sent" and sent["sent_on"] == "2026-12-08"
+    replied = applications.set_status(conn, pid, draft["id"], "reply", today=TODAY)
+    assert replied["status"] == "reply"
+
+
+def test_a_job_ad_can_be_saved_with_neither_company_nor_role(conn, pid):
+    """The job-ad screens do not ask for either field, so a draft can come from an unnamed ad."""
+    ad = job_ads.add(conn, pid, AD)
+    assert ad["company"] and ad["role"]
+    cleared = job_ads.update_fields(conn, pid, ad["id"], {"company": "", "role": ""})
+    assert cleared["company"] is None and cleared["role"] is None
+    base = _resume(conn, pid)
+    _tailor(conn, pid, base, cleared)
+    draft = applications.list_all(conn, pid)[0]
+    assert (draft["company"], draft["role"]) == (None, None)
+    assert applications.set_status(conn, pid, draft["id"], "sent", today=TODAY)["status"] == "sent"
+
+
+def test_the_company_or_role_rule_stays_where_the_user_types_them(conn, pid):
+    with pytest.raises(ApplicationError) as info:
+        applications.create(conn, pid, industry="Banking", status="draft", today=TODAY)
+    assert (info.value.code, info.value.field) == ("invalid", "company")
+    named = applications.create(conn, pid, company="Nordvik", today=TODAY)
+    for fields in ({"company": ""}, {"company": "", "role": " "}):
+        with pytest.raises(ApplicationError) as info:
+            applications.update(conn, pid, named["id"], today=TODAY, **fields)
+        assert info.value.field == "company"
+    assert applications.get(conn, pid, named["id"])["company"] == "Nordvik"
+    # other fields of an unnamed application can change without naming it
+    base = _resume(conn, pid)
+    ad = job_ads.add(conn, pid, "Looking for someone who likes spreadsheets.")
+    _tailor(conn, pid, base, ad)
+    draft = [a for a in applications.list_all(conn, pid) if a["job_ad_id"]][0]
+    assert applications.update(conn, pid, draft["id"], today=TODAY, industry="Banking")["industry"] == "Banking"
+
+
+def test_editing_an_application_whose_document_was_deleted_keeps_the_removed_link(conn, pid):
+    resume = _resume(conn, pid, "Nordvik CV")
+    letter = _letter(conn, pid)
+    app = applications.create(conn, pid, company="Nordvik", resume_document_id=resume, letter_document_id=letter, today=TODAY)
+    documents.delete(conn, pid, resume)
+    saved = applications.update(
+        conn, pid, app["id"], today=TODAY, company="Nordvik Pumps", resume_document_id=resume, letter_document_id=letter,
+    )
+    assert saved["company"] == "Nordvik Pumps"
+    assert saved["resume"] == {"id": resume, "title": None, "removed": True}
+    assert saved["letter"]["removed"] is False
+    # a different unknown id is still refused, and so is a document of another profile
+    with pytest.raises(ApplicationError) as info:
+        applications.update(conn, pid, app["id"], today=TODAY, resume_document_id="gone-too")
+    assert info.value.field == "resume_document_id"
+    other = profiles.create(conn, "Alex")["id"]
+    foreign = _resume(conn, other, "Alex CV")
+    with pytest.raises(ApplicationError) as info:
+        applications.update(conn, pid, app["id"], today=TODAY, resume_document_id=foreign)
+    assert info.value.field == "resume_document_id"
+    # a removed link can still be cleared
+    cleared = applications.update(conn, pid, app["id"], today=TODAY, resume_document_id="")
+    assert cleared["resume"] is None
+
+
+def test_a_new_application_cannot_use_an_unknown_document_even_with_the_same_id(conn, pid):
+    with pytest.raises(ApplicationError):
+        applications.create(conn, pid, company="X", resume_document_id="never-existed", today=TODAY)
+
+
+def test_list_pages_and_counts(conn, pid):
+    for n in range(230):
+        applications.create(conn, pid, company="C%03d" % n, sent_on="2026-%02d-%02d" % (1 + n // 28 % 11, 1 + n % 28), today=TODAY)
+    assert applications.count(conn, pid) == 230
+    everything = [a["id"] for a in applications.list_all(conn, pid, limit=1000)]
+    assert len(set(everything)) == 230
+    pages = []
+    for offset in range(0, 230, 100):
+        pages += [a["id"] for a in applications.list_all(conn, pid, limit=100, offset=offset)]
+    assert pages == everything
+    assert applications.list_all(conn, pid, limit=100, offset=300) == []
+    other = profiles.create(conn, "Alex")["id"]
+    assert applications.count(conn, other) == 0

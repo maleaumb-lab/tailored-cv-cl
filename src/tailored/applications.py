@@ -95,13 +95,21 @@ def get(conn: sqlite3.Connection, profile_id: str, application_id: Any) -> Dict[
     return _public(_fetch(conn, profile_id, application_id))
 
 
-def list_all(conn: sqlite3.Connection, profile_id: str, limit: int = 200) -> List[Dict[str, Any]]:
+def list_all(
+    conn: sqlite3.Connection, profile_id: str, limit: int = 200, offset: int = 0
+) -> List[Dict[str, Any]]:
+    """One page of the profile's applications, in the order of ``ORDER``."""
     with db.LOCK:
         rows = conn.execute(
-            "SELECT %s %s WHERE a.profile_id = ? %s LIMIT ?" % (_COLUMNS, _FROM, ORDER),
-            (profile_id, int(limit)),
+            "SELECT %s %s WHERE a.profile_id = ? %s LIMIT ? OFFSET ?" % (_COLUMNS, _FROM, ORDER),
+            (profile_id, int(limit), int(offset)),
         ).fetchall()
     return [_public(r) for r in rows]
+
+
+def count(conn: sqlite3.Connection, profile_id: str) -> int:
+    with db.LOCK:
+        return conn.execute("SELECT COUNT(*) FROM applications WHERE profile_id = ?", (profile_id,)).fetchone()[0]
 
 
 def on_day(conn: sqlite3.Connection, profile_id: str, day: date) -> List[Dict[str, Any]]:
@@ -225,8 +233,13 @@ def _check_document(conn: sqlite3.Connection, profile_id: str, field: str, kind:
     return value
 
 
-def _clean(conn: sqlite3.Connection, profile_id: str, given: Dict[str, Any], today: date) -> Dict[str, Any]:
-    """The given fields, checked; only the keys given come back."""
+def _clean(
+    conn: sqlite3.Connection, profile_id: str, given: Dict[str, Any], today: date,
+    current: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """The given fields, checked; only the keys given come back. ``current`` is the stored
+    record being edited: a document id equal to the one it already holds is kept as it is, even
+    when that document was deleted since (the link then still reads as removed)."""
     unknown = [k for k in given if k not in FIELDS]
     if unknown:
         raise _invalid(None, "These fields cannot be set: %s" % ", ".join(sorted(unknown)))
@@ -242,14 +255,23 @@ def _clean(conn: sqlite3.Connection, profile_id: str, given: Dict[str, Any], tod
             out[key] = _clean_day(value, today)
     for field, kind in DOCUMENT_FIELDS:
         if field in given:
-            out[field] = _check_document(conn, profile_id, field, kind, given[field])
+            if current is not None and given[field] and given[field] == current.get(field):
+                out[field] = given[field]
+            else:
+                out[field] = _check_document(conn, profile_id, field, kind, given[field])
     return out
+
+
+def _require_name(record: Dict[str, Any]) -> None:
+    """What the user types must name the job: a company or a job title. Only ``create`` and an
+    ``update`` of those fields ask for it: a draft a tailoring made from an ad that named
+    neither can still be marked sent."""
+    if not record.get("company") and not record.get("role"):
+        raise _invalid("company", "Give the company or the job title")
 
 
 def _settle(record: Dict[str, Any], today: date) -> None:
     """A draft has no date; anything else has one (today when none was given)."""
-    if not record.get("company") and not record.get("role"):
-        raise _invalid("company", "Give the company or the job title")
     if record["status"] == "draft":
         record["sent_on"] = None
     elif not record.get("sent_on"):
@@ -272,6 +294,7 @@ def create(conn: sqlite3.Connection, profile_id: str, today: Optional[date] = No
     record = {k: None for k in FIELDS}
     record["status"] = "sent"
     record.update(_clean(conn, profile_id, fields, today))
+    _require_name(record)
     _settle(record, today)
     record["id"] = uuid.uuid4().hex
     now = _now()
@@ -300,7 +323,9 @@ def update(
         row = _fetch(conn, profile_id, application_id)
         record = {k: row[k] for k in FIELDS}
         before = record["status"]
-        record.update(_clean(conn, profile_id, fields, today))
+        record.update(_clean(conn, profile_id, fields, today, current=record))
+        if "company" in fields or "role" in fields:
+            _require_name(record)
         _settle(record, today)  # a draft marked sent gets today, unless a date was given
         conn.execute(
             "UPDATE applications SET company = ?, role = ?, industry = ?, language = ?, resume_document_id = ?, "

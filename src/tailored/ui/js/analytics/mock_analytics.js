@@ -1,3 +1,7 @@
+// SOURCE OF TRUTH: src/tailored/analytics.py (the counting rules and every figure) and
+// src/tailored/applications.py (the checks). This file only imitates them so the Analytics view
+// can be previewed in a browser; when a rule changes there, change it here to match.
+//
 // Browser mock for Analytics (see bridge.js): applications and the figures, with the same
 // envelopes, error codes and rules as applications.py and analytics.py. Invented data only:
 // each profile opens with about 140 applications over the last year (9 industries, 20 roles),
@@ -168,7 +172,7 @@ export function installAnalyticsMock(api, env) {
   }
 
   // The checks of applications.py, with the same fields and plain messages.
-  function clean(given) {
+  function clean(given, current = null) {
     if (!given || typeof given !== 'object' || Array.isArray(given)) return { error: fail('bad_request', 'The fields must be an object') };
     const unknown = Object.keys(given).filter((k) => !FIELDS.includes(k));
     if (unknown.length) return { error: fail('invalid', `These fields cannot be set: ${unknown.join(', ')}`, { field: null }) };
@@ -196,6 +200,11 @@ export function installAnalyticsMock(api, env) {
         }
       } else {
         const kind = key === 'resume_document_id' ? 'resume' : 'letter';
+        // the id the application already holds is kept, even when that document was deleted
+        if (value && current && value === current[key]) {
+          out[key] = value;
+          continue;
+        }
         if (value) {
           const doc = docOf(value);
           if (!doc || doc.kind !== kind) return { error: invalid(key, `Choose a ${kind === 'resume' ? 'résumé' : 'letter'} of this profile`) };
@@ -205,8 +214,9 @@ export function installAnalyticsMock(api, env) {
     }
     return { fields: out };
   }
+  // The company-or-job-title rule applies to what the user types (create, and update of those fields).
+  const unnamed = (record) => (!record.company && !record.role ? invalid('company', 'Give the company or the job title') : null);
   function settle(record) {
-    if (!record.company && !record.role) return invalid('company', 'Give the company or the job title');
     if (record.status === 'draft') record.sent_on = null;
     else if (!record.sent_on) record.sent_on = isoDay(new Date());
     return null;
@@ -337,7 +347,7 @@ export function installAnalyticsMock(api, env) {
       const record = Object.fromEntries(FIELDS.map((k) => [k, null]));
       record.status = 'sent';
       Object.assign(record, checked.fields);
-      const problem = settle(record);
+      const problem = unnamed(record) || settle(record);
       if (problem) return problem;
       const stamp = now();
       const row = { id: uid(), profile_id: db.active, job_ad_id: null, ...record, created_at: stamp, updated_at: stamp };
@@ -349,11 +359,11 @@ export function installAnalyticsMock(api, env) {
       if (needProfile()) return needProfile();
       const row = own(id);
       if (!row) return fail('not_found');
-      const checked = clean(fields);
+      const checked = clean(fields, row);
       if (checked.error) return checked.error;
       const record = Object.fromEntries(FIELDS.map((k) => [k, row[k]]));
       Object.assign(record, checked.fields);
-      const problem = settle(record);
+      const problem = ('company' in fields || 'role' in fields ? unnamed(record) : null) || settle(record);
       if (problem) return problem;
       const before = row.status;
       Object.assign(row, record, { updated_at: now() });
@@ -363,10 +373,15 @@ export function installAnalyticsMock(api, env) {
     application_set_status(id, status) {
       return api.application_update(id, { status });
     },
-    applications_list() {
+    applications_list(limit = 200, offset = 0) {
       if (needProfile()) return needProfile();
+      for (const [value, low] of [[limit, 1], [offset, 0]]) {
+        if (!Number.isInteger(value) || value < low) return fail('bad_request', 'The page must be given as whole numbers');
+      }
+      if (limit > 5000) return fail('bad_request', 'A page can hold at most 5000 applications');
       seed(db.active);
-      return ok(newestFirst(mine()).slice(0, 200).map(publicApp));
+      const all = newestFirst(mine());
+      return ok({ items: all.slice(offset, offset + limit).map(publicApp), total: all.length });
     },
     application_delete(id) {
       if (needProfile()) return needProfile();
