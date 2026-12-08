@@ -45,6 +45,8 @@ export function hasUnsavedChanges() {
 
 export const renderResumeEditor = (ctx) => editor.render(ctx);
 export const leaveResumeEditor = () => editor.leave();
+// The open document's session (its state): for the views built on this editor, and the tests.
+export const resumeEditorSession = () => editor.session();
 
 // Opening another profile (main.js asks before the profile window opens).
 export function confirmLeaveEditor() {

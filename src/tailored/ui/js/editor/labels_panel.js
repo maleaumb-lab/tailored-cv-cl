@@ -6,7 +6,7 @@
 //   tab        {key, label, element} for createPanelTabs
 //   toggle     the tool row's "Show labels" button
 //   load()     reads the profile's groups and view (then drops the labels of deleted groups)
-//   cleanForSave(content) -> content without labels that no longer hold (a guard)
+//   groupIds() -> the profile's group ids (null until loaded), for the save guard
 //   destroy()
 // }
 // With labels hidden the page is drawn exactly as without this module (page.setLabels(null)).
@@ -25,6 +25,8 @@ import * as rich from './rich_text.js';
 const MAX_NAME = 40;
 
 const cssPath = (path) => (window.CSS && CSS.escape ? CSS.escape(path) : path.replace(/["\\]/g, '\\$&'));
+// A group's swatch: its colour and its initial, so colour is never the only signal.
+const swatch = (g) => h('span', { class: `lbl-swatch lbl-${g ? g.color : 'grey'}`, 'aria-hidden': 'true', text: g ? Array.from(g.name.trim())[0] || '' : '' });
 const plural = (n, many, one, none) => (n === 0 && none ? t(none) : n === 1 ? t(one) : t(many, { n }));
 
 export function createLabels({ state, page, scroller, showToast, showText, setNotice }) {
@@ -51,11 +53,11 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     };
     for (const l of labels()) {
       const g = groupOf(l.group_id);
-      if (g) add(l.path, { id: l.id, start: l.start, end: l.end, color: g.color, group: g.id });
+      if (g) add(l.path, { id: l.id, start: l.start, end: l.end, color: g.color, group: g.id, name: t('labels.mark_name', { group: g.name }) });
     }
     for (const p of pending) {
       const g = groupOf(p.group_id);
-      if (g) add(p.path, { id: p.key, start: p.start, end: p.end, color: g.color, group: g.id, pending: true });
+      if (g) add(p.path, { id: p.key, start: p.start, end: p.end, color: g.color, group: g.id, name: t('labels.mark_name', { group: g.name }), pending: true });
     }
     return out;
   }
@@ -143,13 +145,21 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
   };
 
   // Shown or hidden: the whole sheet is drawn again, so hidden means exactly the plain page.
+  // Only a change of "shown" draws the sheet again (opening with labels hidden draws nothing,
+  // and the caret stays where it is); the bands alone need no new sheet.
+  let layerOn = false;
   function applyShown() {
     toggle.setAttribute('aria-pressed', String(view.shown));
     toggle.classList.toggle('is-on', view.shown);
+    if (!view.shown) hideChip();
+    if (view.shown === layerOn) {
+      if (view.shown && page.sheet()) afterDraw();
+      return;
+    }
+    layerOn = view.shown;
     drawn = new Map();
     page.setLabels(view.shown ? layer : null);
     if (page.sheet()) page.render();
-    if (!view.shown) hideChip();
   }
 
   async function setView(next) {
@@ -262,6 +272,7 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
         await call('label_group_delete', g.id);
         groups = groups.filter((x) => x.id !== g.id);
         pending = pending.filter((p) => p.group_id !== g.id);
+        resolveIfDone();
         if (focus === g.id) focus = null;
         const ids = labels().filter((l) => l.group_id === g.id).map((l) => l.id);
         if (ids.length) state.apply({ type: 'removeLabels', ids });
@@ -314,8 +325,11 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
           afterDraw();
           drawPanel();
         } },
-      }, h('span', { class: `lbl-swatch lbl-${g.color}`, 'aria-hidden': 'true' }), h('span', { class: 'lbl-group-text', text: g.name }));
-      const count = h('span', { class: 'lbl-count', text: String(n), 'aria-label': plural(n, 'labels.count', 'labels.count_one') });
+      }, swatch(g), h('span', { class: 'lbl-group-text', text: g.name }));
+      // the number is seen; the sentence is read (a plain span's aria-label is not)
+      const count = h('span', { class: 'lbl-count' },
+        h('span', { 'aria-hidden': 'true', text: String(n) }),
+        h('span', { class: 'visually-hidden', text: plural(n, 'labels.count', 'labels.count_one') }));
       const expand = h('button', {
         type: 'button', class: 'icon-btn lbl-expand', 'data-k': `expand-${g.id}`, 'aria-expanded': String(expanded), 'aria-label': t('labels.expand', { name: g.name }), title: t('labels.expand', { name: g.name }),
         on: { click: () => {
@@ -348,10 +362,10 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
         h('ul', { class: 'lbl-texts' }, pending.map((p) => {
           const g = groupOf(p.group_id);
           return h('li', { class: 'lbl-pending-row' },
-            h('span', { class: `lbl-swatch lbl-${g ? g.color : 'grey'}`, 'aria-hidden': 'true' }),
+            swatch(g),
             h('button', { type: 'button', class: 'lbl-text', text: p.text, title: g ? g.name : '', on: { click: () => goTo(p) } }),
-            h('button', { type: 'button', class: 'icon-btn', 'aria-label': `${t('labels.accept')}: ${p.text}`, title: t('labels.accept'), on: { click: () => accept([p]) } }, icon('check')),
-            h('button', { type: 'button', class: 'icon-btn', 'aria-label': `${t('labels.reject')}: ${p.text}`, title: t('labels.reject'), on: { click: () => reject([p]) } }, icon('close')));
+            h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('labels.accept_text', { text: p.text }), title: t('labels.accept'), on: { click: () => accept([p]) } }, icon('check')),
+            h('button', { type: 'button', class: 'icon-btn', 'aria-label': t('labels.reject_text', { text: p.text }), title: t('labels.reject'), on: { click: () => reject([p]) } }, icon('close')));
         })),
         h('div', { class: 'lbl-actions' },
           h('button', { type: 'button', class: 'btn btn-primary ed-small', on: { click: () => accept(pending.slice()) } }, icon('check'), h('span', { text: t('labels.confirm_all') })),
@@ -398,9 +412,9 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
   }
 
   // What the selection (or the caret on a mark) would label, or null.
-  function selectionTarget() {
+  function selectionTarget(anyView = false) {
     const sel = window.getSelection();
-    if (!sel || !sel.rangeCount || !view.shown || !loaded) return null;
+    if (!sel || !sel.rangeCount || !(view.shown || anyView) || !loaded) return null;
     const range = sel.getRangeAt(0);
     const sheet = page.sheet();
     const node = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
@@ -455,7 +469,19 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
   scroller.addEventListener('scroll', onScroll);
 
   function onKey(event) {
-    if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== 'l') return;
+    if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+    // Command+1…8 with words selected on the page: label them with that group at once (the
+    // keys are left alone without a selection in a page field that can carry labels).
+    if (!event.shiftKey && /^[1-8]$/.test(event.key) && !dialogs.isOpen()) {
+      const g = groups[Number(event.key) - 1];
+      const at = g ? selectionTarget(true) : null;
+      if (!at || (at.start === undefined && !at.label && !at.suggestion)) return;
+      event.preventDefault();
+      labelWith(g, at);
+      if (!view.shown) setView({ shown: true }); // so the new label is seen
+      return;
+    }
+    if (!event.shiftKey || event.key.toLowerCase() !== 'l') return;
     const next = selectionTarget();
     if (!next) return;
     event.preventDefault();
@@ -525,7 +551,7 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
             type: 'button', class: 'menu-item lbl-pop-item', role: 'menuitemradio', 'aria-checked': String(g.id === current),
             'aria-keyshortcuts': i < 8 ? `Meta+${i + 1}` : null,
             on: { click: () => { labelWith(g, at); close({ restoreFocus: false }); } },
-          }, h('span', { class: `lbl-swatch lbl-${g.color}`, 'aria-hidden': 'true' }), h('span', { text: g.name }),
+          }, swatch(g), h('span', { text: g.name }),
           i < 8 ? h('kbd', { class: 'lbl-key', 'aria-hidden': 'true', text: `⌘${i + 1}` }) : null));
         });
         items.push(h('button', { type: 'button', class: 'menu-item', role: 'menuitem', on: { click: async () => {
@@ -581,10 +607,17 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
         try {
           const found = await call('labels_suggest_check', proposalId, state.get());
           if (destroyed) return;
-          const taken = labels();
-          pending = (found.suggestions || [])
-            .filter((s) => groupOf(s.group_id) && !taken.some((l) => l.path === s.path && l.start < s.end && s.start < l.end))
-            .map((s) => ({ ...s, key: `pending-${++pendingSeq}` }));
+          if (proposal) reject(pending.slice()); // an earlier answer still open: its suggestions go
+          const taken = labels().slice();
+          pending = [];
+          for (const s of found.suggestions || []) {
+            const placed = groupOf(s.group_id) ? rules.settle(s, rules.valueAt(state.get(), s.path), taken) : null;
+            if (!placed) continue;
+            taken.push(placed);
+            pending.push({ ...placed, key: `pending-${++pendingSeq}` });
+          }
+          proposal = { id: proposalId, accepted: false };
+          resolveIfDone(); // nothing usable: rejected at once
           if (!pending.length) showText(t('labels.suggest_none'));
           else if (found.dropped) showText(t('labels.suggest_dropped', { n: found.dropped }));
           if (pending.length && !view.shown) setView({ shown: true });
@@ -597,29 +630,39 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     });
   }
 
-  // Suggestions still on their words after edits (moved with them, or gone).
+  // Suggestions still on their words after edits: in place, or at the nearest copy of their
+  // words (snapped) that no label and no other suggestion covers; otherwise they go.
   function followPending() {
     if (!pending.length) return;
     const content = state.get();
+    const taken = labels().slice();
     const next = [];
     for (const p of pending) {
-      const text = rules.valueAt(content, p.path);
-      if (typeof text !== 'string') continue;
-      if (text.slice(p.start, p.end) === p.text) next.push(p);
-      else {
-        const at = text.indexOf(p.text);
-        if (at >= 0) next.push({ ...p, start: at, end: at + p.text.length });
-      }
+      const placed = rules.settle(p, rules.valueAt(content, p.path), taken);
+      if (!placed) continue;
+      taken.push(placed);
+      next.push(placed);
     }
-    const taken = labels();
-    pending = next.filter((p) => !taken.some((l) => l.path === p.path && l.start < p.end && p.start < l.end));
+    pending = next;
+    resolveIfDone();
+  }
+
+  // The AI's answer is decided once no suggestion is left: accepted when one was kept.
+  let proposal = null; // {id, accepted}
+  function resolveIfDone() {
+    if (!proposal || pending.length) return;
+    const done = proposal;
+    proposal = null;
+    call('labels_suggest_decide', done.id, done.accepted).catch((exc) => console.error(exc));
   }
 
   function accept(items) {
     const res = state.apply({ type: 'addLabels', items: items.map((p) => ({ path: p.path, start: p.start, end: p.end, groupId: p.group_id })) });
     if (!res.ok) showToast(res.reason, res.vars);
+    else if (proposal && res.ids.length) proposal.accepted = true;
     const keys = new Set(items.map((p) => p.key));
     pending = pending.filter((p) => !keys.has(p.key));
+    resolveIfDone();
     refresh();
     drawPanel();
   }
@@ -627,6 +670,7 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
   function reject(items) {
     const keys = new Set(items.map((p) => p.key));
     pending = pending.filter((p) => !keys.has(p.key));
+    resolveIfDone();
     refresh();
     drawPanel();
   }
@@ -659,10 +703,8 @@ export function createLabels({ state, page, scroller, showToast, showText, setNo
     tab: { key: 'labels', label: t('labels.tab'), element },
     toggle,
     load,
-    // Before a save: only labels that hold (a guard: the state's operations keep them right).
-    cleanForSave(content) {
-      return rules.clean(content).content;
-    },
+    // The save guard keeps only labels of these groups (null: not loaded, no check).
+    groupIds: () => (loaded ? new Set(groups.map((g) => g.id)) : null),
     destroy() {
       destroyed = true;
       clearTimeout(panelTimer);

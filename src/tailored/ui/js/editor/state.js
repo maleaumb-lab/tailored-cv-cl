@@ -39,7 +39,7 @@
 // again, only the label marks):
 //   addLabel {path, start, end, groupId} -> {id}     (snapped outward from markers)
 //   addLabels {items: [{path, start, end, groupId}]} -> {ids}  (the ones that fit; one step)
-//   removeLabel {id}   setLabelGroup {id, groupId}   removeLabels {ids}
+//   removeLabel {id}   setLabelGroup {id, groupId}   removeLabels {ids}   setLabels {labels} (the save guard)
 // Every other operation keeps the labels on their words (labels.follow): typing in a field
 // moves only that field's labels, with no scan of the rest.
 // Consecutive setText on the same path less than 1 s apart are one undo step (typing), never
@@ -161,6 +161,7 @@ function randomId() {
 }
 
 function collectIds(content, used) {
+  for (const l of Array.isArray(content.labels) ? content.labels : []) if (l && typeof l.id === 'string') used.add(l.id); // keyword labels
   if (content.kind === 'letter') {
     collectLetterIds(content, used);
     return;
@@ -471,6 +472,12 @@ export function createEditorState(initialContent, initialTemplate, options = {})
       const ids = new Set(Array.isArray(op.ids) ? op.ids : []);
       const list = (c.labels || []).filter((l) => !ids.has(l.id));
       return { content: list.length === (c.labels || []).length ? c : withLabels(c, list), changed: 'labels' };
+    },
+    // The labels as labels.clean left them (the save guard): one step, so Undo brings them back.
+    setLabels(c, op) {
+      if (!Array.isArray(op.labels)) refuse('editor.bad_value');
+      for (const l of op.labels) if (l && typeof l.id === 'string') used.add(l.id);
+      return { content: withLabels(c, op.labels), changed: 'labels' };
     },
     setLabelGroup(c, op) {
       if (typeof op.groupId !== 'string' || !op.groupId) refuse('editor.bad_value');

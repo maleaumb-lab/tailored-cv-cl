@@ -112,16 +112,6 @@ export function snap(text, start, end, shown) {
   return null;
 }
 
-// The place of `label` in `text` after an edit: the nearest occurrence of its words, or null.
-function nearest(text, words, near) {
-  if (!words) return -1;
-  let best = -1;
-  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1)) {
-    if (best < 0 || Math.abs(at - near) < Math.abs(best - near)) best = at;
-  }
-  return best;
-}
-
 const overlaps = (a, b) => a.path === b.path && a.start < b.end && b.start < a.end;
 
 // Why a new label {path, start, end} cannot be added to the document (an i18n key), or null.
@@ -148,17 +138,27 @@ function placed(label, text, start, end, path = label.path) {
   return { ...label, path, start: span[0], end: span[1], text: words };
 }
 
-// Where a label of a field goes when the field's text is now `text`: kept, moved to its words
-// (nearest), or null.
-function reanchor(label, text, path = label.path) {
-  if (typeof text !== 'string') return null;
-  if (text.slice(label.start, label.end) === label.text) return placed(label, text, label.start, label.end, path);
-  const at = nearest(text, label.text, label.start);
-  return at < 0 ? null : placed(label, text, at, at + label.text.length, path);
+// `item` ({path, start, end, text}) where it is when its words are still there, else at the
+// nearest copy of its words, snapped, that overlaps none of `taken`; null when there is none.
+export function settle(item, text, taken = []) {
+  if (typeof text !== 'string' || !item.text) return null;
+  const free = (x) => x && !taken.some((l) => overlaps(l, x));
+  if (text.slice(item.start, item.end) === item.text) {
+    const here = placed(item, text, item.start, item.end);
+    if (free(here)) return here;
+  }
+  let best = null;
+  for (let at = text.indexOf(item.text); at >= 0; at = text.indexOf(item.text, at + 1)) {
+    const next = placed(item, text, at, at + item.text.length);
+    if (free(next) && (!best || Math.abs(at - item.start) < Math.abs(best.start - item.start))) best = next;
+  }
+  return best;
 }
 
-// One field typed in: the labels of that field follow the edit (typing inside a label makes it
-// longer; an edit across its edge sends it to its words, or it goes).
+// One field typed in: the labels of that field follow the edit. Typing inside a label makes it
+// longer; an edit that cuts into a label keeps the part of it that is left (it never jumps to
+// another copy of its words, which may be labelled already); a label whose words are all
+// replaced goes. Labels that now overlap (snapped next to a new marker): the earlier stays.
 function followText(labels, path, before, after) {
   const old = typeof before === 'string' ? before : '';
   const now = typeof after === 'string' ? after : '';
@@ -179,12 +179,14 @@ function followText(labels, path, before, after) {
     let next;
     if (label.end <= p) next = placed(label, now, label.start, label.end);
     else if (label.start >= editEnd) next = placed(label, now, label.start + delta, label.end + delta);
+    else if (p <= label.start && editEnd >= label.end) next = null; // all its words replaced
     else if (p >= label.start && editEnd <= label.end) next = placed(label, now, label.start, label.end + delta);
-    else next = reanchor(label, now);
+    else if (p > label.start) next = placed(label, now, label.start, p); // its end cut off
+    else next = placed(label, now, editEnd + delta, label.end + delta); // its start cut off
     if (next !== label) changed = true;
     if (next) out.push(next);
   }
-  return changed ? out : labels;
+  return changed ? dropOverlaps(out) : labels;
 }
 
 const TAG_PATH = /^(sections\.[^.]+\.entries\.[^.]+\.tags\.)(\d+)$/;
@@ -234,9 +236,12 @@ export function follow(before, after, op, made = {}) {
       const cut = old.length - second.length; // where the second part began in the old text
       if (label.end <= first.length && first.slice(label.start, label.end) === label.text) next = placed(label, first, label.start, label.end);
       else if (label.start >= cut && second.slice(label.start - cut, label.end - cut) === label.text) next = placed(label, second, label.start - cut, label.end - cut, splitTo);
-      else next = reanchor(label, first) || reanchor(label, second, splitTo);
+      else next = label.start < first.length ? placed(label, first, label.start, Math.min(label.end, first.length)) : null; // cut in two: the first part stays
     } else {
-      next = reanchor(label, valueAt(after, label.path));
+      // Any other operation leaves the text of a field as it was: a label stays where it is, or
+      // goes with its field (it is never moved onto another copy of its words).
+      const text = valueAt(after, label.path);
+      next = typeof text === 'string' && text.slice(label.start, label.end) === label.text ? placed(label, text, label.start, label.end) : null;
     }
     if (next !== label) changed = true;
     if (next) out.push(next);
@@ -264,18 +269,32 @@ export function clean(content, groupIds = null) {
   const labels = content && content.labels;
   if (!Array.isArray(labels)) return { content, dropped: 0 };
   const kind = kindOf(content);
-  const out = [];
+  const usable = [];
   const ids = new Set();
   for (const label of labels) {
     if (!label || typeof label !== 'object' || typeof label.id !== 'string' || ids.has(label.id)) continue;
     if (groupIds && !groupIds.has(label.group_id)) continue;
     if (!labelable(label.path, kind) || typeof label.text !== 'string' || !Number.isInteger(label.start) || !Number.isInteger(label.end)) continue;
-    const next = reanchor(label, valueAt(content, label.path));
-    if (!next) continue;
     ids.add(label.id);
-    out.push(next);
+    usable.push(label);
   }
-  const kept = dropOverlaps(out).slice(0, MAX_LABELS);
+  // Labels still on their words first; then each other one at the nearest copy of its words
+  // that no kept label covers (labels.py's repair re-anchors the same way).
+  const here = [];
+  const moved = [];
+  for (const label of usable) {
+    const text = valueAt(content, label.path);
+    const next = typeof text === 'string' && text.slice(label.start, label.end) === label.text ? placed(label, text, label.start, label.end) : null;
+    if (next) here.push(next);
+    else moved.push(label);
+  }
+  let out = dropOverlaps(here);
+  for (const label of moved) {
+    const next = settle(label, valueAt(content, label.path), out);
+    if (next) out = out.concat(next);
+  }
+  const rank = new Map(usable.map((l, i) => [l.id, i]));
+  const kept = out.sort((a, b) => rank.get(a.id) - rank.get(b.id)).slice(0, MAX_LABELS);
   const dropped = labels.length - kept.length;
   const same = !dropped && kept.every((l, i) => l === labels[i]);
   return { content: same ? content : { ...content, labels: kept }, dropped };
@@ -307,7 +326,9 @@ export function occurrences(content, words) {
 // Drawing (on screen only)
 
 // The nodes of one field (as render.fieldNodes draws it), with each mark of `marks`
-// ({id, start, end, color, group, pending}) wrapped in <span class="lbl ...">.
+// ({id, start, end, color, group, name, pending}) wrapped in <span class="lbl ...">. Whatever
+// the marks (overlapping, nested, out of range, unsorted), every character is drawn once: a
+// mark is cut to start where the one before it ended, and one with nothing left is skipped.
 export function nodes(el, value, marks) {
   const text = typeof value === 'string' ? value : '';
   if (!text) return [];
@@ -319,7 +340,7 @@ export function nodes(el, value, marks) {
     sink.push({ node, start: 0 });
     holder.append(node);
   }
-  const sorted = marks.slice().sort((a, b) => a.start - b.start);
+  const sorted = (marks || []).filter((m) => m && Number.isFinite(m.start) && Number.isFinite(m.end)).sort((a, b) => a.start - b.start);
   for (const { node, start } of sink) {
     const end = start + node.nodeValue.length;
     const here = sorted.filter((m) => m.start < end && m.end > start);
@@ -327,13 +348,20 @@ export function nodes(el, value, marks) {
     const parts = [];
     let at = start;
     for (const m of here) {
-      const a = Math.max(m.start, start);
+      const a = Math.max(m.start, start, at);
       const b = Math.min(m.end, end);
+      if (b <= a) continue;
       if (a > at) parts.push(document.createTextNode(node.nodeValue.slice(at - start, a - start)));
       const span = document.createElement('span');
       span.className = `lbl lbl-${m.color}${m.pending ? ' is-pending' : ''}`;
       span.dataset.label = m.id;
       span.dataset.group = m.group;
+      if (m.name) {
+        // colour is never the only signal: the mark names its group
+        span.setAttribute('role', 'mark');
+        span.setAttribute('aria-description', m.name);
+        span.title = m.name;
+      }
       span.textContent = node.nodeValue.slice(a - start, b - start);
       parts.push(span);
       at = b;
