@@ -88,12 +88,19 @@ function matchLink(text, at) {
   return null;
 }
 
-function parse(text, allowLinks) {
+// sink (keyword labels): when given, each text node made is pushed as {node, start}, start being
+// its offset in the stored text (base + offset in `text`); text nodes are contiguous slices.
+function parse(text, allowLinks, base = 0, sink = null) {
   let marks = null; // computed on the first '*'
   const out = [];
   let buffer = '';
+  let from = 0;
   const flush = () => {
-    if (buffer) out.push(document.createTextNode(buffer));
+    if (buffer) {
+      const node = document.createTextNode(buffer);
+      if (sink) sink.push({ node, start: base + from });
+      out.push(node);
+    }
     buffer = '';
   };
   let i = 0;
@@ -106,9 +113,10 @@ function parse(text, allowLinks) {
         const a = document.createElement('a');
         a.setAttribute('href', link.url);
         a.setAttribute('rel', 'noopener noreferrer');
-        for (const node of parse(link.label, false)) a.appendChild(node);
+        for (const node of parse(link.label, false, base + i + 1, sink)) a.appendChild(node);
         out.push(a);
         i = link.end;
+        from = i;
         continue;
       }
     }
@@ -120,9 +128,10 @@ function parse(text, allowLinks) {
         if (end > 0) {
           flush();
           const strong = document.createElement('strong');
-          for (const node of parse(text.slice(i + 2, end), allowLinks)) strong.appendChild(node);
+          for (const node of parse(text.slice(i + 2, end), allowLinks, base + i + 2, sink)) strong.appendChild(node);
           out.push(strong);
           i = end + 2;
+          from = i;
           continue;
         }
       } else {
@@ -130,9 +139,10 @@ function parse(text, allowLinks) {
         if (end > 0) {
           flush();
           const em = document.createElement('em');
-          for (const node of parse(text.slice(i + 1, end), allowLinks)) em.appendChild(node);
+          for (const node of parse(text.slice(i + 1, end), allowLinks, base + i + 1, sink)) em.appendChild(node);
           out.push(em);
           i = end + 1;
+          from = i;
           continue;
         }
       }
@@ -148,8 +158,8 @@ function parse(text, allowLinks) {
   return out;
 }
 
-export function toNodes(text) {
-  return parse(typeof text === 'string' ? text : '', true);
+export function toNodes(text, sink = null) {
+  return parse(typeof text === 'string' ? text : '', true, 0, sink);
 }
 
 // ---------------------------------------------------------------------------

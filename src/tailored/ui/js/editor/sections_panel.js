@@ -483,7 +483,7 @@ export function createPanel(ctx) {
 
   // Rebuilt after every change; after typing on the page, once the typing pauses.
   const unsubscribe = state.subscribe(({ op, cause, changedSectionId }) => {
-    if (changedSectionId === 'style') return; // Typography: nothing in the tree changes
+    if (changedSectionId === 'style' || changedSectionId === 'labels') return; // Typography, labels: nothing in the tree changes
     if (cause === 'apply' && op.source === 'page') {
       clearTimeout(timer);
       timer = setTimeout(rebuild, REBUILD_AFTER_TYPING_MS);

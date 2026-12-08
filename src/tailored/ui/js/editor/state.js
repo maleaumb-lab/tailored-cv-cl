@@ -35,6 +35,13 @@
 //   setFont {part, family?, size?, weight?}   typography of one part (doc/typography.js); a
 //                                     field given as null goes back to the template's own
 //   resetFonts {part?}                one part, or every part, back to the template's own
+// Keyword labels (doc/labels.js; both kinds; changedSectionId "labels": no block is drawn
+// again, only the label marks):
+//   addLabel {path, start, end, groupId} -> {id}     (snapped outward from markers)
+//   addLabels {items: [{path, start, end, groupId}]} -> {ids}  (the ones that fit; one step)
+//   removeLabel {id}   setLabelGroup {id, groupId}   removeLabels {ids}
+// Every other operation keeps the labels on their words (labels.follow): typing in a field
+// moves only that field's labels, with no scan of the rest.
 // Consecutive setText on the same path less than 1 s apart are one undo step (typing), never
 // across a save, an undo or a redo; noMerge makes its own step (bold, a link). Consecutive
 // setFont on the same part less than 1 s apart are one step too.
@@ -46,6 +53,7 @@
 
 import * as templates from '../doc/templates.js';
 import * as typography from '../doc/typography.js';
+import * as labelRules from '../doc/labels.js'; // keyword labels
 import { collectLetterIds, createLetterOps } from './letter_ops.js';
 
 // content.py's limits (tests/test_editor_hooks.py compares them).
@@ -411,6 +419,68 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     },
   };
 
+  // ---- Keyword labels: shared by both kinds ----
+  const withLabels = (c, labels) => {
+    if (labels.length) return { ...c, labels };
+    const { labels: dropped, ...rest } = c;
+    return rest;
+  };
+  function newLabel(c, item, taken) {
+    if (!item || typeof item.groupId !== 'string' || !item.groupId) refuse('editor.bad_value');
+    const text = labelRules.valueAt(c, item.path);
+    if (!labelRules.labelable(item.path, labelRules.kindOf(c))) refuse('labels.not_here');
+    if (typeof text !== 'string' || !Number.isInteger(item.start) || !Number.isInteger(item.end)
+      || item.start < 0 || item.end > text.length || item.start >= item.end) refuse('labels.nothing');
+    const span = labelRules.snap(text, item.start, item.end, labelRules.shownPositions(item.path, text));
+    if (!span) refuse('labels.nothing');
+    const label = { id: newId(), group_id: item.groupId, path: item.path, start: span[0], end: span[1], text: text.slice(span[0], span[1]) };
+    const why = labelRules.check({ ...c, labels: taken }, label);
+    if (why) refuse(why, { max: why === 'labels.limit' ? labelRules.MAX_LABELS : labelRules.MAX_TEXT });
+    return label;
+  }
+  const labelIndex = (c, id) => {
+    const i = (c.labels || []).findIndex((l) => l.id === id);
+    if (i < 0) refuse('editor.not_found');
+    return i;
+  };
+  const LABEL_OPS = {
+    addLabel(c, op) {
+      const label = newLabel(c, op, c.labels || []);
+      return { content: withLabels(c, (c.labels || []).concat(label)), changed: 'labels', made: { id: label.id } };
+    },
+    addLabels(c, op) {
+      if (!Array.isArray(op.items)) refuse('editor.bad_value');
+      let list = c.labels || [];
+      const ids = [];
+      for (const item of op.items) {
+        try {
+          const label = newLabel(c, item, list);
+          list = list.concat(label);
+          ids.push(label.id);
+        } catch (exc) {
+          if (!(exc instanceof Refused)) throw exc;
+          if (exc.reason === 'labels.limit') break;
+        }
+      }
+      return { content: ids.length ? withLabels(c, list) : c, changed: 'labels', made: { ids } };
+    },
+    removeLabel(c, op) {
+      return { content: withLabels(c, removeAt(c.labels, labelIndex(c, op.id))), changed: 'labels' };
+    },
+    removeLabels(c, op) {
+      const ids = new Set(Array.isArray(op.ids) ? op.ids : []);
+      const list = (c.labels || []).filter((l) => !ids.has(l.id));
+      return { content: list.length === (c.labels || []).length ? c : withLabels(c, list), changed: 'labels' };
+    },
+    setLabelGroup(c, op) {
+      if (typeof op.groupId !== 'string' || !op.groupId) refuse('editor.bad_value');
+      const i = labelIndex(c, op.id);
+      if (c.labels[i].group_id === op.groupId) return { content: c, changed: 'labels' };
+      return { content: withLabels(c, replaceAt(c.labels, i, { ...c.labels[i], group_id: op.groupId })), changed: 'labels' };
+    },
+  };
+  Object.assign(OPS, LABEL_OPS);
+
   // A letter: its own operations (letter_ops.js), and the shared template, version and fonts.
   const ops = !isLetter ? OPS : {
     ...createLetterOps({
@@ -421,6 +491,7 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     replaceAll: OPS.replaceAll,
     setFont: OPS.setFont,
     resetFonts: OPS.resetFonts,
+    ...LABEL_OPS,
   };
   // setText's result for either kind (the same value again makes no step).
   if (isLetter) {
@@ -469,6 +540,12 @@ export function createEditorState(initialContent, initialTemplate, options = {})
     } catch (exc) {
       if (exc instanceof Refused) return { ok: false, reason: exc.reason, vars: exc.vars };
       throw exc;
+    }
+    // Keyword labels keep their words through every other edit (a version restored brings its own).
+    if (!(op.type in LABEL_OPS) && op.type !== 'replaceAll' && step.content !== current.content
+      && Array.isArray(step.content.labels) && step.content.labels.length) {
+      const labels = labelRules.follow(current.content, step.content, op, step.made || {});
+      if (labels !== step.content.labels) step.content = withLabels(step.content, labels);
     }
     const next = { content: step.content, template: step.template === undefined ? current.template : step.template };
     const made = step.made || {};
