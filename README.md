@@ -12,9 +12,10 @@
 >   and the app's log, and download all your data or import it into another profile;
 > - **tailor a résumé to a job ad**: paste the ad or bring it as a file on Home, choose your angle, and get a new
 >   résumé (yours stays as it is) with the facts to check and what the ad asks for that your résumé does not show.
->   The contacts of your résumé (email, phone, links and a street address) are never sent to the AI, wherever
->   they appear, nor is any other email address or phone number. A city on its own, and any other personal detail
->   you type yourself in the résumé, your notes or the tailoring fields, is sent as you wrote it.
+>   The contacts of your résumé (email, phone, links and a street address, also one typed in an "Other" contact)
+>   are never sent to the AI wherever they appear in your résumé, your notes or the tailoring fields, nor is any
+>   other email address or phone number written there. The job ad is sent as you pasted it, with any recruiter's
+>   email or phone in it. A city on its own, and any other personal detail you type, is sent as you wrote it.
 >
 > Still to come: fonts per part of the document, turning a file you bring in into a
 > document you can edit, and the analytics.
@@ -32,10 +33,11 @@
 >   et le journal de l'app, et télécharger toutes vos données ou les importer dans un autre profil ;
 > - **adapter un CV à une annonce** : collez l'annonce ou apportez-la en fichier sur l'Accueil, choisissez votre
 >   angle, et obtenez un nouveau CV (le vôtre reste tel quel) avec les faits à vérifier et ce que l'annonce demande
->   et que votre CV ne montre pas. Les coordonnées de votre CV (e-mail, téléphone, liens et adresse postale) ne sont
->   jamais envoyées à l'IA, où qu'elles apparaissent, pas plus qu'aucune autre adresse e-mail ou numéro de
->   téléphone. Une ville seule, et toute autre donnée personnelle que vous tapez vous-même dans le CV, vos notes ou
->   les champs de l'adaptation, part telle que vous l'avez écrite.
+>   et que votre CV ne montre pas. Les coordonnées de votre CV (e-mail, téléphone, liens et adresse postale, même
+>   tapée dans un contact « Autre ») ne sont jamais envoyées à l'IA, où qu'elles apparaissent dans votre CV, vos
+>   notes ou les champs de l'adaptation, pas plus qu'aucune autre adresse e-mail ou numéro de téléphone écrit à ces
+>   endroits. L'annonce part telle que vous l'avez collée, avec l'e-mail ou le téléphone du recruteur qu'elle
+>   contient. Une ville seule, et toute autre donnée personnelle que vous tapez, part telle que vous l'avez écrite.
 >
 > À venir : les polices par partie du document, la transformation d'un fichier apporté en
 > document modifiable, et les statistiques.

@@ -265,6 +265,7 @@
   "editor.save.button": "Enregistrer",
   "editor.save.hint": "Enregistrer (Commande+S)",
   "editor.save.failed": "Non enregistré : {reason} Vos modifications sont toujours là.",
+  "editor.save.left_behind": "Le nouveau CV créé pour cet enregistrement n'a pas pu être retiré : un CV vide nommé « {title} » est peut-être resté dans votre liste. Supprimez-le si vous le voyez.",
   "editor.pdf.button": "Télécharger le PDF",
   "editor.pdf.stage": "Finalisation de la mise en page",
   "editor.pdf.done": "{name} téléchargé ({pages} pages).",
@@ -605,7 +606,7 @@
   "ai.sent.emphasis": "Ce qu'il faut mettre en avant",
   "ai.sent.angle": "Votre angle",
   "ai.sent.user_notes": "Vos remarques pour cette candidature",
-  "ai.sent.contacts_withheld": "Non envoyés : l'e-mail, le téléphone, les liens et l'adresse postale des coordonnées de votre CV, partout où ils apparaissent, ni aucune autre adresse e-mail ou numéro de téléphone. Ils restent sur ce Mac et sont remis dans le résultat. Une ville seule, et tout autre texte que vous avez tapé, part tel que vous l'avez écrit.",
+  "ai.sent.contacts_withheld": "Non envoyés : l'e-mail, le téléphone, les liens et l'adresse postale des coordonnées de votre CV (y compris une adresse tapée dans un contact « Autre »), partout où ils apparaissent dans votre CV, vos notes ou les champs que vous remplissez, ni aucune autre adresse e-mail ou numéro de téléphone écrit à ces endroits. Ils restent sur ce Mac et sont remis dans le résultat. L'annonce part telle que vous l'avez collée, avec l'e-mail ou le téléphone du recruteur qu'elle contient. Une ville seule, et tout autre texte que vous avez tapé, part tel que vous l'avez écrit.",
   "data.log.job_ad_added": "Annonce ajoutée : {name}",
   "data.log.job_ad_unnamed": "annonce sans titre",
   "data.log.resume_tailored": "CV adapté à une annonce : « {title} »",
@@ -994,5 +995,6 @@
   "letter.empty.title": "Pas encore de lettre de motivation",
   "letter.empty.text": "Commencez-en une ici : elle s'ouvre avec un texte exemple entre crochets à remplacer, et peut reprendre votre nom et vos coordonnées d'un de vos CV.",
   "letter.missing.text": "Cette lettre a été supprimée en dehors de l'éditeur. Vos modifications non enregistrées sont toujours là.",
+  "letter.save.left_behind": "La nouvelle lettre créée pour cet enregistrement n'a pas pu être retirée : une lettre vide nommée « {title} » est peut-être restée dans votre liste. Supprimez-la si vous la voyez.",
   "letter.missing.save_new": "Enregistrer comme nouvelle lettre"
 }

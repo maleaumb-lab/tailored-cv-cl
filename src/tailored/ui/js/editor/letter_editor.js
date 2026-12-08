@@ -36,6 +36,7 @@ const editor = createDocumentEditor({
     'editor.empty.text': 'letter.empty.text',
     'editor.missing.text': 'letter.missing.text',
     'editor.missing.save_new': 'letter.missing.save_new',
+    'editor.save.left_behind': 'letter.save.left_behind',
   },
   newForm: newLetterForm,
   build,

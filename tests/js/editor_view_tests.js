@@ -216,6 +216,72 @@ test('Save as a new résumé that fails half-way leaves no empty résumé behind
   assertEqual((await call('document_get', list[0].id)).content.header.title, 'Kept after deletion');
 });
 
+test('Save as a new résumé that fails, and whose new résumé cannot be taken back, says so', async () => {
+  const ctx = await openEditor();
+  typeInto('header.title', 'Kept once more');
+  const doc = await openDoc();
+  await call('document_delete', doc.id);
+  const before = (await call('documents_list', 'resume')).map((d) => d.id);
+  rerender(ctx);
+  const notice = await until(() => Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text'))), 'the missing-document notice');
+  const failing = async () => ({ ok: false, error: { code: 'internal', message: 'disk full' } });
+  const restoreSave = wrapMock('document_save', failing);
+  const restoreDelete = wrapMock('document_delete', failing);
+  try {
+    button(notice, i18n.t('editor.missing.save_new')).click();
+    const left = await until(() => Array.from(view.querySelectorAll('.ed-notice.is-error')).find((n) => n.textContent.includes('may remain in your list')), 'the notice about the empty résumé left behind');
+    assert(left.textContent.includes(`“${doc.title}”`), left.textContent);
+    assertEqual(field('header.title').textContent, 'Kept once more', 'the work is still on the page');
+  } finally {
+    restoreSave();
+    restoreDelete();
+  }
+  // tidy up: the leftover goes, and the résumé is saved as new
+  for (const d of await call('documents_list', 'resume')) if (!before.includes(d.id)) await call('document_delete', d.id);
+  const again = Array.from(view.querySelectorAll('.ed-notice')).find((n) => n.textContent.includes(i18n.t('editor.missing.text')));
+  button(again, i18n.t('editor.missing.save_new')).click();
+  await until(() => status().startsWith('Saved at'), 'saved the second time');
+});
+
+// A ResizeObserver driven by hand (the headless page renders too few frames for a real one to
+// report in time): it records what it watches and whether it was let go of.
+test('the tool row fits again when its own width changes, the window staying as it is', async () => {
+  const Real = window.ResizeObserver;
+  const observers = [];
+  window.ResizeObserver = class {
+    constructor(callback) { this.callback = callback; this.targets = []; this.disconnected = false; observers.push(this); }
+    observe(target) { this.targets.push(target); }
+    unobserve() {}
+    disconnect() { this.disconnected = true; }
+  };
+  let watcher = null;
+  const width = view.style.width;
+  try {
+    await openEditor();
+    const tools = view.querySelector('.ed-tools');
+    await until(() => view.querySelector('.ed-sent:not([hidden])'), 'every tool shown');
+    await sleep(100);
+    watcher = observers.find((o) => o.targets.includes(tools));
+    assert(watcher, 'the tool row is watched');
+    const wide = tools.className;
+    assert(!wide.includes('is-icons'), `the labels show at first (${wide}, row ${tools.clientWidth} px)`);
+    const report = () => watcher.callback([{ target: tools }], watcher);
+    view.style.width = '620px';
+    report();
+    assert(tools.classList.contains('is-icons'), 'labels hidden in a narrow row');
+    report(); // the same width again: nothing changes, nothing loops
+    assert(tools.classList.contains('is-icons'), 'still icons');
+    view.style.width = width;
+    report();
+    assertEqual(tools.className, wide, 'labels back at the first width');
+  } finally {
+    view.style.width = width;
+    window.ResizeObserver = Real;
+  }
+  leaveResumeEditor();
+  assert(watcher.disconnected, 'let go of when the editor closes');
+});
+
 test('Command+Z and Shift+Command+Z work while a size menu has the focus', async () => {
   await openEditor();
   view.querySelector('.ed-fonts').click(); // the Typography tab

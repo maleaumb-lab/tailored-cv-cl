@@ -265,6 +265,7 @@
   "editor.save.button": "Save",
   "editor.save.hint": "Save (Command+S)",
   "editor.save.failed": "Not saved: {reason} Your changes are still here.",
+  "editor.save.left_behind": "The new résumé made for this save could not be removed: an empty résumé named “{title}” may remain in your list. Delete it if you see it.",
   "editor.pdf.button": "Download PDF",
   "editor.pdf.stage": "Finishing formatting",
   "editor.pdf.done": "Downloaded {name} ({pages} pages).",
@@ -605,7 +606,7 @@
   "ai.sent.emphasis": "What to emphasise",
   "ai.sent.angle": "Your angle",
   "ai.sent.user_notes": "Your notes for this application",
-  "ai.sent.contacts_withheld": "Not sent: the email, phone number, links and street address of your résumé's contacts, wherever they appear, and any other email address or phone number. They stay on this Mac and are put back in the result. A city on its own, and anything else you typed, is sent as you wrote it.",
+  "ai.sent.contacts_withheld": "Not sent: the email, phone number, links and street address of your résumé's contacts (also an address typed in an “Other” contact), wherever they appear in your résumé, your notes or the fields you fill in, and any other email address or phone number written there. They stay on this Mac and are put back in the result. The job ad is sent as you pasted it, with any recruiter's email or phone in it. A city on its own, and anything else you typed, is sent as you wrote it.",
   "data.log.job_ad_added": "Added a job ad: {name}",
   "data.log.job_ad_unnamed": "untitled ad",
   "data.log.resume_tailored": "Tailored a résumé to a job ad: “{title}”",
@@ -994,5 +995,6 @@
   "letter.empty.title": "No cover letter yet",
   "letter.empty.text": "Start one here: it opens with sample wording in brackets to replace, and can take your name and contacts from one of your résumés.",
   "letter.missing.text": "This letter was deleted outside the editor. Your unsaved changes are still here.",
+  "letter.save.left_behind": "The new letter made for this save could not be removed: an empty letter named “{title}” may remain in your list. Delete it if you see it.",
   "letter.missing.save_new": "Save as a new letter"
 }

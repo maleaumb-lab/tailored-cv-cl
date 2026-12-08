@@ -117,7 +117,8 @@ def _now() -> str:
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
 # A phone number starts with + or 0 and has 9 to 15 digits: figures such as "6.2 to 9.4" or
 # "28 %" never match.
-_PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:[ .-]?\(?\d\)?){8,13}(?![\w%])")
+# Any space between the groups: plain, no-break (U+00A0) or narrow no-break (U+202F).
+_PHONE_RE = re.compile(r"(?<![\w.,])(?:\+\d{1,3}|0)(?:[\s.-]?\(?\d\)?){8,13}(?![\w%])")
 # Something the AI may have made of a placeholder: "[E-MAIL]", "[ email ]", "[LINK1]", "[Lien 2]".
 # Not a "[label](url)" link: the closing bracket must not be followed by "(".
 _PLACEHOLDER_LIKE = re.compile(
@@ -145,12 +146,40 @@ def _link_pattern(bare: str) -> "re.Pattern[str]":
 
 _ADDRESS_SPLIT = re.compile(r"[,;\n]+")
 _HOUSE_NUMBER = re.compile(r"^\d+\s*(?:bis|ter|[a-z])?\b[\s,]*", re.IGNORECASE)
+_NUMBER_ONLY = re.compile(r"^\d+\s*(?:bis|ter)?$", re.IGNORECASE)  # "12", "12 bis"
+_APOSTROPHES = "'\u2019"
 
 
 def _address_pattern(text: str) -> "re.Pattern[str]":
-    """The address part in any case, its words separated by any spaces or commas."""
-    words = [re.escape(word) for word in re.split(r"[\s,]+", text.strip()) if word]
+    """The address part in any case, its words separated by any spaces (no-break ones too) or
+    commas, with ' and \u2019 taken for the same apostrophe."""
+    def word(w: str) -> str:
+        return "".join("['\u2019]" if c in _APOSTROPHES else re.escape(c) for c in w)
+
+    words = [word(w) for w in re.split(r"[\s,]+", text.strip()) if w]
     return re.compile(r"(?<!\w)%s(?!\w)" % r"[\s,]+".join(words), re.IGNORECASE)
+
+
+def _address_parts(label: str) -> List[str]:
+    """The parts of an address between its commas, a part that is only a house number ("12",
+    "12 bis") joined to the next one: "12, rue des Lilas" gives "12 rue des Lilas"."""
+    out: List[str] = []
+    number = ""
+    for part in (p.strip() for p in _ADDRESS_SPLIT.split(label)):
+        if not part:
+            continue
+        if _NUMBER_ONLY.match(part):
+            number = (number + " " + part).strip()
+            continue
+        out.append((number + " " + part) if number else part)
+        number = ""
+    if number:
+        out.append(number)
+    return out
+
+
+def _link_like(text: str) -> bool:
+    return any(mark in text for mark in "./@")
 
 
 def _email_pattern(address: str) -> "re.Pattern[str]":
@@ -239,33 +268,39 @@ class _Withholder:
             return {k: self.apply_deep(v) for k, v in value.items()}
         return value
 
-    def _add_address(self, label: str) -> None:
-        """The location contact. A city ("Lyon, France") is sent: it is no more than the
-        résumé's place fields say. One with a number (a street address or a postcode: "12 rue
-        des Lilas, 75011 Paris") is withheld whole, and so is each of its parts that holds a
-        number ("12 rue des Lilas", "75011 Paris") and its street without the number ("rue des
-        Lilas"), however they are spaced or capitalised in the text."""
-        label = label.strip()
-        parts = [p.strip() for p in _ADDRESS_SPLIT.split(label) if p.strip()]
-        if not any(c.isdigit() for c in label):
+    def _add_addresses(self, labels: Sequence[str]) -> None:
+        """The place contacts: the location ("city") and any "Other" contact that is not a link.
+        Places alone ("Lyon, France") are sent: they are no more than the résumé's place fields
+        say. Once one of them holds a number (a street address or a postcode), the address is
+        withheld: each such contact whole, each of its parts that holds a number or two words
+        or more ("12 rue des Lilas", "75011 Paris", "rue des Lilas", in any contact), and a
+        street without its number ("rue des Lilas"); however they are spaced, capitalised or
+        apostrophised in the text. A single word ("Paris", "France") is still sent."""
+        labels = [label.strip() for label in labels if label.strip()]
+        if not any(c.isdigit() for label in labels for c in label):
             return
-        self.register(label, "ADDRESS")
-        self._detectors.append((_address_pattern(label), "ADDRESS"))
-        for part in parts:
-            if not any(c.isdigit() for c in part):
+
+        def withhold(piece: str) -> None:
+            if len(piece) >= 5:
+                self.register(piece, "ADDRESS")
+                self._detectors.append((_address_pattern(piece), "ADDRESS"))
+
+        for label in labels:
+            parts = _address_parts(label)
+            kept = [p for p in parts if any(c.isdigit() for c in p) or len(p.split()) >= 2]
+            if not kept:
                 continue
-            pieces = [part]
-            street = _HOUSE_NUMBER.sub("", part).strip()
-            if street != part and len(street.split()) >= 2 and not any(c.isdigit() for c in street):
-                pieces.append(street)
-            for piece in pieces:
-                if len(piece) >= 5:
-                    self.register(piece, "ADDRESS")
-                    self._detectors.append((_address_pattern(piece), "ADDRESS"))
+            withhold(label)
+            for part in kept:
+                withhold(part)
+                street = _HOUSE_NUMBER.sub("", part).strip()
+                if street != part and len(street.split()) >= 2 and not any(c.isdigit() for c in street):
+                    withhold(street)
 
     @classmethod
     def for_content(cls, content: Dict[str, Any], taken: Sequence[str] = ()) -> "_Withholder":
         w = cls(taken)
+        places: List[str] = []  # the location, and "Other" contacts that are not links
         for contact in content.get("header", {}).get("contacts", []):
             kind = contact.get("type")
             label = str(contact.get("label") or "")
@@ -280,8 +315,8 @@ class _Withholder:
                     if sum(c.isdigit() for c in value) >= 6:
                         w.register(value, "PHONE")
                         w._detectors.extend((p, "PHONE") for p in _phone_patterns(value))
-            elif kind == "city":
-                w._add_address(label)
+            elif kind == "city" or (kind == "other" and not url.strip() and not _link_like(label)):
+                places.append(label)
             else:
                 for value in (url, _SCHEME_RE.sub("", url), label):
                     if any(mark in value for mark in "./@"):
@@ -290,6 +325,7 @@ class _Withholder:
                     bare = _SCHEME_RE.sub("", value.strip()).rstrip("/")
                     if len(bare) >= 5 and any(mark in bare for mark in "./"):
                         w._detectors.append((_link_pattern(bare), "LINK"))
+        w._add_addresses(places)
         for text in _strings(content):
             w.scan(text)
         return w
@@ -342,7 +378,7 @@ def restore_contacts(
     """
     altered: List[Dict[str, str]] = []
     order = sorted(mapping, key=len, reverse=True)
-    own = set(literals) - set(mapping)
+    own = {l.upper() for l in literals} - {p.upper() for p in mapping}  # in any case
 
     def known(match: "re.Match[str]") -> Optional[str]:
         kind = _PLACEHOLDER_KINDS.get(match.group(1).upper())
@@ -365,7 +401,7 @@ def restore_contacts(
                     item = item.replace(placeholder, mapping[placeholder])
 
             def fix(match: "re.Match[str]") -> str:
-                if match.group(0) in own:
+                if match.group(0).upper() in own:
                     return match.group(0)
                 placeholder = known(match)
                 if placeholder is not None:

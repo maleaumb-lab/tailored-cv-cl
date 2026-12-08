@@ -155,6 +155,90 @@ def test_a_street_address_is_withheld_whole_and_in_parts():
     assert next(e for e in restored["sections"][0]["entries"] if e["id"] == entry0["id"])["text"] == entry0["text"]
 
 
+def _leaves(payload):
+    """Everything that would leave, as one lowercased text with ’ read as '."""
+    return json.dumps(payload, ensure_ascii=False).lower().replace("’", "'")
+
+
+def _round_trip(base, payload, mapping):
+    """The tailored résumé an AI that changes nothing gives back: it must equal the base."""
+    result = tailoring.apply_answer(base, answer_from(payload), mapping, tailoring.sent_literals(payload, mapping))
+    assert result["placeholders"] == []
+    for section, original in zip(result["content"]["sections"], base["sections"]):
+        for got, want in zip(section["entries"], original["entries"]):
+            assert got["text"] == want["text"]
+            assert [b["text"] for b in got["bullets"]] == [b["text"] for b in want["bullets"]]
+
+
+def _set_contacts(base, *contacts):
+    kept = [c for c in base["header"]["contacts"] if c["type"] not in ("city", "other")]
+    base["header"]["contacts"] = kept + [
+        {"id": "a%d" % i, "type": kind, "label": label, "url": ""} for i, (kind, label) in enumerate(contacts)
+    ]
+
+
+@pytest.mark.parametrize("label, street, number", [
+    ("12, rue de l'Eglise, 75011 Paris", "rue de l'eglise", "75011"),
+    ("12 bis, avenue Jean Jaurès, 69007 Lyon", "avenue jean jaurès", "69007"),
+])
+def test_an_address_whose_number_stands_apart_is_withheld_however_it_is_written(label, street, number):
+    base = sample()
+    _set_contacts(base, ("city", label))
+    shout = street.upper().replace("'", "’")  # other case, typographic apostrophe
+    base["sections"][0]["entries"][0]["text"] += " Office near %s." % shout
+    bullet = base["sections"][1]["entries"][0]["bullets"][0]
+    bullet["text"] += " Seen at " + label.replace(" ", " ", 2) + "."
+    payload, mapping = sent(base, notes_texts=["Our office was near %s." % street.title()])
+    leaves = _leaves(payload)
+    assert street not in leaves and street.replace(" ", " ") not in leaves
+    assert number not in leaves
+    _round_trip(base, payload, mapping)
+
+
+def test_a_street_and_a_postcode_in_two_contacts_are_both_withheld():
+    for second in ("city", "other"):
+        base = sample()
+        _set_contacts(base, ("city", "75011 Paris"), (second, "Rue des Lilas"))
+        base["sections"][1]["entries"][0]["bullets"][0]["text"] += " Our office near rue des Lilas."
+        payload, mapping = sent(base)
+        assert "rue des lilas" not in _leaves(payload), second
+        _round_trip(base, payload, mapping)
+
+
+def test_an_address_typed_in_an_other_contact_is_withheld():
+    base = sample()
+    _set_contacts(base, ("city", "Marseille"), ("other", "8 impasse des Tilleuls, 13008 Marseille"))
+    base["sections"][0]["entries"][0]["text"] += " Living at 8 Impasse des Tilleuls."
+    base["sections"][1]["entries"][0]["bullets"][0]["text"] += " Near IMPASSE DES TILLEULS, 13008 Marseille."
+    payload, mapping = sent(base, inputs={"emphasis": "", "angle": "", "notes": "8 impasse des tilleuls"})
+    leaves = _leaves(payload)
+    assert "tilleuls" not in leaves and "13008" not in leaves
+    assert "lyon" in leaves  # a place word alone (an entry's place) is still sent
+    _round_trip(base, payload, mapping)
+
+
+def test_a_phone_written_with_no_break_spaces_is_withheld():
+    base = sample()
+    base["sections"][1]["entries"][0]["bullets"][0]["text"] += " Call 06 12 34 56 78."
+    base["sections"][0]["entries"][0]["text"] += " Or +41 79 123 45 67."
+    payload, mapping = sent(base, notes_texts=["Mobile: 07 11 22 33 44 and 06 98 76 54 32"])
+    digits = re.sub(r"\D", "", json.dumps(payload))
+    for number in ("0612345678", "41791234567", "0711223344", "0698765432"):
+        assert number not in digits, number
+    _round_trip(base, payload, mapping)
+
+
+def test_the_users_own_bracketed_word_stays_whatever_case_the_ai_uses():
+    base = sample()
+    base["sections"][0]["entries"][0]["text"] += " Portfolio: see [link] below."
+    payload, mapping = sent(base)
+    answer = answer_from(payload)
+    answer["resume"]["sections"][0]["entries"][0]["text"] = answer["resume"]["sections"][0]["entries"][0]["text"].replace("[link]", "[Link]")
+    result = tailoring.apply_answer(base, answer, mapping, tailoring.sent_literals(payload, mapping))
+    assert "[Link]" in result["content"]["sections"][0]["entries"][0]["text"]
+    assert result["placeholders"] == []
+
+
 def test_a_city_without_a_number_is_still_sent():
     payload, mapping = sent(sample())
     assert "Lyon, France" in payload["resume"]

@@ -157,13 +157,19 @@ export function createDocumentEditor(kind) {
     const snapshot = s.state.snapshot();
     s.saving = (async () => {
       let undoCreate = null; // a document made for this save, taken back if the save fails
+      let leftBehind = null; // its title, when taking it back failed too
       try {
         if (s.missing) {
           // Deleted elsewhere while it had unsaved changes: saved as a new document.
           const created = await call('document_create', kind.kind, s.doc.title, snapshot.content.language === 'fr' ? 'fr' : 'en');
           const before = { doc: s.doc, list: s.list, notices: s.notices };
           undoCreate = async () => {
-            await call('document_delete', created.id).catch(() => {});
+            try {
+              await call('document_delete', created.id);
+            } catch (deleteError) {
+              console.error(deleteError);
+              leftBehind = created.title || s.doc.title;
+            }
             Object.assign(s, before, { missing: true });
             setRouteParams({ documentId: before.doc.id });
           };
@@ -192,6 +198,9 @@ export function createDocumentEditor(kind) {
         s.error = exc;
         s.notices = s.notices.filter((n) => n.kind !== 'save-error');
         s.notices.push({ id: ++noticeSeq, kind: 'save-error', tone: 'error', text: t('editor.save.failed', { reason: errorText(exc) }), detail: exc.code === 'invalid_content' ? exc.message : '' });
+        if (leftBehind !== null) {
+          s.notices.push({ id: ++noticeSeq, kind: 'save-error', tone: 'error', text: t(k('editor.save.left_behind'), { title: leftBehind }) });
+        }
         return false;
       } finally {
         s.saving = null;
@@ -837,8 +846,19 @@ export function createDocumentEditor(kind) {
     const toolWatcher = new MutationObserver(() => fitTools());
     toolWatcher.observe(tools, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
     window.addEventListener('resize', fitTools);
+    // The row's own width changes without the window's too (the panel shown or hidden). Only a
+    // change of width re-runs it: fitTools changes the row's content, never its width, so it
+    // cannot set itself off again. Old WebKit has no ResizeObserver: the window's resize serves.
+    let rowWidth = -1;
+    const rowWatcher = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+      if (tools.clientWidth === rowWidth) return;
+      rowWidth = tools.clientWidth;
+      fitTools();
+    }) : null;
+    if (rowWatcher) rowWatcher.observe(tools);
     cleanup.push(() => {
       toolWatcher.disconnect();
+      if (rowWatcher) rowWatcher.disconnect();
       window.removeEventListener('resize', fitTools);
     });
 
