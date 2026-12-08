@@ -287,7 +287,8 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
   # Run against the new code before anything is swapped in. webview.platforms.cocoa
   # is imported too because plain "import webview" does not load pyobjc yet.
   if ! CHECK_OUT=$(cd "$TMP" && PYTHONPATH="$SRC/src" "$VPY" -c \
-      'import webview, docx, pypdf, tailored; import webview.platforms.cocoa' 2>&1); then
+      'import webview, docx, pypdf, tailored.app; import webview.platforms.cocoa' 2>&1) ||
+     ! CHECK_OUT=$("$VPY" "$SRC/bootstrap/launch.py" --check-ui "$SRC/src" 2>&1); then
     printf '%s\n' "$CHECK_OUT" >>"$LOG"
     printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
     cat >&2 <<EOF

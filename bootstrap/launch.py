@@ -40,6 +40,7 @@ MAX_JSON_BYTES = 1024 * 1024
 MAX_DOWNLOAD_BYTES = 100 * 1024 * 1024
 MAX_UNPACKED_BYTES = 300 * 1024 * 1024
 PIP_TIMEOUT = 30 * 60
+STARTUP_TIMEOUT = 10.0
 LOG_LIMIT_BYTES = 100 * 1024
 
 
@@ -445,12 +446,32 @@ def build_launch(
     return python, [python, "-m", "tailored"], env
 
 
+def ui_syntax_ok(src: Path) -> bool:
+    """Check Big Sur's lookbehind restriction, using Acorn too when installed."""
+    files = sorted((src / "tailored" / "ui" / "js").rglob("*.js"))
+    try:
+        if any(re.search(rb"\(\?<[=!]", path.read_bytes()) for path in files):
+            return False
+        acorn = shutil.which("acorn")
+        if acorn and files:
+            return subprocess.run(
+                [acorn, "--ecma2020", "--module", "--silent", *map(str, files)],
+                timeout=15, check=False,
+            ).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
+
+
 def import_ok(runtime: Path, src: Optional[Path] = None) -> bool:
-    """True when ``python -c "import tailored"`` works against ``src`` (default: installed code)."""
+    """Load the entry module and check the staged or installed UI."""
+    src = src if src is not None else runtime / "current" / "src"
+    if not ui_syntax_ok(src):
+        return False
     python, _, env = build_launch(runtime, os.environ, src)
     try:
         done = subprocess.run(
-            [python, "-c", "import tailored"],
+            [python, "-c", "import tailored.app"],
             env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -631,6 +652,36 @@ def _update_locked(runtime: Path, repo: str) -> bool:
     return True
 
 
+def launch_after_update(runtime: Path) -> Optional[int]:
+    """Return the child's exit code, or None to start the restored release."""
+    current, previous = runtime / "current", runtime / "previous"
+    with update_lock(runtime) as have_lock:
+        program, argv, env = build_launch(runtime, os.environ)
+        child = subprocess.Popen(argv, executable=program, env=env)
+        try:
+            status = child.wait(timeout=STARTUP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            status = None
+        if status and have_lock and previous.is_dir():
+            tag_file = current / ".release-tag"
+            tag = tag_file.read_text(encoding="utf-8").strip()
+            log(runtime, "%s exited during startup (status %d); restoring previous release" % (tag, status))
+            if needs_pip(previous, current) and not run_pip(runtime, previous / "requirements.txt"):
+                raise BrokenInstall("could not restore the previous release's libraries")
+            # Move the previous release out of the way before apply_update rotates current.
+            rollback = runtime / "rollback"
+            previous.rename(rollback)
+            try:
+                apply_update(runtime, rollback)
+            except (UpdateError, OSError):
+                if rollback.exists() and not previous.exists():
+                    rollback.rename(previous)
+                raise
+            record_bad_release(runtime, tag)
+            return None
+    return child.wait() if status is None else status
+
+
 def check() -> None:
     """Self-test used before this file replaces the installed launcher (``--check``)."""
     runtime = runtime_dir()
@@ -639,6 +690,8 @@ def check() -> None:
 
 def main(argv: Optional[List[str]] = None) -> None:
     args = sys.argv[1:] if argv is None else argv
+    if len(args) == 2 and args[0] == "--check-ui":
+        sys.exit(0 if ui_syntax_ok(Path(args[1])) else 1)
     if "--check" in args:
         check()
         sys.exit(0)
@@ -658,7 +711,10 @@ def main(argv: Optional[List[str]] = None) -> None:
 
     if os.environ.get("TAILORED_NO_UPDATE") != "1":
         try:
-            update_if_newer(runtime)
+            if update_if_newer(runtime):
+                status = launch_after_update(runtime)
+                if status is not None:
+                    sys.exit(status if status >= 0 else 128 - status)
         except BrokenInstall as exc:
             log(runtime, str(exc))
             show_error(

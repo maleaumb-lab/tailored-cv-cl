@@ -41,6 +41,7 @@ def make_release_tree(root: Path, version: str, requirements: str = "pypdf\n", b
         (pkg / "__init__.py").write_text("def broken(:\n")
     else:
         (pkg / "__init__.py").write_text('__version__ = "%s"\n' % version)
+    (pkg / "app.py").write_text("# Importing the application never starts a window.\n")
     (root / "requirements.txt").write_text(requirements)
     (root / "bootstrap").mkdir()
     (root / "bootstrap" / "launch.py").write_text("# launcher copy\n")
@@ -844,3 +845,54 @@ def test_old_launcher_is_kept_as_previous_after_self_replace(launch, tmp_path, m
     assert launch.update_if_newer(runtime, "o/r") is True
     assert (runtime / "launch.py").read_text() == "# new launcher\n"
     assert (runtime / "launch.py.previous").read_text() == "# old launcher\n"
+
+
+def test_import_check_rejects_broken_application_module(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    (runtime / "current/src/tailored/app.py").write_text("raise RuntimeError('cannot import app')\n")
+    assert not launch.import_ok(runtime)
+
+
+def test_import_check_rejects_lookbehind_in_staged_ui(launch, tmp_path):
+    runtime = make_runtime(tmp_path)
+    ui = runtime / "current/src/tailored/ui/js"
+    ui.mkdir(parents=True)
+    (ui / "bad.js").write_text("const bad = /(?<=test) /;\n")
+    assert not launch.import_ok(runtime)
+
+
+@pytest.mark.parametrize("exit_code, rollback", [(1, True), (0, False)])
+def test_fresh_update_startup_exit(launch, tmp_path, monkeypatch, exit_code, rollback):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    tree = tmp_path / "tree-v0.2.0"
+    (tree / "src/tailored/__main__.py").write_text(f"raise SystemExit({exit_code})\n")
+    make_tarball(tmp_path / "rel-v0.2.0.tgz", tree)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    seen = []
+    monkeypatch.setattr(launch.os, "execve", lambda *args: seen.append(launch.installed_version(runtime / "current")))
+    if rollback:
+        launch.main([])
+        assert seen == [(0, 1, 0)]
+        assert launch._bad_release(runtime) == (0, 2, 0)
+    else:
+        with pytest.raises(SystemExit) as exc:
+            launch.main([])
+        assert exc.value.code == 0
+        assert seen == []
+        assert launch.installed_version(runtime / "current") == (0, 2, 0)
+
+
+def test_failure_after_startup_window_keeps_updated_release(launch, tmp_path, monkeypatch):
+    runtime = make_runtime(tmp_path)
+    publish(tmp_path, monkeypatch, "v0.2.0", "0.2.0")
+    tree = tmp_path / "tree-v0.2.0"
+    (tree / "src/tailored/__main__.py").write_text("import time\ntime.sleep(0.1)\nraise SystemExit(2)\n")
+    make_tarball(tmp_path / "rel-v0.2.0.tgz", tree)
+    monkeypatch.setenv("TAILORED_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(launch, "STARTUP_TIMEOUT", 0.01)
+    with pytest.raises(SystemExit) as exc:
+        launch.main([])
+    assert exc.value.code == 2
+    assert launch.installed_version(runtime / "current") == (0, 2, 0)
+    assert not launch._bad_release(runtime)
