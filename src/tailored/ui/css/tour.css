@@ -1,0 +1,88 @@
+/* The welcome tour (js/tour/tour.js) and the sidebar's Help menu (js/tour/help_menu.js).
+   Tokens from app.css. The outlined part gets a thin copper line (the screen's one highlighted
+   item); everything else is dimmed by the outline's own shadow, so the part stays bright. */
+
+.tour-layer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 30; /* over menus (20) and dialogs (10); under the opening screen (100) */
+}
+.tour-layer.is-centred {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--backdrop);
+  animation: fade-in var(--t) var(--ease);
+}
+
+.tour-spot {
+  position: absolute;
+  border-radius: 10px;
+  box-shadow: 0 0 0 2px var(--copper), 0 0 0 9999px var(--backdrop);
+  pointer-events: none;
+  transition: top var(--t) var(--ease), left var(--t) var(--ease), width var(--t) var(--ease),
+    height var(--t) var(--ease);
+}
+
+.tour-card {
+  position: absolute;
+  width: 340px;
+  max-width: calc(100vw - 24px);
+  padding: 16px 20px 18px;
+  color: var(--ink);
+  background: var(--surface);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-pop);
+  animation: rise-in var(--t) var(--ease);
+  transition: top var(--t) var(--ease), left var(--t) var(--ease);
+}
+.tour-layer.is-centred .tour-card {
+  position: relative;
+  width: 400px;
+}
+
+.tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.tour-counter {
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.tour-skip { height: 28px; padding: 0 12px; }
+
+.tour-title {
+  margin: 10px 0 0;
+  font-family: var(--serif);
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--title);
+}
+.tour-text {
+  margin: 6px 0 0;
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.tour-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tour-layer, .tour-card, .tour-spot { animation: none !important; transition: none !important; }
+}
+
+/* The sidebar's Help menu opens to the right of its button. */
+.help-menu { min-width: 180px; }

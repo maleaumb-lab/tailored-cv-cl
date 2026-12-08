@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.parse import urlencode
 
 from . import __version__, clipboard, db, doc_export, documents, paths, pdf_export, profiles
-from . import settings, source_files, tasks
+from . import settings, source_files, tasks, tour
 from . import content as content_model
 from . import letter_content  # Cover Letter Editor
 from . import selfcheck as diagnostics
@@ -403,6 +403,7 @@ class Api:
                 "language": language,
                 "theme": theme,
                 "splash": settings.get(self._conn, "splash", True) is not False,
+                "tour_due": tour.is_due(self._conn),  # the welcome tour, once per app version
                 "profiles": profiles.list_all(self._conn),
                 "active_profile": None,
                 "ai": ai,
@@ -600,6 +601,14 @@ class Api:
         if not chosen:
             raise ApiError("cancelled", "No file was chosen")
         return Path(chosen[0] if isinstance(chosen, (list, tuple)) else chosen)
+
+    # ---------- welcome tour ----------
+
+    @_endpoint()
+    def tour_mark_seen(self) -> Dict[str, Any]:
+        """The welcome tour was skipped or finished: it does not start by itself again in this version."""
+        tour.mark_seen(self._conn)
+        return {"tour_due": False}
 
     # ---------- settings ----------
 

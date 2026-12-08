@@ -16,6 +16,9 @@ import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a rés
 import { renderAnalytics } from './analytics/analytics.js'; // Analytics
 import { confirmLeaveImport, leaveImport, renderImport } from './import/import_view.js'; // Import a file
 import { leaveSpotter, renderSpotter } from './spotter/spotter.js'; // Job Spotter
+import { autoStartTour, startTour, tourIsOpen, whenAppReady } from './tour/tour.js'; // Welcome tour
+import { replayTour } from './tour/tour_logic.js'; // Welcome tour
+import { wireHelpMenu } from './tour/help_menu.js'; // Welcome tour
 
 const t = i18n.t;
 
@@ -29,6 +32,7 @@ const state = {
   active: null,
   ai: { mode: 'none', claude: {}, can_connect: false },
   interrupted: [],
+  tourDue: false, // the welcome tour has not been skipped or finished in this app version
 };
 
 const $ = (id) => document.getElementById(id);
@@ -92,7 +96,7 @@ function renderView(view, params) {
   // Tailor a résumé to a job ad (from Home's card, Home's "Continue" or the editor's toolbar)
   if (view === 'tailor') return renderTailor({ state, params: params || {}, go, setAi });
   if (view === 'settings') {
-    return renderSettings({ state, setLanguage, setTheme, setSplash, setAi });
+    return renderSettings({ state, setLanguage, setTheme, setSplash, setAi, showTour });
   }
   // Your Data keeps the route key "history" (the sidebar item it replaced).
   if (view === 'history') {
@@ -144,6 +148,30 @@ function setAi(ai) {
   state.ai = ai;
 }
 
+// ---------- welcome tour ----------
+
+// From Help > Welcome tour and Settings: the tour runs over Home, where its steps point.
+// A pending import asks first, as when another profile is opened; an open document stays as it
+// is in its editor (as with the sidebar's Home).
+function showTour() {
+  return replayTour({
+    isOpen: tourIsOpen,
+    currentView: () => router.current(),
+    confirmLeave: confirmLeaveImport,
+    goHome: () => router.go('home', {}, { focus: false }),
+    open: openTour,
+  });
+}
+
+function openTour() {
+  startTour({
+    appRoot: $('app'),
+    onEnd(outcome) {
+      if (outcome !== 'interrupted') state.tourDue = false;
+    },
+  });
+}
+
 // ---------- sidebar ----------
 
 function renderChrome() {
@@ -177,6 +205,8 @@ function showPicker() {
       state.profiles = [opened.profile].concat(state.profiles.filter((p) => p.id !== opened.profile.id));
       renderChrome();
       router.go('home');
+      // Once per app version: after the first profile is opened, when the app is ready.
+      autoStartTour({ due: state.tourDue, start: () => whenAppReady().then(openTour) });
     },
     onProfilesChanged(list) {
       state.profiles = list;
@@ -224,6 +254,7 @@ async function start() {
   state.active = data.active_profile || null;
   state.ai = data.ai || state.ai;
   state.interrupted = data.interrupted || [];
+  state.tourDue = data.tour_due === true;
   applyTheme(data.theme);
 
   fillIcons();
@@ -234,6 +265,7 @@ async function start() {
   $('profile-chip').addEventListener('click', async () => {
     if ((await confirmLeaveEditor()) && (await confirmLeaveImport())) showPicker();
   });
+  wireHelpMenu($('help-button'), showTour);
   router.go('home', {}, { focus: false });
 
   $('boot-note').textContent = '';

@@ -47,6 +47,8 @@ const ICONS = {
   spotter: ['M4.5 5.5h9', 'M4.5 10h5', 'M4.5 14.5h4', 'M15 9a4 4 0 1 1 0 8 4 4 0 0 1 0-8z', 'm18 16 2.5 2.5'],
   // keyword labels
   tag: ['M3.5 4.5v6.6l9 9 7.6-7.6-9-9H4.5a1 1 0 0 0-1 1z', 'M8 8.5h.01'],
+  // Help (the welcome tour): a question mark in a circle
+  help: ['M20.5 12a8.5 8.5 0 1 1-17 0 8.5 8.5 0 0 1 17 0z', 'M9.7 9.5a2.4 2.4 0 1 1 3.4 2.2c-.7.3-1.1.9-1.1 1.6v.4', 'M12 16.8h.01'],
 };
 
 export function icon(name) {
