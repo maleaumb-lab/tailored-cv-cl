@@ -316,6 +316,10 @@ test('a line moves to another part, and the move can be undone', async () => {
   await until(() => view.querySelector('.import-move'), 'the Move to… buttons');
   const button = view.querySelectorAll('.import-move')[1];
   assertEqual(button.getAttribute('aria-label'), t('import.move.button_line', { n: 2 }));
+  const line = button.parentElement.querySelector('.import-line');
+  assert(line.getBoundingClientRect().right <= button.getBoundingClientRect().left,
+    'the move button sits beside its line');
+  assert(button.getBoundingClientRect().height <= 28, 'the move button stays compact');
   button.click();
   const dialog = await until(() => document.querySelector('.ed-dialog'), 'the move dialog');
   const select = dialog.querySelector('select');
