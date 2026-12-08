@@ -596,7 +596,7 @@
   "ai.sent.emphasis": "What to emphasise",
   "ai.sent.angle": "Your angle",
   "ai.sent.user_notes": "Your notes for this application",
-  "ai.sent.contacts_withheld": "Not sent: your email, phone and links, and your street address and postcode, wherever they are repeated in your résumé, your notes or the fields you fill in (and any other email address or phone number written there). They stay on this Mac and are put back in the result. Sent: city and country names, and the job ad as you pasted it. Known limit: an address written differently from your contact line (an abbreviation such as “r. des Lilas”, the street name alone, a district) is not recognised and is sent as written.",
+  "ai.sent.contacts_withheld": "Your email, phone, links, street address and postcode are replaced where recognised. Other email addresses and phone numbers in the text are also replaced. The original contact details stay on this Mac and can be restored in the result. City and country names are sent. An address written differently from your contact line may be sent as written.",
   "data.log.job_ad_added": "Added a job ad: {name}",
   "data.log.job_ad_unnamed": "untitled ad",
   "data.log.resume_tailored": "Tailored a résumé to a job ad: “{title}”",
@@ -1510,5 +1510,5 @@
   "import.warn.equations": "{count} equation(s) were read as plain text. Check them in the document.",
   "task.kind_spotter_rescore": "Job Spotter: scoring your offers again",
   "task.kind_import": "Making a file editable",
-  "spotter.ai.sent_targets_withheld": "Not sent: any email address or phone number written in your targets (replaced by a placeholder). No résumé is chosen, so only those are recognised: links and addresses in your targets are sent as written."
+  "spotter.ai.sent_targets_withheld": "Email addresses and phone numbers in your targets and offers are replaced with placeholders. Links and street addresses are sent as written when no résumé is chosen."
 }

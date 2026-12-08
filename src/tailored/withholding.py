@@ -371,7 +371,7 @@ def withhold_contacts(content: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str
 
 
 def withhold_texts(
-    content: Optional[Dict[str, Any]], extra_texts: Sequence[str]
+    content: Optional[Dict[str, Any]], extra_texts: Sequence[str], *, mapping: Optional[Dict[str, str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], List[str]]:
     """``withhold_contacts`` for a résumé and some other texts of the person (targets, group
     names) at once, with the same placeholders: (a copy of ``content`` with its contact details
@@ -383,7 +383,10 @@ def withhold_texts(
     base = resume if resume is not None and isinstance(resume.get("header", {}), dict) else {}
     w = _Withholder.for_content(base, placeholder_literals(list(_strings(resume or {})) + texts))
     withheld = w.apply_deep(copy.deepcopy(resume)) if resume is not None else None
-    return withheld, [w.apply(t) for t in texts]
+    redacted = [w.apply(t) for t in texts]
+    if mapping is not None:
+        mapping.update(w.mapping)
+    return withheld, redacted
 
 
 def _path(parent: str, key: Any) -> str:

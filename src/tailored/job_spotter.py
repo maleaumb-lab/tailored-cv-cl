@@ -25,6 +25,7 @@ from . import spotter_text as text_rules
 from .applications import ApplicationError
 from .documents import DocumentError
 from .job_ads import JobAdError
+from .withholding import restore_contacts
 
 STAGES = ("new", "shortlisted", "applied", "interview", "offer", "rejected", "archived")
 BEFORE_APPLIED = ("new", "shortlisted")
@@ -715,7 +716,10 @@ def sync_applied(conn: sqlite3.Connection, profile_id: str) -> int:
 # ---------- the AI score ----------
 
 
-def ai_payload(conn: sqlite3.Connection, profile_id: str, offer_ids: Any, user_language: str) -> Dict[str, Any]:
+def ai_payload(
+    conn: sqlite3.Connection, profile_id: str, offer_ids: Any, user_language: str,
+    *, mapping: Optional[Dict[str, str]] = None,
+) -> Dict[str, Any]:
     ids = _ids(offer_ids)
     if len(ids) > scoring.MAX_AI_OFFERS:
         raise SpotterError("too_many", "At most %d offers can be rated by the AI at a time" % scoring.MAX_AI_OFFERS)
@@ -724,10 +728,13 @@ def ai_payload(conn: sqlite3.Connection, profile_id: str, offer_ids: Any, user_l
     if content is None and not scoring.has_targets(current["targets"]):
         raise SpotterError("no_targets", "Choose a résumé or set your targets first")
     offers = [get(conn, profile_id, i) for i in ids]
-    return scoring.build_ai_payload(content, current["targets"], offers, user_language)
+    return scoring.build_ai_payload(content, current["targets"], offers, user_language, mapping=mapping)
 
 
-def store_ai(conn: sqlite3.Connection, profile_id: str, value: Any, sent: Sequence[str]) -> Dict[str, Any]:
+def store_ai(
+    conn: sqlite3.Connection, profile_id: str, value: Any, sent: Sequence[str],
+    *, contacts: Optional[Dict[str, str]] = None, literals: Sequence[str] = (),
+) -> Dict[str, Any]:
     """Keep the AI's scores beside the quick scores. Only the AI fields change: nothing the
     user typed is overwritten."""
     results, problems = scoring.read_ai_answer(value, sent)
@@ -737,6 +744,8 @@ def store_ai(conn: sqlite3.Connection, profile_id: str, value: Any, sent: Sequen
     with db.LOCK:
         for offer_id, item in results.items():
             reasons = {"strengths": item["strengths"], "gaps": item["gaps"], "advice": item["advice"], "at": stamp}
+            if contacts:
+                reasons, _ = restore_contacts(reasons, contacts, literals)
             conn.execute(
                 "UPDATE job_offers SET ai_score = ?, ai_reasons = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
                 (item["score"], json.dumps(reasons, ensure_ascii=False), stamp, offer_id, profile_id),

@@ -268,7 +268,7 @@ def letter_fields(
     for key in ("company", "role"):
         value = ad.get(key)
         if isinstance(value, str) and value.strip():
-            out[key] = value.strip()
+            out[key] = w.apply(value.strip())
     if hook:
         out["hook"] = w.apply(hook)
     examples = [w.apply(text) for text in voice_texts if text.strip()]

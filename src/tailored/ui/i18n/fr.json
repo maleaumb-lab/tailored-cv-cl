@@ -596,7 +596,7 @@
   "ai.sent.emphasis": "Ce qu'il faut mettre en avant",
   "ai.sent.angle": "Votre angle",
   "ai.sent.user_notes": "Vos remarques pour cette candidature",
-  "ai.sent.contacts_withheld": "Non envoyés : votre e-mail, votre téléphone et vos liens, ainsi que votre rue et votre code postal, partout où ils sont repris dans votre CV, vos notes ou les champs que vous remplissez (de même que toute autre adresse e-mail ou numéro de téléphone écrit à ces endroits). Ils restent sur ce Mac et sont remis dans le résultat. Envoyés : les noms de ville et de pays, et l'annonce telle que vous l'avez collée. Limite connue : une adresse écrite autrement que dans vos coordonnées (une abréviation comme « r. des Lilas », le nom de la rue seul, un arrondissement) n'est pas reconnue et part telle qu'écrite.",
+  "ai.sent.contacts_withheld": "Votre e-mail, votre téléphone, vos liens, votre rue et votre code postal sont remplacés lorsqu’ils sont reconnus. Les autres adresses e-mail et numéros de téléphone dans le texte sont aussi remplacés. Les coordonnées d’origine restent sur ce Mac et peuvent être rétablies dans le résultat. Les noms de ville et de pays sont envoyés. Une adresse écrite différemment de vos coordonnées peut être envoyée telle quelle.",
   "data.log.job_ad_added": "Annonce ajoutée : {name}",
   "data.log.job_ad_unnamed": "annonce sans titre",
   "data.log.resume_tailored": "CV adapté à une annonce : « {title} »",
@@ -1510,5 +1510,5 @@
   "import.warn.equations": "{count} équation(s) ont été lues comme du texte simple. Vérifiez-les dans le document.",
   "task.kind_spotter_rescore": "Repérage d'offres : nouvelle notation de vos offres",
   "task.kind_import": "Rendre un fichier modifiable",
-  "spotter.ai.sent_targets_withheld": "Non envoyé : toute adresse e-mail ou tout numéro de téléphone écrit dans vos cibles (remplacé par un repère). Aucun CV n'est choisi, donc seuls ceux-là sont reconnus : les liens et adresses de vos cibles sont envoyés tels quels."
+  "spotter.ai.sent_targets_withheld": "Les adresses e-mail et numéros de téléphone de vos cibles et de vos offres sont remplacés par des repères. Les liens et les adresses postales sont envoyés tels quels si aucun CV n’est choisi."
 }

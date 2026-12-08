@@ -243,7 +243,7 @@ def resume_request(
     payload: Dict[str, Any] = {
         "language": base_content["language"],
         "user_language": user_language if user_language in content_model.LANGUAGES else "en",
-        "job_ad": str(ad_text).strip(),
+        "job_ad": w.apply(str(ad_text).strip()),
         "resume": json.dumps(compact(without), ensure_ascii=False, separators=(",", ":")),
     }
     block = _notes_block([w.apply(str(t)) for t in notes_texts if str(t).strip()])
@@ -980,7 +980,7 @@ def _letter_request(
     contacts = letter_tailoring.letter_contacts([base_letter["content"] if base_letter else None] + [v["content"] for v in voices])
     payload, w = resume_request(
         resume["content"], ad["text"], inputs, sources, user_language, stress,
-        more_typed=[hook] + voice_texts, extra_contacts=contacts,
+        more_typed=[hook, ad.get("company"), ad.get("role")] + voice_texts, extra_contacts=contacts,
     )
     language = _letter_language(inputs, ad, resume)
     payload.update(letter_tailoring.letter_fields(w, language, inputs.get("length", ""), ad, hook, voice_texts))

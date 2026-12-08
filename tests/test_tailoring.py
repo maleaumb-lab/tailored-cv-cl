@@ -1243,3 +1243,12 @@ def test_stale_requests_are_cleared_at_start(setup):
     assert _proposal_row(conn, fresh)["status"] == "pending"
     assert "mapping" in stored_request(conn, recent["id"])
     assert tailoring.clear_stale(conn) == 0
+
+
+def test_job_ad_contacts_are_withheld_with_the_resume_mapping():
+    contacts = ["camille.durand@example.com", "+33 6 00 00 00 00",
+                "alex.martin@example.com", "+33 6 11 22 33 44"]
+    ad = "Contact " + ", ".join(contacts)
+    payload, mapping = tailoring.build_request(sample(), ad, {}, [])
+    assert all(contact not in payload["job_ad"] for contact in contacts)
+    assert tailoring.restore_contacts(payload["job_ad"], mapping)[0] == ad

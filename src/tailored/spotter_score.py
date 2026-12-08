@@ -577,6 +577,8 @@ def build_ai_payload(
     targets: Dict[str, List[str]],
     offers: Sequence[Dict[str, Any]],
     user_language: str = "en",
+    *,
+    mapping: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """The request for ``score_offers``: the résumé with every contact detail withheld (the same
     withholder as tailoring), the targets with the same withholding (they may hold label
@@ -584,23 +586,25 @@ def build_ai_payload(
     (each text cut to MAX_AI_OFFER_TEXT)."""
     payload: Dict[str, Any] = {"user_language": user_language if user_language in LANGUAGES else "en"}
     text = _targets_text(targets)
-    # One seam: the résumé and the targets withheld together, with the same placeholders.
-    # Without a résumé only emails and phone numbers are found in the targets.
-    resume, (targets_text,) = tailoring.withhold_texts(content if isinstance(content, dict) else None, [text])
+    items = []
+    fields = []
+    for offer in list(offers)[:MAX_AI_OFFERS]:
+        place = ", ".join(p for p in (offer.get("city"), offer.get("country")) if p)
+        item = {"id": offer["id"]}
+        items.append(item)
+        for key, value in (("title", offer.get("title")), ("company", offer.get("company")), ("place", place),
+                           ("contract", offer.get("contract")), ("text", offer.get("description") or "")):
+            if value or key == "text":
+                fields.append((item, key, str(value)))
+    resume, (targets_text, *offer_texts) = tailoring.withhold_texts(
+        content, [text] + [value for _, _, value in fields], mapping=mapping,
+    )
     if resume is not None:
         payload["resume"] = json.dumps(tailoring.compact(resume), ensure_ascii=False, separators=(",", ":"))
     if text:
         payload["targets"] = targets_text
-    items = []
-    for offer in list(offers)[:MAX_AI_OFFERS]:
-        place = ", ".join(p for p in (offer.get("city"), offer.get("country")) if p)
-        item = {"id": offer["id"]}
-        for key, value in (("title", offer.get("title")), ("company", offer.get("company")), ("place", place),
-                           ("contract", offer.get("contract"))):
-            if value:
-                item[key] = value
-        item["text"] = str(offer.get("description") or "")[:MAX_AI_OFFER_TEXT]
-        items.append(item)
+    for (item, key, _), value in zip(fields, offer_texts):
+        item[key] = value[:MAX_AI_OFFER_TEXT] if key == "text" else value
     payload["offers"] = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
     return payload
 

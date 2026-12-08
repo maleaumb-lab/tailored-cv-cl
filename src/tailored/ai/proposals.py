@@ -70,12 +70,15 @@ def clear_stale(conn: sqlite3.Connection, days: int = STALE_DAYS) -> int:
 
 def _row(row: sqlite3.Row) -> Dict[str, object]:
     parsed = row["parsed_json"]
+    request = json.loads(row["request_json"])
+    local = request.pop("_local_contacts", {})
     return {
         "id": row["id"],
         "profile_id": row["profile_id"],
         "task": row["task"],
         "provider": row["provider"],
-        "request": json.loads(row["request_json"]),
+        "request": request,
+        "contacts": local,
         "raw_answer": row["raw_answer"],
         "parsed": json.loads(parsed) if parsed is not None else None,
         "status": row["status"],
@@ -90,8 +93,11 @@ def create(
     task: str,
     provider: str,
     request: dict,
+    *, contacts: Optional[Dict[str, str]] = None,
 ) -> str:
     proposal_id = uuid.uuid4().hex
+    if contacts:
+        request = dict(request, _local_contacts=contacts)
     with db.LOCK:
         conn.execute(
             "INSERT INTO proposals (id, profile_id, task, provider, request_json, "

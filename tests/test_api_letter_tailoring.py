@@ -246,3 +246,13 @@ def test_two_completions_of_a_valid_both_make_one_of_each(api, monkeypatch):
     assert len(ok(api.documents_list("resume"))) == 2 and len(ok(api.documents_list("letter"))) == 1
     assert len(_activity(api, "resume_tailored")) == 1 and len(_activity(api, "letter_tailored")) == 1
     assert api._conn.execute("SELECT COUNT(*) FROM applications").fetchone()[0] == 1
+
+
+def test_letter_request_withholds_job_ad_contacts(api):
+    _, base = open_new(api)
+    contact = "alex.martin@example.com"
+    ad = ok(api.job_ad_add_text(AD + "\nContact " + contact))
+    record = ok(api.tailoring_start(ad["id"], base["id"], {"choice": "letter"}))
+    prepared = ok(api.tailoring_prepare(record["id"]))
+    assert contact not in prepared["prompt"]
+    assert "[EMAIL" in payload_of(api, prepared)["job_ad"]

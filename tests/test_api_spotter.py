@@ -259,3 +259,19 @@ def test_the_other_profile_cannot_reach_offers(api):
     for name, args in (("spotter_get", (offer["id"],)), ("spotter_tailor", (offer["id"],)),
                        ("spotter_mark_applied", (offer["id"],))):
         assert err(getattr(api, name)(*args))["code"] == "not_found", name
+
+
+def test_ai_offer_footer_is_withheld_and_answer_is_restored(api):
+    open_new(api)
+    email, phone = "alex.martin@example.com", "+33 6 11 22 33 44"
+    description = EN_OFFER + "\nSent to " + email + "; call " + phone + "."
+    ident = ok(api.spotter_add_text(description))["added"][0]["id"]
+    task = ok(api.spotter_set_targets({"titles": ["analyst"]}, None))
+    api._runner.wait(task["task_id"], 10)
+    prepared = ok(api.spotter_ai_prepare([ident]))
+    assert email not in prepared["prompt"] and phone not in prepared["prompt"]
+    answer = {"scores": [{"id": ident, "score": 88, "strengths": [], "gaps": [],
+                          "advice": "Contact [EMAIL] or [PHONE]."}]}
+    ok(api.ai_submit_answer(prepared["proposal_id"], json.dumps(answer)))
+    ok(api.spotter_ai_apply(prepared["proposal_id"]))
+    assert ok(api.spotter_get(ident))["ai_reasons"]["advice"] == f"Contact {email} or {phone}."

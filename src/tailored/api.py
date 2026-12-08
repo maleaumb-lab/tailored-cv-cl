@@ -2080,9 +2080,10 @@ class Api:
     def spotter_ai_prepare(self, offer_ids: Any) -> Dict[str, Any]:
         """The AI request that rates up to 10 offers at once, for the AI panel."""
         task = job_spotter.scoring.TASK
+        contacts: Dict[str, str] = {}
         with db.LOCK:
             profile_id = self._profile_id()
-            payload = job_spotter.ai_payload(self._conn, profile_id, offer_ids, self._language())
+            payload = job_spotter.ai_payload(self._conn, profile_id, offer_ids, self._language(), mapping=contacts)
         state = self._ai_cache if self._ai_cache is not None else self._refresh_ai()  # may run claude
         mode = state["mode"]
         if mode == "none":
@@ -2092,12 +2093,12 @@ class Api:
         with db.LOCK:
             if self._active_id != profile_id:
                 raise ApiError("no_profile", "The profile changed")
-            proposal_id = proposals.create(self._conn, profile_id, task, provider, payload)
+            proposal_id = proposals.create(self._conn, profile_id, task, provider, payload, contacts=contacts)
             activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": task, "provider": provider})
         sent = prompting.sent_summary(definition, payload)
         if "resume" in payload:
             sent.append({"label_key": "ai.sent.contacts_withheld", "chars": None})
-        elif "targets" in payload:  # no résumé chosen: only emails and phone numbers are found
+        else:  # no résumé chosen: only emails and phone numbers are found
             sent.append({"label_key": "spotter.ai.sent_targets_withheld", "chars": None})
         return {
             "proposal_id": proposal_id,
@@ -2120,7 +2121,11 @@ class Api:
             raise ApiError("not_pending", "There is no answer to use yet")
         sent = job_spotter.scoring.sent_ids(proposal["request"])
         try:
-            result = job_spotter.store_ai(self._conn, profile_id, proposal["parsed"], sent)
+            contacts = proposal["contacts"]
+            result = job_spotter.store_ai(
+                self._conn, profile_id, proposal["parsed"], sent,
+                contacts=contacts, literals=tailoring.sent_literals(proposal["request"], contacts),
+            )
         except SpotterError:
             proposals.decide(self._conn, str(proposal["id"]), "rejected")
             raise
