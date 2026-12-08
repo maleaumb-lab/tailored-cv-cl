@@ -667,4 +667,27 @@ for (const ui of ['fr', 'en']) {
   }
 }
 
+test('view: New letter from my résumé lists them by industry and starts on the newest', async () => {
+  await openEditor();
+  const older = await call('document_create', 'resume', 'CV agri', 'en');
+  await call('document_set_meta', older.id, { company: 'Moulins Invented', role: 'Buyer', industry: 'Agri-food' });
+  const newer = await call('document_create', 'resume', 'CV zeta', 'en');
+  await call('document_set_meta', newer.id, { company: 'Zeta Invented', role: 'Analyst', industry: 'Zoology' });
+  const newest = (await call('documents_list', 'resume'))[0];
+  view.querySelector('.ed-docs-btn').click();
+  const add = await until(() => button(document.body, i18n.t('letter.new.button')), 'New letter');
+  add.click();
+  const form = await until(() => document.querySelector('.dialog .lt-new-form'), 'the New letter form');
+  const select = form.querySelector('#lt-new-resume');
+  await until(() => select.options.length >= 3, 'the résumés listed');
+  assert(select.querySelectorAll('optgroup').length >= 2, 'grouped by industry');
+  assert(select.options[0].value !== newest.id, 'the newest is not the first option shown');
+  assertEqual(select.value, newest.id, 'the newest résumé is chosen, as before');
+  const dialog = form.closest('.dialog');
+  const cancel = Array.from(dialog.querySelectorAll('button')).find((b) => /cancel/i.test(b.textContent));
+  if (cancel) cancel.click();
+  else document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await until(() => !document.querySelector('.dialog .lt-new-form'), 'the form closed');
+});
+
 run();

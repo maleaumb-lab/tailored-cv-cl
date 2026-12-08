@@ -18,7 +18,8 @@
 // ?photo=1 (the sample résumé has a photo: an invented drawing, made on a canvas).
 // ?save=fail (saving a document fails with invalid_content), ?repaired=1 (the sample opens as repaired).
 // Every profile also opens with two invented sample cover letters (English and French, from
-// fixtures/sample_letter_*.json); ?letters=empty leaves them out.
+// fixtures/sample_letter_*.json); ?letters=empty leaves them out, ?letters=many adds about 40 more
+// filed under six industries (the Tailor screen's examples of tone).
 // ?source=cancel|slow|<error code> ("Choose a file" is cancelled, takes 4 s, or fails with that code;
 // without it, each choice adds the next invented sample file), ?sources=two (a profile starts with
 // two files in each zone).
@@ -257,9 +258,35 @@ function createMock() {
         const title = lang === 'fr' ? 'Lettre exemple (Camille Durand)' : 'Sample letter (Camille Durand)';
         addDocument(profileId, 'letter', title, lang, letter, 'classic', { category: 'generic' });
       }
+      if (params.get('letters') === 'many') await seedManyLetters(profileId);
     } catch (exc) {
       console.warn('[mock] sample letters not loaded (serve ui/ over http):', exc);
     }
+  }
+  // ?letters=many: about 40 more invented letters across six industries (and a few without
+  // one), older than the samples, to see the Tailor screen's tone directory with a long list.
+  const MANY_LETTERS = {
+    'Shipping & Logistics': [['Kestrel Freight', 'Operations Analyst'], ['Brume Cargo', 'Chargée de flux'], ['Halyard Lines', 'Chartering Assistant'], ['Northwind Ports', 'Terminal Planner'], ['Tessel Shipping', 'Fleet Coordinator'], ['Corvane Logistics', 'Supply Chain Analyst'], ['Baliseur Transports', 'Responsable d\'exploitation']],
+    'Banking & Finance': [['Calder Bank', 'Risk Associate'], ['Verlaine Capital', 'Analyste crédit'], ['Ostrander Partners', 'Junior Analyst'], ['Mistral Banque', 'Chargé d\'affaires'], ['Quayside Credit', 'Compliance Officer'], ['Ferrow Asset Management', 'Investment Associate']],
+    'Energy': [['Orbis Energy', 'Business Analyst'], ['Solenne Énergies', 'Chef de projet'], ['Thornfield Power', 'Commercial Analyst'], ['Ardent Grid', 'Market Analyst'], ['Lumière Renouvelables', 'Chargée d\'études'], ['Pellan Wind', 'Project Coordinator']],
+    'Consulting': [['Brightmoor Advisory', 'Associate Consultant'], ['Cabinet Vauclair', 'Consultant junior'], ['Halden & Rowe', 'Strategy Analyst'], ['Ostrea Conseil', 'Consultante'], ['Pike Lane Partners', 'Business Analyst'], ['Talmont Group', 'Research Associate'], ['Wexley Consulting', 'Operations Consultant']],
+    'Agri-food': [['Moulins Bréval', 'Acheteur'], ['Greenfold Foods', 'Category Analyst'], ['Laiterie du Vercors', 'Chef de produit junior'], ['Harrow Farms', 'Supply Planner'], ['Coopérative Sillon', 'Chargée export']],
+    'Software': [['Quillon Software', 'Product Analyst'], ['Nimbra Labs', 'Customer Success Manager'], ['Tessaract Data', 'Data Analyst'], ['Logiciels Aubrac', 'Chef de projet'], ['Pixel Harbor', 'Product Owner']],
+  };
+  async function seedManyLetters(profileId) {
+    const content = { en: await loadFixture('sample_letter_en'), fr: await loadFixture('sample_letter_fr') };
+    const hour = 3600000;
+    let n = 0;
+    const add = (title, meta) => {
+      n += 1;
+      const lang = /[éèàç]|Chargé|Chef|Acheteur|Consultant junior|Consultante|Analyste|Responsable/.test(`${title} ${meta.role || ''}`) ? 'fr' : 'en';
+      const doc = addDocument(profileId, 'letter', title, lang, copy(content[lang]), 'classic', meta);
+      doc.updated_at = doc.created_at = new Date(Date.now() - (n * 7 + 2) * hour).toISOString();
+    };
+    for (const industry of Object.keys(MANY_LETTERS)) {
+      for (const [company, role] of MANY_LETTERS[industry]) add(`Letter ${company}`, { category: 'specific', company, role, industry });
+    }
+    for (const title of ['Open application (spring)', 'Candidature spontanée', 'Letter for a referral']) add(title, { category: 'generic' });
   }
   // letter_content.new_letter: placeholder wording, and the sender from a résumé when given.
   async function newLetter(language, header) {

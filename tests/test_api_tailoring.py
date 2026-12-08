@@ -196,6 +196,19 @@ def test_tailor_choices_lists_resumes_topics_and_open_tailorings(api):
     assert data["open"] == []
 
 
+def test_tailor_choices_letters_carry_their_folder_fields(api):
+    # The Tailor screen files the letters by industry and shows "Company — Role".
+    open_new(api)
+    letter = ok(api.document_create("letter", "Letter for Nordvik", "en"))
+    ok(api.document_set_meta(letter["id"], {"company": "Nordvik Pumps", "role": "Export Sales Manager", "industry": "Industrial Equipment"}))
+    plain = ok(api.document_create("letter", "Open letter", "fr"))
+    listed = {d["id"]: d for d in ok(api.tailor_choices())["letters"]}
+    one = listed[letter["id"]]
+    assert (one["company"], one["role"], one["industry"], one["language"]) == ("Nordvik Pumps", "Export Sales Manager", "Industrial Equipment", "en")
+    for key in ("company", "role", "industry"):
+        assert key in listed[plain["id"]] and not listed[plain["id"]][key]
+
+
 # ---------- the flow, copy-paste mode ----------
 
 

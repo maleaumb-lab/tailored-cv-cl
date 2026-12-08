@@ -18,6 +18,7 @@ import { createDocumentEditor } from './editor_shell.js';
 import { createLetterPanel } from './letter_panel.js';
 import { createPage } from './page.js';
 import { addTailoringNotice } from '../tailor/facts_notice.js'; // Write a cover letter for a job ad
+import { groupedOptions } from '../doc_folders.js'; // many résumés: grouped by industry
 
 const editor = createDocumentEditor({
   kind: 'letter',
@@ -88,7 +89,7 @@ function newLetterForm(ctx, onCreated) {
       fromResume.closest('label').title = t('letter.new.no_resume');
       return;
     }
-    resumeSelect.replaceChildren(...resumes.map((d) => h('option', { value: d.id, text: d.title })));
+    resumeSelect.replaceChildren(...groupedOptions(resumes, resumes[0].id)); // the newest chosen, as before
     fromResume.disabled = false;
   }).catch(() => {});
 

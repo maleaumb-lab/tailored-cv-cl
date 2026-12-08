@@ -7,6 +7,7 @@ import { call } from '../bridge.js';
 import { h } from '../dom.js';
 import { errorText, t } from '../i18n.js';
 import { openModal } from '../analytics/application_form.js';
+import { groupedOptions } from '../doc_folders.js'; // many résumés: grouped by industry
 import { checkTargets, linesToList, TARGET_LISTS } from './spotter_logic.js';
 
 // settings: {targets, resume_id}; resumes: [{id, title}]; onSaved({settings, offers}).
@@ -18,7 +19,7 @@ export function openTargets({ settings, resumes, onSaved }) {
 
   const resume = h('select', { class: 'field', id: 'sp-t-resume' },
     h('option', { value: '', text: t('spotter.targets.no_resume') }),
-    (resumes || []).map((doc) => h('option', { value: doc.id, text: doc.title || t('spotter.untitled'), props: { selected: doc.id === settings.resume_id } })));
+    groupedOptions(resumes || [], settings.resume_id));
   const fill = h('button', { type: 'button', class: 'btn', text: t('spotter.targets.fill'), props: { disabled: !(resumes || []).length } });
 
   const areas = {};

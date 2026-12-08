@@ -699,4 +699,21 @@ for (const ui of ['fr', 'en']) {
   }
 }
 
+test('targets: the résumé select is grouped by industry, keeps the saved résumé, else None', async () => {
+  const { openTargets } = await import('/js/spotter/targets.js');
+  const resumes = [
+    { id: 'r2', title: 'CV energy', company: 'Orbis Invented', role: 'Analyst', industry: 'Energy', language: 'en', updated_at: '2026-12-05T10:00:00' },
+    { id: 'r1', title: 'CV bank', company: 'Calder Invented', role: 'Risk Associate', industry: 'Banking', language: 'fr', updated_at: '2026-12-01T10:00:00' },
+  ];
+  for (const [saved, expected] of [['r1', 'r1'], ['gone', '']]) {
+    openTargets({ settings: { targets: {}, resume_id: saved }, resumes, onSaved() {} });
+    const select = await until(() => document.querySelector('#sp-t-resume'), 'the targets form');
+    assertEqual(Array.from(select.querySelectorAll('optgroup')).map((g) => g.label), ['Banking', 'Energy']);
+    assertEqual(select.value, expected, saved);
+    if (expected) assertEqual(select.selectedOptions[0].textContent, `${t('docs.company_role', { company: 'Calder Invented', role: 'Risk Associate' })} · FR`);
+    Array.from(document.querySelectorAll('.dialog button')).find((b) => b.textContent === t('spotter.cancel')).click();
+    await until(() => !document.querySelector('#sp-t-resume'), 'closed');
+  }
+});
+
 run();

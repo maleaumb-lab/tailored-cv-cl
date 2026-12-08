@@ -19,13 +19,14 @@
 
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
-import { errorText, relativeTime, t } from '../i18n.js';
+import { errorText, t } from '../i18n.js';
 import { openAiPanel } from '../ai_panel.js';
 import { adInput } from './job_ad_card.js';
 import { factLine } from './facts_notice.js';
 import * as logic from './tailor_logic.js';
 import { sentBar } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 import * as render from '../doc/render.js'; // the letter measured as it prints (one page?)
+import { docFolders, docLine, docTooltip, fold, folderName, groupedOptions, langTag, matchesFolded, searchText } from '../doc_folders.js';
 
 let current = null; // {cleanup: []}
 
@@ -82,11 +83,6 @@ function stepper(step) {
   return h('ol', { class: 'tailor-steps', 'aria-label': t('tailor.steps_label') }, items);
 }
 
-function docLabel(doc) {
-  const when = doc.updated_at ? relativeTime(doc.updated_at) : '';
-  return [doc.title, t(`tailor.lang.${doc.language}`), when].filter(Boolean).join(' · ');
-}
-
 // ---------- the result (exported for the tests) ----------
 
 function list(className, items) {
@@ -102,32 +98,135 @@ function block(titleText, ...content) {
 // The voice examples to tick (``state``: {base_letter_id, voice_ids}, changed in place). The
 // base letter's box is off and unticked with a short note: its text is never sent, so it
 // cannot be an example of tone. Call ``sync`` after the base letter changes.
+//
+// Many letters: a collapsed section (one line: what is ticked, and Choose… / Change…) that opens
+// on a directory of folders by industry (doc_folders.js), each collapsed, with a filter on top.
+// Returns {element, sync}. Opens collapsed every time.
+let tonePanels = 0;
 export function voicePicker(letters, state) {
-  const boxes = [];
-  const notes = [];
+  const rows = []; // {doc, box, note, label, item, text}
+  const folderParts = []; // {head, list, ticked, li, rows, open}
+  const summary = h('span', { class: 'tailor-tone-summary' });
+  const toggleText = h('span');
+  tonePanels += 1;
+  const panelId = `tailor-tone-panel-${tonePanels}`;
+  const toggle = h('button', { type: 'button', class: 'btn btn-quiet tailor-tone-toggle', 'aria-expanded': 'false', 'aria-controls': panelId }, toggleText);
+  const filter = h('input', { type: 'search', class: 'field tailor-tone-filter', placeholder: t('tailor.tone.filter'), 'aria-label': t('tailor.tone.filter'), autocomplete: 'off', spellcheck: 'false' });
+  const empty = h('p', { class: 'tailor-hint tailor-tone-empty', role: 'status', text: t('tailor.tone.no_match'), props: { hidden: true } });
+  const byId = new Map();
+  let query = ''; // the filter, folded
+
   const sync = () => {
     state.voice_ids = logic.withBase(state.voice_ids, state.base_letter_id);
-    boxes.forEach((box, i) => {
-      const isBase = box.value === state.base_letter_id;
-      box.disabled = isBase;
-      box.checked = state.voice_ids.includes(box.value);
-      notes[i].hidden = !isBase;
-    });
+    for (const row of rows) {
+      const isBase = row.doc.id === state.base_letter_id;
+      row.box.disabled = isBase;
+      row.box.checked = state.voice_ids.includes(row.doc.id);
+      row.note.hidden = !isBase;
+      row.label.classList.toggle('is-base', isBase);
+    }
+    for (const f of folderParts) {
+      const count = f.rows.filter((row) => row.box.checked).length;
+      f.ticked.textContent = count ? t(logic.plural('tailor.tone.folder_ticked', count), { count }) : '';
+      f.ticked.hidden = !count;
+    }
+    const names = state.voice_ids.map((id) => byId.get(id)).filter(Boolean).map(docLine);
+    summary.textContent = names.length ? t('tailor.tone.ticked', { names: names.join(' · ') }) : t('tailor.tone.none');
+    summary.classList.toggle('is-empty', !names.length);
+    showToggle();
   };
-  const labels = letters.map((d) => {
-    const id = `tailor-voice-${d.id}`;
-    const box = h('input', { type: 'checkbox', id, value: d.id, props: { checked: state.voice_ids.includes(d.id) } });
-    boxes.push(box);
-    const note = h('span', { class: 'tailor-hint tailor-voice-base', text: t('tailor.letter.voice_is_base') });
-    notes.push(note);
-    box.addEventListener('change', () => {
-      state.voice_ids = logic.toggleVoice(state.voice_ids, d.id, box.checked, state.base_letter_id);
-      sync();
-    });
-    return h('label', { class: 'tailor-topic tailor-voice', for: id }, box, h('span', { class: 'tailor-topic-name', text: docLabel(d) }), note);
+
+  const panelBox = h('div', { class: 'tailor-tone-panel', id: panelId, props: { hidden: true } });
+  function showToggle() {
+    const open = !panelBox.hidden;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggleText.textContent = open ? t('tailor.tone.hide') : t(state.voice_ids.length ? 'tailor.tone.change' : 'tailor.tone.choose');
+  }
+  toggle.addEventListener('click', () => {
+    panelBox.hidden = !panelBox.hidden;
+    showToggle();
   });
+
+  const setOpen = (f, open) => {
+    f.list.hidden = !open;
+    f.head.setAttribute('aria-expanded', String(open));
+    f.li.classList.toggle('is-open', open);
+  };
+
+  const folders = docFolders(letters).map((folder, n) => {
+    const listId = `${panelId}-f${n}`;
+    const f = { rows: [], open: false, filterOpen: null };
+    const items = folder.docs.map((d) => {
+      byId.set(d.id, d);
+      const id = `tailor-voice-${d.id}`;
+      const box = h('input', { type: 'checkbox', id, value: d.id, props: { checked: state.voice_ids.includes(d.id) } });
+      const note = h('span', { class: 'tailor-voice-base', text: t('tailor.letter.voice_is_base') });
+      box.addEventListener('change', () => {
+        state.voice_ids = logic.toggleVoice(state.voice_ids, d.id, box.checked, state.base_letter_id);
+        sync();
+      });
+      const tag = langTag(d);
+      const label = h('label', { class: 'tailor-voice', for: id, title: docTooltip(d) }, box,
+        h('span', { class: 'tailor-voice-name', text: docLine(d) }),
+        tag ? h('span', { class: 'tailor-lang-tag', text: tag }) : null,
+        note);
+      const item = h('li', { class: 'tailor-folder-item' }, label);
+      const row = { doc: d, box, note, label, item, text: searchText(d) };
+      rows.push(row);
+      f.rows.push(row);
+      return item;
+    });
+    f.ticked = h('span', { class: 'tailor-folder-ticked' });
+    f.head = h('button', { type: 'button', class: 'tailor-folder-head', 'aria-expanded': 'false', 'aria-controls': listId },
+      h('span', { class: 'tailor-folder-chevron', 'aria-hidden': 'true' }, icon('chevron_right')),
+      h('span', { class: 'tailor-folder-icon', 'aria-hidden': 'true' }, icon('folder')),
+      h('span', { class: 'tailor-folder-name', text: folderName(folder) }),
+      h('span', { class: 'tailor-folder-count', text: `· ${folder.docs.length}` }),
+      f.ticked);
+    f.list = h('ul', { class: 'tailor-folder-items', id: listId, props: { hidden: true } }, items);
+    f.li = h('li', { class: 'tailor-folder' }, f.head, f.list);
+    f.head.addEventListener('click', () => {
+      const open = f.list.hidden;
+      setOpen(f, open);
+      // Without a filter: the state the folder goes back to after one. While filtering: kept
+      // for the next keystrokes of the same filter.
+      if (query) f.filterOpen = open;
+      else f.open = open;
+    });
+    folderParts.push(f);
+    return f.li;
+  });
+
+  // Filtering: only the matching letters and their folders, opened; cleared: as before.
+  // A folder opened or closed by hand while filtering stays so until the filter is cleared.
+  filter.addEventListener('input', () => {
+    query = fold(filter.value); // folded once per keystroke
+    let any = false;
+    for (const f of folderParts) {
+      let shown = 0;
+      for (const row of f.rows) {
+        const match = matchesFolded(row.text, query);
+        row.item.hidden = !match;
+        if (match) shown += 1;
+      }
+      f.li.hidden = !shown;
+      any = any || shown > 0;
+      if (!query) f.filterOpen = null;
+      setOpen(f, query ? shown > 0 && f.filterOpen !== false : f.open);
+    }
+    empty.hidden = any;
+  });
+
+  panelBox.append(
+    h('p', { class: 'tailor-hint', text: t('tailor.letter.voice_hint') }),
+    letters.length > 5 ? filter : null,
+    h('ul', { class: 'tailor-folders' }, folders),
+    empty);
+  const element = h('div', { class: 'tailor-tone' },
+    h('div', { class: 'tailor-tone-bar' }, summary, toggle),
+    panelBox);
   sync();
-  return { labels, sync };
+  return { element, sync };
 }
 
 export function letterBlock(record, { onOpenLetter, pages = 1 }) {
@@ -428,8 +527,8 @@ export function renderTailor(ctx) {
       return panel(t('tailor.angle.title'), '', notice(t('tailor.card.need_resume'), 'info'),
         h('footer', { class: 'tailor-actions' }, h('button', { type: 'button', class: 'btn btn-primary', on: { click: () => ctx.go('resume_editor') } }, h('span', { text: t('tailor.card.open_editor') }))));
     }
-    const select = h('select', { class: 'field', id: 'tailor-base' },
-      docs.map((d) => h('option', { value: d.id, text: docLabel(d), props: { selected: d.id === view.baseId } })));
+    // Many résumés (one per tailoring): grouped by industry, as the letters below.
+    const select = h('select', { class: 'field', id: 'tailor-base' }, groupedOptions(docs, view.baseId));
     const languageBox = h('div', { class: 'tailor-language' });
     function showLanguage() {
       const base = docs.find((d) => d.id === select.value);
@@ -549,22 +648,23 @@ export function renderTailor(ctx) {
     const L = view.letter;
     const baseSelect = h('select', { class: 'field', id: 'tailor-base-letter' },
       h('option', { value: '', text: t('tailor.letter.base_none'), props: { selected: !L.base_letter_id } }),
-      ...letters.map((d) => h('option', { value: d.id, text: docLabel(d), props: { selected: d.id === L.base_letter_id } })));
-    const voiceHint = h('p', { class: 'tailor-hint', text: letters.length ? t('tailor.letter.voice_hint') : t('tailor.letter.no_letters') });
-    const picker = voicePicker(letters, L);
-    const voices = picker.labels;
+      ...groupedOptions(letters, L.base_letter_id));
+    const picker = letters.length ? voicePicker(letters, L) : null;
     baseSelect.addEventListener('change', () => {
       L.base_letter_id = baseSelect.value || null;
-      picker.sync();
+      if (picker) picker.sync();
     });
     const hook = h('input', { class: 'field', type: 'text', id: 'tailor-hook', maxlength: String(logic.LETTER_LIMITS.hook + 20), placeholder: t('tailor.letter.hook_placeholder'), value: L.hook || '' });
     hook.addEventListener('input', () => {
       L.hook = hook.value;
     });
-    const lengths = h('div', { class: 'segmented', role: 'radiogroup', 'aria-label': t('tailor.letter.length') },
+    const lengths = h('div', { class: 'segmented tailor-length', role: 'radiogroup', 'aria-label': t('tailor.letter.length') },
       ...Object.keys(logic.LENGTHS).flatMap((code) => [
         h('input', { type: 'radio', name: 'tailor-length', id: `tailor-length-${code}`, value: code, props: { checked: L.length === code } }),
-        h('label', { for: `tailor-length-${code}`, text: t(`tailor.letter.length_${code}`) }),
+        // the name, and its length in small under it (one line each, in English and French)
+        h('label', { for: `tailor-length-${code}` },
+          h('span', { class: 'tailor-length-name', text: t(`tailor.letter.length_${code}`) }),
+          h('span', { class: 'tailor-length-words', text: t('tailor.letter.length_words', { count: logic.LENGTHS[code] }) })),
       ]));
     lengths.addEventListener('change', (event) => {
       L.length = event.target.value;
@@ -584,8 +684,7 @@ export function renderTailor(ctx) {
       field({ id: 'tailor-base-letter', label: t('tailor.letter.base'), hint: t('tailor.letter.base_hint'), control: baseSelect }),
       h('fieldset', { class: 'tailor-topics' },
         h('legend', { class: 'edit-label', text: t('tailor.letter.voice') }),
-        voiceHint,
-        voices.length ? h('div', { class: 'tailor-topic-grid' }, voices) : null),
+        picker ? picker.element : h('p', { class: 'tailor-hint', text: t('tailor.letter.no_letters') })),
       field({ id: 'tailor-hook', label: t('tailor.letter.hook'), hint: t('tailor.letter.hook_hint'), control: hook, error: hookError }),
       h('div', { class: 'tailor-grid' },
         h('div', { class: 'tailor-field' }, h('span', { class: 'edit-label', text: t('tailor.letter.length') }), lengths),
