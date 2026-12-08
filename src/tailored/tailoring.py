@@ -1299,7 +1299,23 @@ def _complete_parts(
         )
         raise TailoringError("bad_answer", " ".join(str(exc) for exc in failed.values()), errors)
 
+    summary = _loads(row["summary_json"], None)
+    summary = summary if isinstance(summary, dict) else {}
+    if "resume" in made:
+        summary.update(made["resume"]["summary"])
+    if "letter" in made:
+        summary["letter"] = made["letter"]["summary"]
+    changes = _lines(data.get("changes"), MAX_CHANGES, stored["mapping"], literals)
+    summary["changes"] = _merged(summary.get("changes") or [], changes, MAX_CHANGES)
+    gaps = _merged(
+        _loads(row["gaps_json"], []) or [], _lines(data.get("gaps"), MAX_GAPS, stored["mapping"], literals), MAX_GAPS
+    )
+    # The résumé part's facts to check, capped for "Both" (the "Résumé" choice keeps its own
+    # list exactly as before).
+    checks = made["resume"]["checks"][:MAX_BOTH_RESUME_CHECKS] if "resume" in made else _loads(row["checks_json"], [])
     docs: Dict[str, Dict[str, Any]] = {}
+    # The documents and the record are saved together: never a document without its record.
+    conn.execute("BEGIN")
     try:
         if "resume" in made:
             tailored = made["resume"]["content"]
@@ -1315,26 +1331,6 @@ def _complete_parts(
                 template=made["letter"]["template"], category="specific",
                 company=ad["company"], role=ad["role"], industry=ad["industry"],
             )
-    except DocumentError as exc:
-        for doc in docs.values():
-            documents.delete(conn, profile_id, doc["id"])
-        raise TailoringError("bad_answer", "The new document could not be saved: %s" % exc)
-
-    summary = _loads(row["summary_json"], None)
-    summary = summary if isinstance(summary, dict) else {}
-    if "resume" in made:
-        summary.update(made["resume"]["summary"])
-    if "letter" in made:
-        summary["letter"] = made["letter"]["summary"]
-    changes = _lines(data.get("changes"), MAX_CHANGES, stored["mapping"], literals)
-    summary["changes"] = _merged(summary.get("changes") or [], changes, MAX_CHANGES)
-    gaps = _merged(
-        _loads(row["gaps_json"], []) or [], _lines(data.get("gaps"), MAX_GAPS, stored["mapping"], literals), MAX_GAPS
-    )
-    # The résumé part's facts to check, capped for "Both" (the "Résumé" choice keeps its own
-    # list exactly as before).
-    checks = made["resume"]["checks"][:MAX_BOTH_RESUME_CHECKS] if "resume" in made else _loads(row["checks_json"], [])
-    try:
         conn.execute(
             "UPDATE tailorings SET status = ?, result_document_id = COALESCE(?, result_document_id), "
             "letter_document_id = COALESCE(?, letter_document_id), gaps_json = ?, checks_json = ?, summary_json = ?, "
@@ -1352,9 +1348,12 @@ def _complete_parts(
                 _now(), tailoring_id, profile_id,
             ),
         )
-    except BaseException:
-        for doc in docs.values():
-            documents.delete(conn, profile_id, doc["id"])  # never a document without its record
+        conn.execute("COMMIT")
+    except BaseException as exc:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+        if isinstance(exc, DocumentError):
+            raise TailoringError("bad_answer", "The new document could not be saved: %s" % exc)
         raise
     # Analytics: one job, one application, holding the résumé and the letter (never fails)
     for kind, doc in docs.items():
@@ -1405,16 +1404,18 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
         changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"], literals)
         if ad is None:
             raise TailoringError("not_found", "Job ad not found")
-        try:
-            doc = documents.create(
-                conn, profile_id, "resume", _title(ad, stored["base_title"]), tailored["language"], tailored,
-                template=stored["template"], category="specific",
-                company=ad["company"], role=ad["role"], industry=ad["industry"],
-            )
-        except DocumentError as exc:
-            raise TailoringError("bad_answer", "The tailored résumé could not be saved: %s" % exc)
         summary = dict(part["summary"], changes=changes)
+        # The document and the record are saved together: never a document without its record.
+        conn.execute("BEGIN")
         try:
+            try:
+                doc = documents.create(
+                    conn, profile_id, "resume", _title(ad, stored["base_title"]), tailored["language"], tailored,
+                    template=stored["template"], category="specific",
+                    company=ad["company"], role=ad["role"], industry=ad["industry"],
+                )
+            except DocumentError as exc:
+                raise TailoringError("bad_answer", "The tailored résumé could not be saved: %s" % exc)
             # Once used, the snapshot of the résumé and the contact mapping are not kept.
             conn.execute(
                 "UPDATE tailorings SET status = 'done', result_document_id = ?, gaps_json = ?, checks_json = ?, "
@@ -1425,8 +1426,10 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
                     tailoring_id, profile_id,
                 ),
             )
+            conn.execute("COMMIT")
         except BaseException:
-            documents.delete(conn, profile_id, doc["id"])  # never a document without its record
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
             raise
         # Analytics: the job ad's application, a draft (never fails the tailoring)
         applications.record_tailoring(conn, profile_id, ad, doc["id"])

@@ -13,9 +13,8 @@ import json
 import re
 import sqlite3
 import uuid
-from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import content as content_model
 from . import db
@@ -49,17 +48,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="microseconds")
 
 
-@contextmanager
-def _transaction(conn: sqlite3.Connection) -> Iterator[None]:
-    with db.LOCK:
-        conn.execute("BEGIN")
-        try:
-            yield
-        except BaseException:
-            if conn.in_transaction:
-                conn.execute("ROLLBACK")
-            raise
-        conn.execute("COMMIT")
+def _transaction(conn: sqlite3.Connection):
+    # Nests (a savepoint) when a caller already opened a transaction, e.g. a tailoring that
+    # saves its document and its record together.
+    return db.transaction(conn)
 
 
 def _clean_title(title: Any) -> str:

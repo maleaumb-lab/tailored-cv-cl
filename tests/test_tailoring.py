@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+import sqlite3
 
 import pytest
 
@@ -1252,3 +1253,60 @@ def test_job_ad_contacts_are_withheld_with_the_resume_mapping():
     payload, mapping = tailoring.build_request(sample(), ad, {}, [])
     assert all(contact not in payload["job_ad"] for contact in contacts)
     assert tailoring.restore_contacts(payload["job_ad"], mapping)[0] == ad
+
+
+def _watch_commit(conn, pid):
+    """Each time the tailoring row gets its result, count the documents another connection
+    can see (only committed rows)."""
+    import sqlite3 as _sqlite3
+
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    seen = []
+
+    def probe():
+        other = _sqlite3.connect(path)
+        try:
+            seen.append(other.execute("SELECT count(*) FROM documents WHERE profile_id = ?", (pid,)).fetchone()[0])
+        finally:
+            other.close()
+        return 0
+
+    conn.create_function("probe_documents", 0, probe)
+    conn.execute(
+        "CREATE TEMP TRIGGER watch_result BEFORE UPDATE OF status ON tailorings "
+        "WHEN NEW.status = 'done' BEGIN SELECT probe_documents(); END"
+    )
+    return seen
+
+
+def test_complete_saves_the_document_and_the_record_in_one_transaction(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    before = len(documents.list_all(conn, pid, "resume"))
+    seen = _watch_commit(conn, pid)
+    try:
+        done = tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    finally:
+        conn.execute("DROP TRIGGER watch_result")
+    assert seen == [before], "the new résumé was committed before its tailoring record"
+    assert len(documents.list_all(conn, pid, "resume")) == before + 1
+    assert done["status"] == "done"
+
+
+def test_a_failed_record_update_leaves_no_document(setup):
+    conn, pid, base, ad = setup
+    record, request = prepared(conn, pid, base, ad)
+    before = len(documents.list_all(conn, pid, "resume"))
+    conn.execute(
+        "CREATE TEMP TRIGGER fail_result BEFORE UPDATE OF status ON tailorings "
+        "WHEN NEW.status = 'done' BEGIN SELECT RAISE(ABORT, 'disk full'); END"
+    )
+    try:
+        with pytest.raises(sqlite3.Error):
+            tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    finally:
+        conn.execute("DROP TRIGGER fail_result")
+    assert len(documents.list_all(conn, pid, "resume")) == before
+    assert not conn.in_transaction
+    done = tailoring.complete(conn, pid, record["id"], answer_from(request["payload"]))
+    assert done["status"] == "done" and len(documents.list_all(conn, pid, "resume")) == before + 1

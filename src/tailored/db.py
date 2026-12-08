@@ -3,8 +3,10 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Iterator, Optional
 
 from . import paths
 
@@ -25,6 +27,33 @@ def connect(path: Optional[Path] = None) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA journal_mode=WAL")
     return conn
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """BEGIN ... COMMIT under LOCK, rolled back on any error. Inside a transaction already
+    open on ``conn``, a SAVEPOINT instead: the work then commits with the outer one."""
+    with LOCK:
+        if conn.in_transaction:
+            name = "sp_" + uuid.uuid4().hex
+            conn.execute("SAVEPOINT " + name)
+            try:
+                yield
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK TO " + name)
+                    conn.execute("RELEASE " + name)
+                raise
+            conn.execute("RELEASE " + name)
+            return
+        conn.execute("BEGIN")
+        try:
+            yield
+        except BaseException:
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
+            raise
+        conn.execute("COMMIT")
 
 
 def _split_statements(sql: str):

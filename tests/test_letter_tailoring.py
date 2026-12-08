@@ -1066,3 +1066,35 @@ def test_candidate_can_claim_a_skill_with_a_direct_object_pronoun(sentence):
 def test_bringing_something_else_does_not_claim_the_employers_skill():
     assert truth("You need SAP, and I bring that perspective.") == []
     assert truth("I read that Nordvik Pumps was founded in 1952.") == []
+
+
+def test_both_saves_the_documents_and_the_record_in_one_transaction(conn, setup):
+    import sqlite3 as _sqlite3
+
+    s = setup
+    record, request = start(conn, s, "both", base_letter_id=s["base"]["id"])
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    count = "SELECT count(*) FROM documents WHERE profile_id = ?"
+    before = conn.execute(count, (s["pid"],)).fetchone()[0]
+    seen = []
+
+    def probe():
+        other = _sqlite3.connect(path)
+        try:
+            seen.append(other.execute(count, (s["pid"],)).fetchone()[0])
+        finally:
+            other.close()
+        return 0
+
+    conn.create_function("probe_documents", 0, probe)
+    conn.execute(
+        "CREATE TEMP TRIGGER watch_result BEFORE UPDATE OF status ON tailorings "
+        "WHEN NEW.status = 'done' BEGIN SELECT probe_documents(); END"
+    )
+    try:
+        done = tailoring.complete(conn, s["pid"], record["id"], both_answer(request["payload"]))
+    finally:
+        conn.execute("DROP TRIGGER watch_result")
+    assert seen == [before], "the documents were committed before their tailoring record"
+    assert done["made"] == ["resume", "letter"]
+    assert conn.execute(count, (s["pid"],)).fetchone()[0] == before + 2
