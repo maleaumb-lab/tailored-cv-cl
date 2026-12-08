@@ -633,21 +633,6 @@ def job_ad_for(conn: sqlite3.Connection, profile_id: str, offer_id: Any) -> Dict
     return ad
 
 
-_PLACEHOLDER = re.compile(r"\[[^\]]*\]")
-
-
-def letter_from_offer(offer: Dict[str, Any], letter: Dict[str, Any]) -> Dict[str, Any]:
-    """A new letter (letter_content.new_letter) with the recipient's company and the subject
-    taken from the offer: the starter's "[Company]" line and "[job title]" placeholder."""
-    lines = letter["recipient"]["lines"]
-    if offer.get("company") and len(lines) > 1:
-        lines[1]["text"] = offer["company"]
-    if offer.get("title"):
-        subject, count = _PLACEHOLDER.subn(lambda _m: offer["title"], letter["subject"], count=1)
-        letter["subject"] = subject if count else "%s %s" % (letter["subject"], offer["title"])
-    return letter
-
-
 def _linked_application(conn: sqlite3.Connection, profile_id: str, row: sqlite3.Row) -> Optional[Dict[str, Any]]:
     if row["application_id"]:
         try:
