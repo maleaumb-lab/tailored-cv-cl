@@ -17,6 +17,7 @@ import { openAiPanel } from '../ai_panel.js';
 import { adInput } from './job_ad_card.js';
 import { factLine } from './facts_notice.js';
 import * as logic from './tailor_logic.js';
+import { sentBar } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 
 let current = null; // {cleanup: []}
 
@@ -477,7 +478,9 @@ export function renderTailor(ctx) {
   }
 
   function resultStep() {
-    return resultView(view.record, { onOpen: (documentId) => ctx.go('resume_editor', { documentId }) });
+    const result = resultView(view.record, { onOpen: (documentId) => ctx.go('resume_editor', { documentId }) });
+    result.prepend(sentBar(view.record.result_document_id)); // Analytics: Mark as sent
+    return result;
   }
 
   // ---- start ----

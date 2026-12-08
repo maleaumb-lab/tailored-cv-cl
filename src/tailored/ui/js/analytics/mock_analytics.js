@@ -91,7 +91,10 @@ export function installAnalyticsMock(api, env) {
     const weighted = INDUSTRIES.flatMap(([name, weight]) => Array(weight).fill(name));
     const today = new Date();
     const sample = db.documents.find((d) => d.profile_id === pid && d.kind === 'resume' && d.content);
-    const at = (day, hour) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, Math.floor(random() * 60)).toISOString();
+    const at = (day, hour) => { // never later than now
+      const when = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, Math.floor(random() * 60));
+      return new Date(Math.min(when.getTime(), Date.now() - 60000)).toISOString();
+    };
     let made = 0;
     for (let back = 364; back >= 0; back -= 1) {
       const day = addDays(today, -back);

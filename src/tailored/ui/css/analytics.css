@@ -1,0 +1,353 @@
+/* Analytics: the totals, the day calendar, the rankings, the smaller figures, the table of
+   applications, the Record an application form, and "Mark as sent" in the editor and on the
+   tailoring result. Every class here starts with an-, cal-, rank-, weekly-, app- or sent-.
+
+   The calendar uses ONE sequential green ramp of five steps from the library palette: step 0 is
+   an empty day (a neutral warm tint), steps 1 to 4 run from light sage to library green, and in
+   the dark theme from dark panel to light green. Each step differs from the one before by at
+   least 1.6:1 in luminance, so the ramp also reads in greyscale; steps 1 to 4 reach 2:1 or more
+   against the card. Copper marks only the selected day and the leading bar of each ranking. */
+
+:root {
+  --cal-0: #ECE5D6;
+  --cal-1: #9DBBA6;
+  --cal-2: #6A967A;
+  --cal-3: #3E6B52;
+  --cal-4: #1F3D2F;
+  --cal-select: #B87333;
+  --cal-focus: #1E1A16;
+  --bar: #2F5D46;
+  --bar-lead: #B87333;
+  --bar-track: rgba(90, 62, 40, 0.08);
+}
+
+:root[data-theme="dark"] {
+  --cal-0: #362A21;
+  --cal-1: #3F5A4A;
+  --cal-2: #548468;
+  --cal-3: #78B08F;
+  --cal-4: #B2DAC0;
+  --cal-select: #D08A52;
+  --cal-focus: #F1E9DC;
+  --bar: #6FA888;
+  --bar-lead: #D08A52;
+  --bar-track: rgba(241, 233, 220, 0.07);
+}
+
+/* ---------- the view ---------- */
+
+.an-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.an-head-text { min-width: 0; }
+.an-head > .btn { margin-top: 2px; }
+.an-notice:empty { display: none; }
+.an-notice { margin: -12px 0 16px; }
+
+.an-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.an-card { padding: 18px 20px; min-width: 0; }
+.an-card-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--title);
+}
+.an-lead {
+  margin: 2px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+.an-hint {
+  margin: 8px 0 0;
+  font-size: var(--fs-sm);
+  color: var(--ink-3);
+}
+.an-empty {
+  margin: 10px 0 0;
+  color: var(--ink-2);
+}
+.an-actions { display: flex; gap: 8px; margin-top: 12px; }
+
+/* ---------- totals ---------- */
+
+.an-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.an-total {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.total-value {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.total-label {
+  font-size: var(--fs-sm);
+  color: var(--ink-2);
+}
+
+/* ---------- the calendar ---------- */
+
+.an-cal-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-bottom: 14px;
+}
+.an-cal-summary { margin: 2px 0 0; font-size: var(--fs-sm); color: var(--ink-2); }
+.an-seg label { padding: 4px 12px; font-size: var(--fs-sm); }
+.an-cal-empty { margin: 0 0 12px; }
+.an-cal-empty[hidden] { display: none; }
+
+.cal { position: relative; }
+.cal-frame { line-height: 0; }
+.cal-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.cal-months text, .cal-weekdays text {
+  font-family: var(--font);
+  font-size: 10px;
+  fill: var(--ink-3);
+}
+.cal-cell { fill: var(--cal-0); cursor: pointer; }
+.cal-cell[data-step="1"] { fill: var(--cal-1); }
+.cal-cell[data-step="2"] { fill: var(--cal-2); }
+.cal-cell[data-step="3"] { fill: var(--cal-3); }
+.cal-cell[data-step="4"] { fill: var(--cal-4); }
+.cal-cell:hover { stroke: var(--cal-focus); stroke-width: 1; stroke-opacity: 0.45; }
+.cal-cell:focus { outline: none; stroke: var(--cal-focus); stroke-width: 1.5; stroke-opacity: 1; }
+.cal-cell.is-selected, .cal-cell.is-selected:hover, .cal-cell.is-selected:focus {
+  stroke: var(--cal-select);
+  stroke-width: 2;
+  stroke-opacity: 1;
+}
+
+.cal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+.cal-legend span:first-child { margin-right: 4px; }
+.cal-legend span:last-child { margin-left: 4px; }
+.cal-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--cal-0);
+}
+.cal-swatch[data-step="1"] { background: var(--cal-1); }
+.cal-swatch[data-step="2"] { background: var(--cal-2); }
+.cal-swatch[data-step="3"] { background: var(--cal-3); }
+.cal-swatch[data-step="4"] { background: var(--cal-4); }
+
+.cal-tip {
+  position: absolute;
+  z-index: 2;
+  padding: 4px 8px;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--surface);
+  background: var(--ink);
+  border-radius: 6px;
+  pointer-events: none;
+}
+.cal-tip[hidden] { display: none; }
+
+/* the list behind the chosen day */
+.an-day {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.an-day .an-empty { margin: 0; }
+.an-day-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 0 0 8px;
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.an-day-count { font-size: var(--fs-sm); font-weight: 400; color: var(--ink-2); }
+.an-day-list { margin: 0; padding: 0; list-style: none; }
+.an-day-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+}
+.an-day-item + .an-day-item { border-top: 1px solid var(--border); }
+.an-day-main { display: flex; flex-direction: column; min-width: 0; }
+.an-day-name { font-weight: 500; overflow-wrap: anywhere; }
+.an-day-meta { font-size: var(--fs-sm); color: var(--ink-2); }
+
+/* ---------- rankings ---------- */
+
+.an-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.rank-list, .an-rate-list { margin: 12px 0 0; padding: 0; list-style: none; }
+.rank-row + .rank-row, .an-rate + .an-rate { margin-top: 10px; }
+.rank-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rank-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rank-value {
+  flex: none;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+.rank-track {
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 3px;
+  background: var(--bar-track);
+}
+.rank-fill {
+  height: 100%;
+  min-width: 4px;
+  border-radius: 3px;
+  background: var(--bar);
+}
+.rank-row.is-lead .rank-fill { background: var(--bar-lead); }
+.rank-row.is-lead .rank-label { font-weight: 600; }
+.rank-unset { margin: 10px 0 0; font-size: var(--fs-sm); color: var(--ink-3); }
+
+/* ---------- smaller figures ---------- */
+
+.an-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 16px;
+}
+.an-figure {
+  display: flex;
+  flex-direction: column;
+  margin-top: 8px;
+}
+.an-figure-value {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+.an-figure-label { font-size: var(--fs-sm); color: var(--ink-2); }
+.an-figure + .an-lead { margin-top: 6px; }
+.notes-card .btn { margin-top: 12px; }
+
+.an-rows { margin: 10px 0 0; }
+.an-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 3px 0;
+}
+.an-row + .an-row { border-top: 1px solid var(--border); }
+.an-row dt { color: var(--ink-2); }
+.an-row dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+.weekly-svg { display: block; width: 100%; height: auto; margin-top: 10px; overflow: visible; }
+.weekly-hit { fill: transparent; }
+.weekly-fill { fill: var(--bar); }
+.weekly-bar:hover .weekly-fill { fill-opacity: 0.8; }
+.weekly-base { stroke: var(--border-strong); stroke-width: 1; }
+.weekly-value, .weekly-axis { font-family: var(--font); font-size: 10px; fill: var(--ink-2); }
+
+/* ---------- the table of applications ---------- */
+
+.an-table-card .an-card-title { margin-bottom: 12px; }
+.an-table-wrap { border: 1px solid var(--border); border-radius: var(--radius); overflow-x: auto; }
+.an-table th, .an-table td { padding: 9px 12px; vertical-align: middle; }
+.an-table .col-app { min-width: 180px; }
+.an-table .col-sent { white-space: nowrap; }
+.an-table .col-actions { width: 1%; white-space: nowrap; text-align: right; }
+.an-company { display: block; font-weight: 500; }
+.an-role { display: block; color: var(--ink-2); }
+.an-docs { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 2px; font-size: var(--fs-sm); }
+.an-doc { color: var(--ink-3); }
+.an-doc.is-removed { font-style: italic; }
+.an-doc-link {
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  color: var(--accent-ink);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.an-sent { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.an-muted { color: var(--ink-3); }
+.an-status { width: auto; height: 30px; padding: 0 6px; font-size: var(--fs-sm); }
+
+/* ---------- the Record an application form ---------- */
+
+.app-form-dialog { max-width: 620px; }
+.app-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin-top: 16px;
+}
+.app-field { display: flex; flex-direction: column; min-width: 0; }
+.app-label { margin-bottom: 4px; font-size: var(--fs-sm); font-weight: 600; color: var(--ink-2); }
+.app-select { padding-right: 8px; }
+.app-hint { margin: 12px 0 0; font-size: var(--fs-sm); color: var(--ink-3); }
+
+/* ---------- Mark as sent outside Analytics ---------- */
+
+.sent-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.sent-bar[hidden] { display: none; }
+.sent-bar-text { flex: 1; margin: 0; }
+.sent-bar-text:focus { outline: none; }
+.sent-bar-icon { display: inline-flex; color: var(--success); }
+
+/* ---------- narrow windows ---------- */
+
+@media (max-width: 1040px) {
+  .an-totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .an-pair { grid-template-columns: minmax(0, 1fr); }
+  .an-table .col-industry { display: none; }
+}

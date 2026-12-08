@@ -12,6 +12,7 @@ import { showSplash } from './splash.js';
 import { confirmLeaveEditor, leaveResumeEditor, renderResumeEditor } from './editor/resume_editor.js';
 import { renderYourData } from './data/your_data.js';
 import { leaveTailor, renderTailor } from './tailor/tailor.js'; // Tailor a résumé to a job ad
+import { renderAnalytics } from './analytics/analytics.js'; // Analytics
 
 const t = i18n.t;
 
@@ -85,6 +86,8 @@ function renderView(view, params) {
   if (view === 'history') {
     return renderYourData({ state, go: (target, targetParams) => router.go(target, targetParams) });
   }
+  // Analytics: the day calendar, rankings and applications
+  if (view === 'analytics') return renderAnalytics({ state, go });
   return renderPlaceholder(view);
 }
 
