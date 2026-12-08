@@ -202,6 +202,20 @@ def test_other_links_are_refused(link):
     assert spotter_text.clean_link(link) is None
 
 
+@pytest.mark.parametrize("link", [
+    "https://user:pass@jobs.example.com/1", "https://user@jobs.example.com", "https://jobs.example.com\\@evil.example",
+    "https://jobs.example.com/‮exe.pdf", "https://jobs.example.com/a​b", "https://jobs.example.com/\x00",
+    "https://jobs.example.com/" + "a" * 2000, "ftp://jobs.example.com", "javascript:alert(1)", "file:///etc/passwd",
+])
+def test_clean_link_refuses_userinfo_backslashes_format_characters_and_long_links(link):
+    assert spotter_text.clean_link(link) is None
+
+
+def test_clean_link_keeps_plain_web_addresses():
+    assert spotter_text.clean_link(" https://jobs.example.com/view/7?ref=a@b ") == "https://jobs.example.com/view/7?ref=a@b"
+    assert spotter_text.clean_link("http://jobs.example.com") == "http://jobs.example.com"
+
+
 def test_find_link_takes_the_first_web_address():
     assert spotter_text.find_link("See (https://jobs.example.com/view/7). Or javascript:x") == "https://jobs.example.com/view/7"
     assert spotter_text.find_link("no address here") is None
@@ -285,6 +299,83 @@ def test_garbage_eml_is_plain_text_at_most(tmp_path):
         assert exc.code in ("no_text", "unreadable")
     else:
         assert isinstance(text, str) and len(text) <= spotter_text.MAX_PASTE
+
+
+def _encoded_words_email(size):
+    # The reviewer's shape: a filename made of repeated RFC 2047 encoded words. The structured
+    # header parser of policy.default is quadratic on it (140 KB took 1.6 s and 771 MB).
+    words = b"=?utf-8?q?a?= " * (size // 14)
+    return (
+        b"From: alerts@jobs.example.com\r\nSubject: Alert\r\nMIME-Version: 1.0\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n"
+        b'Content-Disposition: inline; filename="' + words + b'"\r\n\r\n'
+        b"Export Sales Manager at Nordvik Pumps, Lyon, France.\r\n"
+    )
+
+
+@pytest.mark.parametrize("size", [140 * 1024, 3 * 1024 * 1024])
+def test_hostile_encoded_word_headers_are_refused_fast_with_bounded_memory(tmp_path, size):
+    import time
+    import tracemalloc
+
+    path = tmp_path / "hostile.eml"
+    path.write_bytes(_encoded_words_email(size))
+    tracemalloc.start()
+    start = time.perf_counter()
+    try:
+        with pytest.raises(JobAdError) as info:
+            spotter_text.file_text(path)
+        took = time.perf_counter() - start
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert info.value.code == "unreadable"
+    assert took < 1.0, took
+    assert peak < 80 * 1024 * 1024, peak  # a few copies of the 3 MB file at most
+
+
+def test_small_hostile_header_is_never_parsed_structurally(tmp_path):
+    # Under the 64 KB cap: read, and fast, because the header is only looked at as a string.
+    import time
+
+    raw = _encoded_words_email(40 * 1024)
+    start = time.perf_counter()
+    try:
+        spotter_text.email_text(raw)
+    except JobAdError:
+        pass
+    assert time.perf_counter() - start < 0.5
+
+
+def test_eml_with_too_many_or_too_deep_parts_is_refused():
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+
+    wide = MIMEMultipart()
+    for i in range(spotter_text.MAX_EMAIL_PARTS + 5):
+        wide.attach(MIMEText("part %d" % i))
+    with pytest.raises(JobAdError):
+        spotter_text.email_text(wide.as_bytes())
+    deep = inner = MIMEMultipart()
+    for _ in range(spotter_text.MAX_EMAIL_DEPTH + 3):
+        child = MIMEMultipart()
+        inner.attach(child)
+        inner = child
+    inner.attach(MIMEText("Export Sales Manager at Nordvik Pumps"))
+    with pytest.raises(JobAdError):
+        spotter_text.email_text(deep.as_bytes())
+
+
+def test_eml_charsets_are_decoded_by_hand_with_a_safe_fallback():
+    body = "Chargée de communication à Bordeaux, Maison Elbaz recrute."
+    for charset, fallback in (("latin-1", False), ("utf-8", False), ("base64_codec", True), ("no-such-charset", True)):
+        encoded = body.encode("latin-1" if not fallback and charset == "latin-1" else "utf-8")
+        raw = (
+            b"Subject: x\r\nContent-Type: text/plain; charset=" + charset.encode() + b"\r\n"
+            b"Content-Transfer-Encoding: 8bit\r\n\r\n" + encoded
+        )
+        assert "Maison Elbaz" in spotter_text.email_text(raw)
+        assert "Chargée" in spotter_text.email_text(raw), charset
 
 
 def test_txt_md_pdf_docx(tmp_path):

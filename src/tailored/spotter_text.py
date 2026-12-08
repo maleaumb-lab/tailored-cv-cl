@@ -13,10 +13,12 @@ Offer text is someone else's text: it is kept as plain text, never markup, never
 """
 from __future__ import annotations
 
+import codecs
 import re
 import unicodedata
-from email import policy
+from email.message import Message
 from email.parser import BytesParser
+from email.policy import compat32
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -30,6 +32,10 @@ MAX_OFFERS = 100  # offers taken from one block
 MAX_FILE_BYTES = job_ads.MAX_FILE_BYTES
 MAX_LINK = 2000
 MAX_EMAIL_PARTS = 200
+MAX_EMAIL_DEPTH = 20
+MAX_EMAIL_HEADERS = 500  # header lines of one part
+MAX_EMAIL_HEADER_BYTES = 64 * 1024  # characters of one part's header block
+MAX_HEADER_VALUE = 4096  # characters of a header value ever looked at
 MIN_PIECE = 40  # characters: a shorter piece is a footer or a stray line, not an offer
 FILE_TYPES = (".txt", ".md", ".eml", ".pdf", ".docx")
 FIELDS = ("title", "company", "city", "country", "contract", "start_date", "language")
@@ -101,15 +107,20 @@ _URL = re.compile(r"https?://[^\s<>\"'()\[\]{}]+", re.IGNORECASE)
 
 
 def clean_link(value: object) -> Optional[str]:
-    """An http(s) address as kept, or None when it is not one (empty, another scheme, spaces)."""
+    """An http(s) address as kept, or None when it is not one: empty, over 2,000 characters,
+    another scheme, spaces, backslashes, a user name or password (``user:pass@host``), control
+    or invisible format characters."""
     if not isinstance(value, str):
         return None
     link = value.strip()
     if not link or len(link) > MAX_LINK:
         return None
-    if not re.match(r"^https?://[^\s/?#]+[^\s]*$", link, re.IGNORECASE):
+    if any(ord(c) < 32 or ord(c) == 127 or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") for c in link):
         return None
-    if any(ord(c) < 32 or ord(c) == 127 for c in link):
+    if "\\" in link:
+        return None
+    match = re.match(r"^https?://([^\s/?#]+)[^\s]*$", link, re.IGNORECASE)
+    if not match or "@" in match.group(1):
         return None
     return link
 
@@ -365,35 +376,85 @@ def html_text(markup: str) -> str:
     return "\n".join(out).strip()
 
 
+_CHARSET = re.compile(r"""charset\s*=\s*["']?([A-Za-z0-9_.:-]{1,40})""", re.IGNORECASE)
+_FILENAME = re.compile(r"(?:^|;)\s*(?:file)?name\*?\s*=", re.IGNORECASE)
+
+
+def _header(part: Message, name: str) -> str:
+    """A raw header value, cut short: never handed to the structured header parsers (some of
+    them are quadratic on hostile values)."""
+    value = part.get(name, "")
+    if not isinstance(value, str):
+        value = str(value)
+    return value[:MAX_HEADER_VALUE]
+
+
+def _check_headers(part: Message) -> None:
+    items = list(part.raw_items())  # the stored strings, nothing parsed or decoded
+    if len(items) > MAX_EMAIL_HEADERS or sum(len(k) + len(str(v)) for k, v in items) > MAX_EMAIL_HEADER_BYTES:
+        raise JobAdError("unreadable", "The email's headers are too large to be read")
+
+
+def _decoded(part: Message) -> str:
+    """A text part's body, decoded by hand: transfer encoding by the standard library, then the
+    charset named in Content-Type when Python knows it as a text encoding, else UTF-8."""
+    payload = part.get_payload(decode=True)
+    if not isinstance(payload, bytes):
+        return ""
+    payload = payload[: MAX_PASTE * 4]
+    match = _CHARSET.search(_header(part, "Content-Type"))
+    charset = match.group(1).lower() if match else "utf-8"
+    try:
+        if not codecs.lookup(charset)._is_text_encoding:  # e.g. base64_codec, rot13
+            charset = "utf-8"
+    except LookupError:
+        charset = "utf-8"
+    try:
+        text = payload.decode(charset, errors="replace")
+    except Exception:
+        text = payload.decode("utf-8", errors="replace")
+    return text if isinstance(text, str) else ""
+
+
+def _text_parts(part: Message, depth: int, seen: List[int], plain: List[str], html: List[str]) -> None:
+    seen[0] += 1
+    if seen[0] > MAX_EMAIL_PARTS or depth > MAX_EMAIL_DEPTH:
+        raise JobAdError("unreadable", "The email has too many parts to be read")
+    _check_headers(part)
+    if part.is_multipart():
+        children = part.get_payload()
+        if isinstance(children, list):
+            for child in children:
+                if isinstance(child, Message):
+                    _text_parts(child, depth + 1, seen, plain, html)
+        return
+    content_type = _header(part, "Content-Type")
+    kind = (content_type.split(";", 1)[0].strip().lower() or "text/plain")
+    disposition = _header(part, "Content-Disposition")
+    if disposition.split(";", 1)[0].strip().lower() == "attachment":
+        return
+    if _FILENAME.search(disposition) or re.search(r";\s*name\*?\s*=", content_type, re.IGNORECASE):
+        return  # a named part is a file, even shown inline
+    if kind not in ("text/plain", "text/html"):
+        return
+    (plain if kind == "text/plain" else html).append(_decoded(part)[:MAX_PASTE])
+
+
 def email_text(raw: bytes) -> str:
     """The text of an .eml message: its text/plain parts, else its text/html parts as text.
-    Attachments, pictures and remote content are ignored."""
+    Attachments, pictures and remote content are ignored. The message is read with the
+    compat32 policy and its headers are only ever looked at as plain strings: the structured
+    header parsers of ``policy.default`` take quadratic time and memory on some hostile values.
+    A message with a header block over 64 KB, more than 200 parts or parts nested more than
+    20 deep is refused."""
     try:
-        message = BytesParser(policy=policy.default).parsebytes(raw)
+        message = BytesParser(policy=compat32).parsebytes(raw)
     except Exception:
         raise JobAdError("unreadable", "The email could not be read")
     plain: List[str] = []
     html: List[str] = []
     try:
-        for count, part in enumerate(message.walk()):
-            if count > MAX_EMAIL_PARTS:
-                break
-            if part.is_multipart():
-                continue
-            disposition = (part.get_content_disposition() or "").lower()
-            if disposition == "attachment" or part.get_filename():
-                continue
-            kind = part.get_content_type()
-            if kind not in ("text/plain", "text/html"):
-                continue
-            try:
-                body = part.get_content()
-            except Exception:
-                payload = part.get_payload(decode=True) or b""
-                body = payload.decode("utf-8", errors="replace")
-            if not isinstance(body, str):
-                continue
-            (plain if kind == "text/plain" else html).append(body[: MAX_PASTE])
+        _text_parts(message, 0, [0], plain, html)
     except JobAdError:
         raise
     except Exception:
