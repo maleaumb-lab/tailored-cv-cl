@@ -469,9 +469,10 @@ _STREET_WORDS = frozenset({
     "etage", "street", "road", "lane", "drive", "terrace", "crescent", "highway", "avenida", "strasse", "straße",
     "flat", "apt", "apartment", "suite", "unit", "floor", "building", "bp", "cs",
 })
-# ...and short or ambiguous ones only in a part that also holds a number ("12 Main St", but
-# "St Albans"; "3 place Bellecour", but "Place Vendôme" is no town either way: it is dropped too
-# when a number is there).
+# Address prefixes that can introduce an unnumbered street or a building.
+_ADDRESS_PREFIXES = frozenset({"place", "bd", "av", "ave", "bât", "bat", "cours", "calle", "piazza"})
+_PO_BOX = re.compile(r"^p\.?\s*o\.?\s+box\b", re.IGNORECASE)
+# Ambiguous street words still require a number ("12 Main St", but "St Albans").
 _STREET_WORDS_NUMBERED = frozenset({
     "st", "rd", "ln", "dr", "ave", "av", "bd", "ct", "way", "court", "close", "place", "square", "cours", "weg",
     "platz", "via", "calle", "piazza",
@@ -491,6 +492,8 @@ _NOT_TOWN_WORDS = frozenset({"cedex"})
 def _street_like(part: str) -> bool:
     words = [w.strip(".").casefold() for w in part.split()]
     if any(w in _STREET_WORDS for w in words) or _HOUSE_NUMBER.match(part.strip()):
+        return True
+    if (len(words) > 1 and words[0] in _ADDRESS_PREFIXES) or _PO_BOX.match(part):
         return True
     return any(c.isdigit() for c in part) and any(w in _STREET_WORDS_NUMBERED for w in words)
 
