@@ -501,3 +501,61 @@ def test_export_page_keeps_an_unexpected_error_detail_out_of_the_message(monkeyp
     assert "/Users/" not in str(info.value)
     assert "secret" in caplog.text
     assert window.destroyed and not pdf_export._EXPORT_LOCK.locked()
+
+
+# ---------- integration: the export is recorded for Your Data ----------
+
+def test_a_successful_export_is_recorded_in_the_activity_log(api, conn, fake_export):
+    from tailored import activity
+
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+    path = ok(api.document_export_pdf(doc["id"]))["path"]
+    exports = activity.list_events(conn, pid, "document_exported")
+    assert len(exports) == 1
+    assert exports[0]["ref_id"] == doc["id"]
+    assert exports[0]["data"] == {"path": path, "file": Path(path).name}
+    production = activity.production(conn, pid)
+    assert [e["file"] for e in production[0]["exports"]] == [Path(path).name]
+
+
+def test_a_failed_export_records_nothing(api, conn, monkeypatch):
+    from tailored import activity
+
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def boom(*a, **kw):
+        raise pdf_export.ExportError("timeout", "The page to export did not load in time.")
+
+    monkeypatch.setattr(pdf_export, "export_page", boom)
+    err(api.document_export_pdf(doc["id"]))
+    assert activity.list_events(conn, pid, "document_exported") == []
+
+
+def test_recording_the_export_never_fails_it(api, conn, fake_export, monkeypatch, caplog):
+    from tailored import activity
+
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+
+    def broken(*a, **kw):
+        raise RuntimeError("events table missing")
+
+    monkeypatch.setattr(activity, "log_export", broken)
+    data = ok(api.document_export_pdf(doc["id"]))
+    assert data["pages"] == 2 and Path(data["path"]).is_file()
+    assert "events table missing" in caplog.text
+
+
+def test_the_export_is_recorded_under_the_db_lock(api, conn, fake_export, monkeypatch):
+    from tailored import activity
+
+    pid = open_profile(api)
+    doc = make_doc(conn, pid)
+    seen = []
+    real = activity.log_export
+    monkeypatch.setattr(activity, "log_export", lambda *a: (seen.append(not lock_is_free()), real(*a)))
+    ok(api.document_export_pdf(doc["id"]))
+    assert seen == [True]
+

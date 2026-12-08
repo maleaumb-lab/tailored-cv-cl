@@ -682,7 +682,7 @@ class Api:
         """Print the saved document to files/<profile>/exports/ and show it in Finder.
 
         The hidden print window asks for the document through this same Api, so db.LOCK is
-        held only to look the document up, never during the export.
+        held only to look the document up and to record the export, never during the export.
         """
         with db.LOCK:
             profile_id = self._profile_id()
@@ -705,6 +705,11 @@ class Api:
         if predicted is not None and predicted != pages:
             # The screen's page guides (and Modern's tint) follow the prediction: say so in the log.
             log.warning("PDF export: the print page predicted %d pages, printed %d", predicted, pages)
+        with db.LOCK:
+            try:
+                activity.log_export(self._conn, profile_id, doc["id"], out)  # for Your Data
+            except Exception:
+                log.exception("The export was made but could not be recorded")
         doc_export.reveal(out)
         return {"path": str(out), "pages": pages}
 
