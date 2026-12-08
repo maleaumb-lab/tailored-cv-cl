@@ -906,7 +906,7 @@ MAX_PAGE_INLINE_BYTES = 6 * 1024 * 1024
 _TEXT_OP = re.compile(rb"(?<![A-Za-z])T[Jj](?![A-Za-z])")
 _DO_OP = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do(?![A-Za-z])")
 _PDF_SPACE = rb"[\x00\t\n\f\r ]"
-_INLINE_TOKEN = re.compile(rb"BI|\(|%[^\r\n]*")
+_INLINE_TOKEN = re.compile(rb"BI|\(\)|\(|%[^\r\n]*")
 _STRING_TOKEN = re.compile(rb"[()\\]")
 _INLINE_SPACE = re.compile(_PDF_SPACE + rb"+")
 _INLINE_SETTING = re.compile(
@@ -915,6 +915,7 @@ _INLINE_SETTING = re.compile(
 _INLINE_END = re.compile(_PDF_SPACE + rb"*EI(?=" + _PDF_SPACE + rb"|$)")
 _FORM_DEPTH = 8
 _CHECK_ROWS = 200  # the clock is asked again after this many rows of one page
+_CHECK_INLINE_TOKENS = 4096
 
 
 class _Clock:
@@ -1083,17 +1084,25 @@ def _raw_inline_length(settings: Dict[str, Any]) -> int:
     return ((width * bits + 7) // 8) * height
 
 
-def _estimated_inline_bytes(data: bytes) -> int:
-    """Count bounded BI…ID…EI blocks before asking pypdf to parse the operators."""
+def _estimated_inline_bytes(data: bytes, clock: Optional[_Clock] = None) -> Optional[int]:
+    """Count BI…ID…EI samples, or return None as soon as the drawing or sample budget is spent."""
     if b"BI" not in data:
         return 0
     pos, total, depth = 0, 0, 0
+    tokens = 0
     while True:
+        if pos - total > MAX_PAGE_CONTENT or total > MAX_PAGE_INLINE_BYTES:
+            return None
         match = (_STRING_TOKEN if depth else _INLINE_TOKEN).search(data, pos)
         if match is None:
-            return total
+            return total if len(data) - total <= MAX_PAGE_CONTENT else None
         token = match[0]
         pos = match.end()
+        if pos - total > MAX_PAGE_CONTENT:
+            return None
+        tokens += 1
+        if clock is not None and tokens % _CHECK_INLINE_TOKENS == 0:
+            clock.check()
         if token == b"(":
             depth += 1
         elif token == b")":
@@ -1153,13 +1162,14 @@ def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[s
 def _page_cost(page: Any, clock: Optional[_Clock] = None) -> Tuple[int, int, int]:
     """(drawing bytes, text operators, total unpacked bytes) for a page and its drawn forms."""
     memo: Dict[Any, Tuple[int, int, int]] = {}
+    stream_limit = min(MAX_PAGE_STREAM_BYTES, MAX_PAGE_CONTENT + MAX_PAGE_INLINE_BYTES)
 
     def cost(data: bytes, resources: Any, depth: int, inside: Tuple[Any, ...]) -> Tuple[int, int, int]:
         raw = len(data)
-        if raw > MAX_PAGE_STREAM_BYTES:
+        if raw > stream_limit:
             return raw, 0, raw
-        samples = _estimated_inline_bytes(data)
-        if raw - samples > MAX_PAGE_CONTENT or samples > MAX_PAGE_INLINE_BYTES:
+        samples = _estimated_inline_bytes(data, clock)
+        if samples is None or raw - samples > MAX_PAGE_CONTENT:
             return raw, 0, raw
         if clock is not None:
             clock.check()
@@ -1211,7 +1221,7 @@ def _page_cost(page: Any, clock: Optional[_Clock] = None) -> Tuple[int, int, int
         for part in parts:
             data = part.get_object().get_data()
             raw += len(data) + bool(streams)
-            if raw > MAX_PAGE_STREAM_BYTES:
+            if raw > stream_limit:
                 return raw, 0, raw
             streams.append(data)
         return cost(b"\n".join(streams), page.get("/Resources"), 0, ())

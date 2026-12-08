@@ -501,3 +501,50 @@ def test_text_hidden_through_a_style_is_left_out_and_checks_clean(tmp_path):
     assert texts(result) == ["Camille Durand", "Shown", "but this", "EXPERIENCE"]
     assert {w["code"]: w["count"] for w in result["warnings"]} == {"hidden": 3}
     assert result["source_check"]["ok"] is True, result["source_check"]
+
+
+@pytest.mark.parametrize("bait", [b"()", b"BI ", b"BI " + b"/W 1 " * 800 + b"\n", b"%\n"],
+                         ids=["strings", "BI", "long-headers", "comments"])
+def test_oversize_inline_estimator_input_is_rejected_before_cancel_window(tmp_path, bait):
+    import time
+
+    stream = F._SOME_TEXT + b"BI " + bait * (int(7.9 * 1024 * 1024) // len(bait))
+    path = F.raw_page_pdf(tmp_path / "oversize.pdf", stream)
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=lambda: time.monotonic() - start > 0.3)
+    assert exc.value.code in {"import_too_long", "import_cancelled"}
+    assert time.monotonic() - start < 0.6
+
+
+def test_inline_estimator_stops_when_its_drawing_budget_is_spent(tmp_path):
+    import time
+
+    stream = F._SOME_TEXT + b"BI " + b"()" * (3 * X.MAX_PAGE_CONTENT)
+    path = F.raw_page_pdf(tmp_path / "too-much-drawing.pdf", stream)
+    start = time.monotonic()
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path)
+    assert time.monotonic() - start < 0.6
+
+
+@pytest.mark.parametrize("in_form", [False, True])
+def test_inline_estimator_checks_for_cancel_inside_the_scan(tmp_path, in_form):
+    import inspect
+
+    stream = b"BI " + b"()" * (X.MAX_PAGE_CONTENT // 4)
+    if in_form:
+        path = F.raw_page_pdf(tmp_path / "cancel.pdf", F._SOME_TEXT + b"/Fm1 Do\n", {"Fm1": stream})
+    else:
+        path = F.raw_page_pdf(tmp_path / "cancel.pdf", F._SOME_TEXT + stream)
+    checks = 0
+
+    def cancel_during_scan():
+        nonlocal checks
+        if any(frame.function == "_estimated_inline_bytes" for frame in inspect.stack()):
+            checks += 1
+        return checks >= 2
+
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=cancel_during_scan)
+    assert exc.value.code == "import_cancelled"
