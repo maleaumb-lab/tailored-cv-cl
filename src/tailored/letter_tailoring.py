@@ -701,10 +701,13 @@ _REPORTED_FACT = re.compile(r"^(?:i (?:read|know) that|je sais que|j['’]ai lu 
 _REPORTED_EMPLOYER = re.compile(r"^(?:l entreprise|la societe|l equipe)\b")
 _FIRST_PERSON_MARKER = re.compile(r"\b(?:%s)\b" % "|".join(sorted(FIRST_PERSON)), re.IGNORECASE)
 _BEFORE_CANDIDATE = re.compile(r"\s+(?:(?:and|et)(?:\s+(?:that|que))?|which|que)\s*$", re.IGNORECASE)
-_INLINE_QUALIFICATION = re.compile(r"\s+(?=(?:which i|and i bring them)\b)", re.IGNORECASE)
+_INLINE_QUALIFICATION = re.compile(
+    r"\s+(?=(?:which i|and i bring (?:them|it|that|this)|et je l['’]apporte)\b)", re.IGNORECASE,
+)
 _CLAIMED_QUALIFICATION = re.compile(
     r"^(?:which i (?:bring|offer|possess|know well|have(?:$| (?:used|worked with)))"
-    r"|(?:and )?i bring them|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
+    r"|(?:and )?i bring (?:them|it|(?:that|this)(?=$| to\b))"
+    r"|(?:et )?je l apporte|que (?:je (?:maitrise|possede)|j (?:apporte|ai)))\b"
 )
 _SKILL_SUFFIX = re.compile(r"\s+(?:skills?|experience|expertise)$", re.IGNORECASE)
 _SKILL_CONTEXT = re.compile(

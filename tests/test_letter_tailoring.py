@@ -1036,3 +1036,20 @@ def test_the_resume_choice_checks_exactly_what_it_always_did(conn):
 ])
 def test_candidate_reference_checks_each_named_skill(sentence):
     assert truth(sentence) == [("from_ad", "SAP"), ("from_ad", "Salesforce")]
+
+
+@pytest.mark.parametrize("sentence", [
+    "I know that you need SAP and I bring it.",
+    "You need SAP and I bring it.",
+    "You need SAP and I bring that.",
+    "You need SAP, and I bring this to the role.",
+    "Vous recherchez des compétences SAP et je l'apporte.",
+    "Je sais que vous recherchez des compétences SAP et je l’apporte.",
+])
+def test_candidate_can_claim_a_skill_with_a_direct_object_pronoun(sentence):
+    assert truth(sentence) == [("from_ad", "SAP")]
+
+
+def test_bringing_something_else_does_not_claim_the_employers_skill():
+    assert truth("You need SAP, and I bring that perspective.") == []
+    assert truth("I read that Nordvik Pumps was founded in 1952.") == []
