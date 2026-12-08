@@ -30,7 +30,7 @@ from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from . import content as model
-from . import letter_content
+from . import letter_content, withholding
 from .job_ads import guess_language
 
 TO_SORT_TITLE = {"en": "To sort", "fr": "À classer"}
@@ -775,6 +775,25 @@ def _stands_alone(res: _Result, n: int) -> bool:
     return True
 
 
+_BODY_ACTION = re.compile(
+    r"^(?:built|created|delivered|designed|developed|grew|implemented|increased|led|managed|moved|"
+    r"opened|organised|organized|planned|ran|reduced|shipped|worked)\s", re.IGNORECASE,
+)
+
+
+def _plain_heading_after_contact(res: _Result, n: int, following: int) -> bool:
+    """A plain heading followed by a bullet or a work description can end a Contact block."""
+    line, next_line = res.lines[n], res.lines[following]
+    if line.get("column") != next_line.get("column") or not (
+            _is_bullet(next_line) or _BODY_ACTION.match(res.text(following))):
+        return False
+    text = res.text(n).rstrip(" :")
+    return bool(text and text[0].isupper() and len(text.split()) <= 6
+                and re.fullmatch(r"[\w][\w\s'’&-]*", text) and not _digits(text)
+                and not (strong_contact(text) or withholding.import_street_like(text, in_contact_zone=True)
+                         or _is_bullet(line)))
+
+
 _JOB_WORDS = re.compile(
     r"\b(?:manager|engineer|analyst|developer|consultant|director|designer|sales|marketing|product|data|"
     r"senior|junior|lead|head|officer|specialist|student|intern|assistant|executive|president|founder|"
@@ -829,6 +848,11 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
     for i, n in enumerate(res.order):  # an entry's title followed by its dates is no section
         if headings[n] == "custom" and i + 1 < len(res.order) and only_dates(res.text(res.order[i + 1])):
             headings[n] = None
+    current = None
+    for n, following in zip(res.order, res.order[1:]):
+        if current == "contact" and headings[n] is None and _plain_heading_after_contact(res, n, following):
+            headings[n] = "custom"
+        current = headings[n] or current
     known = next((res.order.index(n) for n in res.order if headings[n] not in (None, "custom")), len(res.order))
     name = _find_name(res, body_size, known)
     reserved = set()

@@ -358,6 +358,36 @@ def test_unnumbered_street_prefixes_in_a_contact_zone(street, town):
     assert A.address_pieces(line, False) == ([], [])
 
 
+@pytest.mark.parametrize("heading", ["Things I did", "What I worked on", "WORK HISTORY NOTES"])
+def test_plain_heading_ends_the_contact_zone(heading):
+    source = X._Lines()
+    for text in ["Avery Finch", "Service Engineer", "CONTACT", "ADDRESS", "Avenue Foch, Paris",
+                 "avery@example.org", heading, "Opened 3 stores on Calle Mayor",
+                 "Ran the Avenue project for Booking.com"]:
+        source.add(text)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert 5 in A.contact_zone(extracted, local)
+    assert A.contact_zone(extracted, local).isdisjoint({7, 8, 9})
+    assert "Avenue Foch" in mapping.values()
+    assert "Opened 3 stores on Calle Mayor" in payload["lines"]
+    assert "Ran the Avenue project" in payload["lines"]
+
+
+@pytest.mark.parametrize("street", ["Place Bellecour", "Via Roma", "Hauptstraße"])
+def test_last_unnumbered_contact_street_is_not_read_as_a_plain_heading(street):
+    source = X._Lines()
+    for text in ["Avery Finch", "Service Engineer", "CONTACT", "avery@example.org",
+                 street, "Opened 3 stores last year"]:
+        source.add(text)
+    extracted = {"file_type": "pdf", "lines": source.items}
+    local = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    payload, mapping = A.build_payload(extracted, local, "resume", "en")
+    assert street in mapping.values()
+    assert street not in payload["lines"]
+
+
 @pytest.mark.parametrize("source_type", ["body", "header"])
 def test_address_late_in_the_header_is_withheld(source_type):
     source = X._Lines()

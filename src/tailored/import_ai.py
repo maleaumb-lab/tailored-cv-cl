@@ -231,14 +231,6 @@ _NOT_DOMAINS = {"asp.net", "vb.net", "ado.net", "ext.net", "socket.io"}  # tech 
 # a letter only (labels of 2 characters or more, so "e.g" or "U.S" never match).
 _DOMAIN_ANY = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9][A-Za-z0-9-]+\.)+%s(?![\w@/-])" % _TLD, re.IGNORECASE)
 
-# Streets: withholding.py's words, and the usual German, Spanish, Italian, Dutch and French ones it
-# does not know (with "Via" only capitalised: "via LinkedIn" is no street).
-_MORE_STREETS = re.compile(
-    r"(?<!\w)(?:calle|avenida|paseo|plaza|carrer|viale|piazza|corso|vicolo|straat|laan|plein|gracht|gasse|platz"
-    r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
-    r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
-_VIA = re.compile(r"(?<!\w)Via(?!\w)")
-_ZONE_STREET_PREFIX = re.compile(r"^\s*(?:place|bd|av|ave|cours)\.?\s+\S", re.IGNORECASE)
 # Bare years are excluded below. A Dutch postcode can start with one, so recognise its
 # two letters first and keep the common prose phrase "AB Testing" out of that branch.
 _POSTCODE = re.compile(
@@ -262,10 +254,6 @@ _US_STATES = set(
 _ROW_SPLIT = re.compile(r"\s*[|•·;,]\s*|:\s+")
 _ZONE_LINES = 8  # the contact zone of a résumé ends after this many lines at the latest
 _ZONE_END = re.compile(r"^sections\.[^.]+\.(?:title$|entries\.[^.]+\.(?:bullets\.|dates))")
-
-
-def _street_word(text: str) -> bool:
-    return withholding._street_like(text) or bool(_MORE_STREETS.search(text) or _VIA.search(text))
 
 
 def _year(token: str) -> bool:
@@ -307,7 +295,7 @@ def _zone_sign(text: str, segment: str, match: "re.Match[str]", has_contact: boo
     address on its line: a town beside it ("Lausanne 1003", "1003 LAUSANNE"), a street word, an
     email, a phone or a web address, or the number alone in one cell of a row ("Lyon, 69002",
     "69002 | Lyon"). "10000 hours of flight" or "Managed 15000 customers" are not."""
-    if has_contact or _street_word(text) or _postcode_shape(segment, match):
+    if has_contact or withholding.import_street_like(text) or _postcode_shape(segment, match):
         return True
     cells = [c for c in _ROW_SPLIT.split(text) if c.strip()]
     return len(cells) >= 2 and segment.strip() == match.group(0)
@@ -316,17 +304,17 @@ def _zone_sign(text: str, segment: str, match: "re.Match[str]", has_contact: boo
 def _street(segment: str) -> str:
     """Outside the contact zone: the street of a segment that starts with its house number ("4
     Chemin du Moulin 69002 Lyon" gives "4 Chemin du Moulin", "221B Baker Street"), or ""."""
-    if not (_street_word(segment) and any(c.isdigit() for c in segment)):
+    if not (withholding.import_street_like(segment) and any(c.isdigit() for c in segment)):
         return ""
     street = re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", segment.strip())[0]
-    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and _street_word(street) else ""
+    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and withholding.import_street_like(street) else ""
 
 
 def _zone_street(piece: str) -> str:
     """In the contact zone: a piece that names a street, wherever its number stands ("rue des
     Lilas", "Calle Mayor 5", "Hauptstraße 12", "Résidence Les Pins", "bât. B"), without a
     postcode and town that follow it."""
-    if not (_street_word(piece) or _ZONE_STREET_PREFIX.match(piece)):
+    if not withholding.import_street_like(piece, in_contact_zone=True):
         return ""
     return re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", piece.strip())[0].strip()
 
@@ -371,7 +359,7 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                     town = segment[match.end():].strip()
                     needs_known_town = not in_contact_zone or dutch[-2:] in _DUTCH_PROSE_CODES
                     if town and needs_known_town and not (
-                            has_contact or _street_word(text) or town.casefold() in _DUTCH_TOWNS):
+                            has_contact or withholding.import_street_like(text) or town.casefold() in _DUTCH_TOWNS):
                         continue
                 if in_contact_zone:
                     keep = (dutch and not segment[match.end():].strip()) or _zone_sign(text, segment, match, has_contact)
