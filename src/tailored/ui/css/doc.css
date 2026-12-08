@@ -1099,7 +1099,8 @@
 }
 
 .doc-tpl-ledger .doc-section > .doc-entry > .doc-entry-lead:not(.doc-section-start),
-.doc-tpl-ledger .doc-section > .doc-entry > .doc-bullets {
+.doc-tpl-ledger .doc-section > .doc-entry > .doc-bullets,
+.doc-tpl-ledger .doc-section > .doc-compact {
   margin-left: calc(var(--doc-label-width) + 4mm);
 }
 
