@@ -349,3 +349,9 @@ def test_readme_states_the_download_and_what_is_sent_accurately():
         assert stale not in readme, stale
     assert "### What is sent to the AI" in readme and "### Ce qui est envoyé à l'IA" in readme
     assert "Not in the download: photos" in readme and "Absents du téléchargement : les photos" in readme
+
+
+def test_withheld_notice_wording_and_french_apostrophes(en, fr):
+    assert "are put back in the result" in en["ai.sent.contacts_withheld"]
+    assert "sont remises dans le résultat" in fr["ai.sent.contacts_withheld"]
+    assert [key for key, value in fr.items() if "’" in value] == []

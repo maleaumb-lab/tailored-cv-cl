@@ -597,7 +597,7 @@
   "ai.sent.angle": "Your angle",
   "ai.sent.user_notes": "Your notes for this application",
   "ai.sent.notes_contacts_withheld": "Email addresses, phone numbers and recognised contacts from your latest résumé are replaced with placeholders. They are restored in the sorted notes.",
-  "ai.sent.contacts_withheld": "Your email, phone, links, street address and postcode are replaced where recognised. Other email addresses and phone numbers in the text are also replaced. The original contact details stay on this Mac and can be restored in the result. City and country names are sent. An address written differently from your contact line may be sent as written.",
+  "ai.sent.contacts_withheld": "Your email, phone, links, street address and postcode are replaced where recognised. Other email addresses and phone numbers in the text are also replaced. The original contact details stay on this Mac and are put back in the result. City and country names are sent. An address written differently from your contact line may be sent as written.",
   "data.log.job_ad_added": "Added a job ad: {name}",
   "data.log.job_ad_unnamed": "untitled ad",
   "data.log.resume_tailored": "Tailored a résumé to a job ad: “{title}”",

@@ -249,7 +249,8 @@ _NOT_TOWN_WORDS = frozenset("""
 """.split())
 # A postscript after the closing ("P.S.", "PS:", "P.-S."): the letter's text again, not its
 # signature block.
-_POSTSCRIPT = re.compile(r"^\s*P\.?\s*-?\s*S\b\.?\s*[:.\-–]?(?:\s|$)")
+# "PS" alone must be followed by punctuation or a lower-case word: "PS Media Group" is a name.
+_POSTSCRIPT = re.compile(r"^\s*(?:P\.\s*-?\s*S\b\.?|PS\s*[:.,\-–]|PS\s+(?=[a-zà-ÿ]))")
 _DUTCH_TOWNS = frozenset({
     "alkmaar", "almere", "amersfoort", "amsterdam", "apeldoorn", "arnhem", "assen", "breda",
     "delft", "den bosch", "den haag", "deventer", "dordrecht", "eindhoven", "enschede", "gouda",

@@ -644,3 +644,13 @@ def test_a_postscript_ends_the_contact_zone_after_the_closing(ps):
     payload, mapping = A.build_payload(extracted, local, "letter", "en")
     assert "Hauptstraße 12" in mapping.values()
     assert "Rue de la Paix" not in mapping.values()
+
+
+@pytest.mark.parametrize("line, postscript", [
+    ("P.S. I visited your store.", True), ("P.S I visited your store.", True), ("PS: I visited your store.", True),
+    ("P.-S. J'ai visité votre boutique.", True), ("PS. I visited your store.", True), ("PS - one more thing.", True),
+    ("PS sorry for the long letter.", True),
+    ("PS I visited your store.", False), ("PS Media Group", False), ("PSG supporter", False), ("PS5 owner", False),
+])
+def test_what_counts_as_a_postscript(line, postscript):
+    assert bool(A._POSTSCRIPT.match(line)) is postscript
