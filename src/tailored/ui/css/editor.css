@@ -280,7 +280,9 @@
 
 @media (max-width: 1180px) {
   .ed-group-label { display: none; }
+  .ed-photo-setting-icon { display: inline-flex; } /* the photo switch keeps a sign of what it is */
 }
+.ed-tools.is-tight .ed-photo-setting-icon { display: inline-flex; }
 @media (max-width: 1040px) {
   .ed-tool-label { display: none; }
   .ed-tool { padding: 0 7px; }
@@ -459,6 +461,14 @@
 .ed-photo-thumb { width: 26px; height: 26px; object-fit: cover; border-radius: 50%; }
 .ed-photo-icon { display: inline-flex; color: var(--ink-3); }
 .ed-photo-icon svg.icon { width: 16px; height: 16px; }
+.ed-photo-row { flex-wrap: wrap; }
+.ed-photo-line { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
+.ed-photo-actions { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 0 4px 26px; }
+.ed-photo-actions .btn { color: var(--ink-2); }
+.ed-photo-row.is-off .ed-photo-thumb { opacity: 0.45; }
+.ed-photo-setting { display: inline-flex; align-items: center; gap: 6px; height: 30px; cursor: pointer; }
+.ed-photo-setting-icon { display: none; color: var(--ink-3); }
+.ed-photo-setting-icon svg.icon { width: 16px; height: 16px; }
 .ed-contact-type {
   flex: none;
   width: 92px;

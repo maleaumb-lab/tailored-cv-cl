@@ -200,6 +200,94 @@ test('state: contacts, tags and photo: add, remove, move, undone exactly', () =>
   assertEqual(state.get().header.photo, 'photo-1.png');
 });
 
+test('state: setPhoto: one undo step, unsaved, undone and redone exactly', () => {
+  const state = fresh();
+  assertEqual(state.get().header.photo, null);
+  const before = json(state.get());
+  const result = state.apply({ type: 'setPhoto', name: 'photo-1a2b3c4d.jpg' });
+  assert(result.ok, 'setPhoto applied');
+  assertEqual(state.get().header.photo, 'photo-1a2b3c4d.jpg');
+  assert(state.dirty(), 'unsaved after setPhoto');
+  const after = json(state.get());
+  // A second photo replaces the first: its own step.
+  assert(state.apply({ type: 'setPhoto', name: 'photo-99887766.png' }).ok);
+  assert(state.undo());
+  assertEqual(json(state.get()), after, 'back to the first photo');
+  assert(state.undo());
+  assertEqual(json(state.get()), before, 'one undo step back to no photo');
+  assert(!state.dirty(), 'saved again once undone');
+  assertEqual(state.canUndo(), false);
+  assert(state.redo());
+  assertEqual(json(state.get()), after, 'redo puts the photo back');
+  // Not a name the app makes: refused, nothing changes.
+  for (const bad of ['../x.png', 'photo.gif', '', null, '.hidden.png', 'a/b.jpg']) {
+    assertEqual(state.apply({ type: 'setPhoto', name: bad }).ok, false, String(bad));
+  }
+  assertEqual(json(state.get()), after);
+  // The same photo again makes no step.
+  const steps = state.canUndo();
+  state.apply({ type: 'setPhoto', name: 'photo-1a2b3c4d.jpg' });
+  assert(state.undo() && state.get().header.photo === null && steps, 'still one step');
+});
+
+test('state: setPhotoVisible keeps the photo, one undo step; setPhoto and removePhoto show again', () => {
+  const withPhoto = copy(sample);
+  withPhoto.header.photo = 'photo-1.png';
+  const state = createEditorState(withPhoto, 'classic');
+  const before = json(state.get());
+  assert(!('photo_visible' in state.get().header), 'an older document has no field: shown');
+  assert(state.apply({ type: 'setPhotoVisible', visible: false }).ok);
+  assertEqual([state.get().header.photo, state.get().header.photo_visible], ['photo-1.png', false]);
+  assert(state.dirty());
+  assert(state.apply({ type: 'setPhotoVisible', visible: false }).ok, 'the same again: no step');
+  assert(state.undo());
+  assertEqual(json(state.get()), before, 'one step');
+  assert(!state.dirty());
+  state.redo();
+  assert(state.apply({ type: 'setPhotoVisible', visible: true }).ok);
+  assertEqual(json(state.get()), before, 'shown again: the field is taken away');
+  state.apply({ type: 'setPhotoVisible', visible: false });
+  state.apply({ type: 'setPhoto', name: 'photo-2.png' });
+  assert(state.get().header.photo_visible !== false, 'a new photo is shown');
+  state.apply({ type: 'setPhotoVisible', visible: false });
+  state.apply({ type: 'removePhoto' });
+  assert(!('photo_visible' in state.get().header), 'removed: the next photo and the slot show');
+  assertEqual(state.apply({ type: 'setPhotoVisible', visible: false }).ok, false, 'no photo: nothing to hide');
+  assertEqual(state.apply({ type: 'setPhotoVisible', visible: 'no' }).ok, false);
+});
+
+test('page: the empty photo slot, Add photo, and a hidden photo', () => {
+  const box = document.createElement('div');
+  box.style.cssText = 'width: 900px; height: 600px; overflow: auto';
+  document.body.appendChild(box);
+  const state = fresh();
+  let asked = 0;
+  const page = createPage({ state, scroller: box, onAddPhoto: () => { asked += 1; } });
+  box.appendChild(page.element);
+  page.render();
+  const slot = () => page.sheet().querySelector('[data-photo-slot]');
+  assert(slot(), 'a résumé without a photo shows the slot');
+  slot().click();
+  assertEqual(asked, 1, 'the slot asks for a photo');
+  slot().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  assertEqual(asked, 2, 'Enter on the slot too');
+  state.apply({ type: 'setPhoto', name: 'photo-1.png' });
+  page.setPhoto('data:image/png;base64,iVBORw0KGgo=');
+  assertEqual(slot(), null, 'no slot once there is a photo');
+  assert(page.sheet().querySelector('img.doc-photo'), 'the photo is drawn at once');
+  state.apply({ type: 'setPhotoVisible', visible: false });
+  assertEqual(page.sheet().querySelectorAll('img.doc-photo, [data-photo-slot]').length, 0, 'hidden: no photo, no slot');
+  state.undo();
+  assert(page.sheet().querySelector('img.doc-photo'), 'undo shows it again');
+  page.destroy();
+  box.remove();
+  // Without onAddPhoto (no way to add one), no slot.
+  const other = createPage({ state: fresh(), scroller: document.createElement('div') });
+  other.render();
+  assertEqual(other.sheet().querySelector('[data-photo-slot]'), null);
+  other.destroy();
+});
+
 test('state: template and a whole version: replaced, undone exactly', () => {
   roundTrip({ type: 'setTemplate', key: 'modern' }, (after, before, result, state) => assertEqual(state.template(), 'modern'));
   const other = copy(sample);

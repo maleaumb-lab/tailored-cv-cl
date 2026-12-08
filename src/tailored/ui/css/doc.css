@@ -1340,6 +1340,98 @@
   display: inline-block;
 }
 
+/* The editor's empty photo slot (render.js photoSlot): where the template puts the photo, at
+   the template's photo size, but out of the flow, so the page breaks stay those of the
+   printed page. Never printed. */
+.doc-sheet.is-editable .doc-header,
+.doc-sheet.is-editable .doc-side-head {
+  position: relative;
+}
+
+.doc-photo-slot-box {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+/* Banner: inside the band's padding. Compact: at the top, as its photo. Ledger draws its photo
+   left of the name; the slot keeps to the right, where it covers nothing. */
+.doc-tpl-banner .doc-photo-slot-box {
+  right: 6mm;
+}
+
+.doc-tpl-compact .doc-photo-slot-box {
+  top: 1mm;
+  transform: none;
+}
+
+/* Modern and Contrast put the photo at the top of the side column, above the contacts: a slot
+   there would cover them, so it is a small "Add photo" tab just above the column instead (in
+   the page's top margin). */
+.doc-tpl-modern .doc-side-head .doc-photo-slot-box,
+.doc-tpl-contrast .doc-side-head .doc-photo-slot-box {
+  top: auto;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  display: flex;
+  justify-content: center;
+  padding-bottom: 2.5mm;
+  transform: none;
+}
+
+.doc-sheet .doc-side-head .doc-photo-frame.doc-photo-slot {
+  width: auto;
+  height: 6.5mm;
+  padding: 0 1.5mm;
+  border-radius: 999px;
+}
+
+/* Modern: in the 7 mm the column leaves above its first title. */
+.doc-tpl-modern .doc-side-head .doc-photo-slot-box {
+  padding-bottom: 1mm;
+}
+
+.doc-sheet.doc-tpl-modern .doc-side-head .doc-photo-frame.doc-photo-slot {
+  height: 5.2mm;
+}
+
+.doc-sheet .doc-photo-frame.doc-photo-slot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  border: 0.3mm dashed #B9AD9C;
+  background: rgba(255, 253, 248, 0.92);
+  box-shadow: none;
+  color: #8A7E6E;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.doc-sheet .doc-photo-frame.doc-photo-slot:hover,
+.doc-sheet .doc-photo-frame.doc-photo-slot:focus-visible,
+.doc-sheet .doc-photo-frame.doc-photo-slot.is-drop {
+  border-color: #2F5D46;
+  color: #2F5D46;
+  outline: none;
+}
+
+.doc-photo-slot-label {
+  padding: 0 2mm;
+  font: 600 7pt/1.25 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  letter-spacing: 0.02em;
+  text-align: center;
+}
+
+/* A photo frame takes a dropped image too (the editor's Change photo). */
+.doc-sheet.is-editable .doc-photo-frame.is-drop {
+  outline: 0.6mm dashed #2F5D46;
+  outline-offset: 0.6mm;
+}
+
 /* ---------- screen: the sheet and its page breaks ---------- */
 
 @media screen {
@@ -1395,8 +1487,9 @@
     transform: none !important;
   }
 
-  .doc-page-guide {
-    display: none;
+  .doc-page-guide,
+  .doc-photo-slot-box {
+    display: none !important;
   }
 
   .doc-sheet [data-pushed] {

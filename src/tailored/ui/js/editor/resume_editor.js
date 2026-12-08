@@ -8,7 +8,8 @@
 //
 // Top bar: the document (title, language, the list of the profile's résumés with New,
 // Rename, Duplicate, Delete), the save state, History, Save, Download PDF.
-// Tool row: Undo, Redo | Template | Zoom | Mark as sent, Tailor, Aa, Structure panel.
+// Tool row: Undo, Redo | Template | Photo (shown or not) | Zoom | Mark as sent, Tailor, Aa,
+// Structure panel.
 //
 // renderResumeEditor({state, params}) -> the view; params.documentId opens that document.
 // leaveResumeEditor(): another view is shown. confirmLeaveEditor() -> Promise<bool> (every
@@ -54,13 +55,41 @@ export function confirmLeaveEditor() {
 }
 
 async function loadPhoto(s, view) {
+  const name = s.state.get().header.photo;
+  s.photoName = name;
   try {
     const data = await call('document_photo', s.doc.id);
-    s.photoUrl = data.data_url;
+    photoCache(s)[name] = data.data_url;
+    if (s.photoName === name) s.photoUrl = data.data_url;
   } catch (ignored) {
     s.photoUrl = null; // no photo on the page; the panel says the document names one
   }
   view.photoChanged();
+}
+
+// The photos seen in this session, by name: undo, redo and a restored version switch between
+// them without asking Python again.
+function photoCache(s) {
+  if (!s.photos) s.photos = {};
+  return s.photos;
+}
+
+// header.photo changed (Add, Change, Remove, undo, redo, a restored version): the page and the
+// panel follow with that photo's image.
+function followPhoto(s, view) {
+  const name = s.state.get().header.photo || null;
+  if (name === (s.photoName || null)) return;
+  s.photoName = name;
+  const known = name ? photoCache(s)[name] : null;
+  s.photoUrl = known || null;
+  view.photoChanged();
+  if (!name || known) return;
+  call('document_photo', s.doc.id, name).then((data) => {
+    photoCache(s)[name] = data.data_url;
+    if (s.photoName !== name) return;
+    s.photoUrl = data.data_url;
+    view.photoChanged();
+  }, () => {}); // a missing photo leaves its place empty
 }
 
 // ---------------------------------------------------------------------------
@@ -133,7 +162,7 @@ async function createResume(ctx, title, lang) {
 // ---------------------------------------------------------------------------
 // The résumé's page, panel and tools
 
-function build({ ctx, session: s, state, stage, showToast, guard, dropSession }) {
+function build({ ctx, session: s, state, stage, showToast, showText, guard, dropSession }) {
   // Tailor a résumé to a job ad: this résumé (saved first) is the one to start from. In the tool
   // row, which has room for it (the top bar would squeeze the title).
   const tailorButton = h('button', { type: 'button', class: 'btn btn-quiet ed-tool ed-tailor', title: t('tailor.editor_hint'), 'aria-label': t('tailor.editor_button') }, icon('spark'), h('span', { class: 'ed-tool-label', text: t('tailor.editor_button') }));
@@ -166,10 +195,55 @@ function build({ ctx, session: s, state, stage, showToast, guard, dropSession })
     });
   }
 
+  // The photo: the file window (Add photo, Change photo, the page's empty slot) or a dropped
+  // image; Python keeps a copy and the editor names it (one undo step, unsaved until saved).
+  let photoBusy = false;
+  async function addPhoto(file) {
+    if (photoBusy) return;
+    photoBusy = true;
+    try {
+      const result = file
+        ? await call('document_photo_add_dropped', s.doc.id, file.name, await readBase64(file))
+        : await call('document_photo_choose', s.doc.id);
+      if (!result || result.cancelled || editor.session() !== s) return;
+      photoCache(s)[result.name] = result.data_url;
+      const applied = state.apply({ type: 'setPhoto', name: result.name });
+      if (!applied.ok) showToast(applied.reason, applied.vars);
+    } catch (exc) {
+      if (exc && exc.code === 'cancelled') return;
+      showText(errorText(exc));
+    } finally {
+      photoBusy = false;
+    }
+  }
+
+  // The tool row's switch: the photo on the page or kept off it (header.photo_visible).
+  const photoSwitch = h('input', {
+    type: 'checkbox', class: 'switch', id: 'ed-photo-switch', role: 'switch', 'aria-label': t('editor.photo.show'),
+    on: { change: () => {
+      const result = state.apply({ type: 'setPhotoVisible', visible: photoSwitch.checked });
+      if (!result.ok) showToast(result.reason, result.vars);
+    } },
+  });
+  const photoSetting = h('div', { class: 'ed-group' }, h('label', { class: 'ed-photo-setting', for: 'ed-photo-switch', title: t('editor.photo.show') },
+    h('span', { class: 'ed-photo-setting-icon', 'aria-hidden': 'true' }, icon('photo')),
+    h('span', { class: 'ed-group-label', text: t('editor.photo.label') }), photoSwitch));
+  function refreshPhotoSwitch() {
+    const header = state.get().header;
+    photoSwitch.checked = header.photo_visible !== false;
+    photoSetting.hidden = !header.photo; // no photo: nothing to show or hide (the page's slot adds one)
+  }
+  refreshPhotoSwitch();
+
   const page = createPage({
     state,
     scroller: stage,
     photoUrl: s.photoUrl,
+    onAddPhoto: () => addPhoto(null),
+    onDropPhoto: (file) => {
+      if (file.size > MAX_DROP_BYTES) showText(errorText({ code: 'too_big' }));
+      else addPhoto(file);
+    },
     onNotice: showToast,
     confirmDelete,
     chooseSectionType,
@@ -183,18 +257,50 @@ function build({ ctx, session: s, state, stage, showToast, guard, dropSession })
     chooseSectionType,
     toggled: toggled,
     photoUrl: () => s.photoUrl,
+    addPhoto: () => addPhoto(null),
     editLink: (opts) => dialogs.linkPopover(opts),
+  });
+
+  const view = {
+    photoChanged() {
+      page.setPhoto(s.photoUrl);
+      panel.refresh();
+    },
+  };
+  const unsubscribe = state.subscribe(() => {
+    refreshPhotoSwitch();
+    followPhoto(s, view);
   });
 
   return {
     page,
     panel,
     tools: [tailorButton],
-    photoChanged() {
-      page.setPhoto(s.photoUrl);
-      panel.refresh();
-    },
+    docTools: [photoSetting],
+    photoChanged: view.photoChanged,
+    cleanup: [unsubscribe],
   };
+}
+
+// A dropped photo reaches the page, not Python: its bytes go as base64 (Python checks the
+// size again after decoding, and makes a large photo smaller).
+const MAX_DROP_BYTES = 25 * 1024 * 1024;
+
+function readBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      const text = String(reader.result || '');
+      resolve(text.slice(text.indexOf(',') + 1)); // "data:<type>;base64,<data>"
+    });
+    reader.addEventListener('error', () => reject({ code: 'bad_file' }));
+    reader.addEventListener('abort', () => reject({ code: 'bad_file' }));
+    try {
+      reader.readAsDataURL(file);
+    } catch (exc) {
+      reject({ code: 'bad_file' });
+    }
+  });
 }
 
 // The sections folded open or shut in the panel, for the session.

@@ -889,4 +889,78 @@ test('fitToWidth: scales the sheet down to the width, never up', () => {
   stage.textContent = '';
 });
 
+// ---------- the photo: shown, hidden, the editor's empty slot ----------
+
+const PNG_URL = 'data:image/png;base64,iVBORw0KGgo=';
+const slotOf = (sheet) => sheet.querySelector('[data-photo-slot]');
+
+for (const { key } of templates.list()) {
+  test(`photo ${key}: photo_visible false keeps it off the page; an older document without the field shows it`, () => {
+    const content = copy(sample);
+    content.header.photo = 'photo-abc.png';
+    assert(!('photo_visible' in content.header), 'the sample is an older document');
+    for (const editable of [false, true]) {
+      let sheet = render.renderDocument(content, key, { editable, showHidden: !editable ? false : true, photoUrl: PNG_URL, photoSlot: editable });
+      assertEqual(sheet.querySelectorAll('img.doc-photo').length, 1, 'no field: shown');
+      content.header.photo_visible = true;
+      sheet = render.renderDocument(content, key, { editable, showHidden: true, photoUrl: PNG_URL, photoSlot: editable });
+      assertEqual(sheet.querySelectorAll('img.doc-photo').length, 1, 'true: shown');
+      content.header.photo_visible = false;
+      sheet = render.renderDocument(content, key, { editable, showHidden: true, photoUrl: PNG_URL, photoSlot: editable });
+      assertEqual(sheet.querySelectorAll('img.doc-photo, .doc-photo-frame').length, 0, 'false: off the page, no slot either');
+      const block = render.renderBlock(content, key, { editable, showHidden: true, photoUrl: PNG_URL }, templates.get(key).layout === 'sidebar' ? 'contacts' : 'header');
+      assertEqual(block.querySelectorAll('img.doc-photo').length, 0, 'the block update too');
+      delete content.header.photo_visible;
+    }
+  });
+
+  test(`photo ${key}: the empty slot shows only when editing a résumé without a photo`, () => {
+    const content = copy(sample);
+    let sheet = render.renderDocument(content, key, { editable: true, showHidden: true, photoSlot: true });
+    const slot = slotOf(sheet);
+    assert(slot, 'editing, no photo: the slot');
+    assert(slot.classList.contains('doc-photo-frame'), "at the template's photo size");
+    assertEqual(slot.getAttribute('role'), 'button');
+    assertEqual(slot.textContent, i18n.t('doc.photo_slot'));
+    assertEqual(slot.closest('[contenteditable]').getAttribute('contenteditable'), 'false');
+    for (const opts of [
+      { editable: false, showHidden: false, photoSlot: true }, // read-only, print
+      { editable: false, showHidden: true, photoSlot: true }, // the import preview, history
+      { editable: true, showHidden: true }, // not asked for
+    ]) {
+      sheet = render.renderDocument(content, key, opts);
+      assertEqual(slotOf(sheet), null, JSON.stringify(opts));
+    }
+    content.header.photo = 'photo-abc.png';
+    sheet = render.renderDocument(content, key, { editable: true, showHidden: true, photoSlot: true, photoUrl: PNG_URL });
+    assertEqual(slotOf(sheet), null, 'a photo: no slot');
+  });
+
+  test(`photo ${key}: the slot does not move a page break`, () => {
+    const stage = document.getElementById('stage');
+    stage.textContent = '';
+    const content = copy(sample);
+    const s2 = content.sections.find((s) => s.id === 's2');
+    for (let n = 0; n < 4; n += 1) s2.entries.push(...copy(s2.entries).map((e) => ({ ...e, id: `${e.id}p${n}`, bullets: e.bullets.map((b) => ({ ...b, id: `${b.id}p${n}` })) })));
+    const measure = (photoSlot) => {
+      const sheet = render.renderDocument(content, key, { editable: true, showHidden: true, photoSlot });
+      stage.appendChild(sheet);
+      const { pages } = render.layoutPages(sheet);
+      const top = sheet.getBoundingClientRect().top;
+      const units = Array.from(sheet.querySelectorAll('.doc-keep')).map((el) => Math.round((el.getBoundingClientRect().top - top) * 10) / 10);
+      const header = sheet.querySelector('.doc-header').getBoundingClientRect().height;
+      const hasSlot = Boolean(slotOf(sheet));
+      stage.textContent = '';
+      return { pages, units, header, hasSlot };
+    };
+    const without = measure(false);
+    const withSlot = measure(true);
+    assert(withSlot.hasSlot && !without.hasSlot);
+    assert(without.pages >= 2, `pages ${without.pages}`);
+    assertEqual(withSlot.pages, without.pages, 'same page count');
+    assertEqual(withSlot.header, without.header, 'same header height');
+    assertEqual(withSlot.units, without.units, 'every block where it was');
+  });
+}
+
 run();

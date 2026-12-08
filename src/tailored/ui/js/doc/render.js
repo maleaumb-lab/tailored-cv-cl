@@ -4,7 +4,7 @@
 // on its sheet unchanged.
 //
 // renderDocument(content, templateKey, opts) -> the sheet element (div.doc-sheet).
-//   opts: {editable, showHidden, photoUrl}
+//   opts: {editable, showHidden, photoUrl, photoSlot}
 //   - editable: every field of the section type is shown, empty ones with a placeholder
 //     (data-placeholder, drawn by doc.css); links are not made live (no <a> outside rich text).
 //   - showHidden: hidden sections and entries are rendered, dimmed (class is-hidden);
@@ -12,7 +12,10 @@
 //   When reading (not editable), an entry with no text at all and a section with no entry
 //   left to show are left out too (no title over nothing).
 //   - photoUrl: a data:image/png or data:image/jpeg URL (from Api.document_photo), shown when
-//     header.photo is set. Anything else is ignored.
+//     header.photo is set and header.photo_visible is not false. Anything else is ignored.
+//   - photoSlot: with editable, a résumé without a photo shows an empty slot where the
+//     template puts the photo (div.doc-photo-slot[data-photo-slot], the editor's "Add photo").
+//     It takes no room (doc.css), so the page breaks are those of the printed page.
 // Every text field carries data-path (ids, never indexes; tags use their index:
 // "sections.s4.entries.e7.tags.0") and data-field (the content key: name, title, label,
 // organisation, place, start, end, link, text, or "tag"). Fields with inline formatting
@@ -102,9 +105,23 @@ export function nameField(name, ctx, path = 'header.name') {
   return el;
 }
 
+// The photo where the template puts it; none when header.photo_visible is false (the photo is
+// kept, off the page). With no photo, an editable sheet asked for a photoSlot gets an empty
+// slot there instead: out of the flow (doc.css), so it never moves a page break, and never
+// printed.
 function photo(content, ctx) {
-  if (!content.header.photo || typeof ctx.photoUrl !== 'string' || !PHOTO_URL.test(ctx.photoUrl)) return null;
-  return h('div', { class: 'doc-photo-frame' }, h('img', { class: 'doc-photo', src: ctx.photoUrl, alt: '' }));
+  const header = content.header;
+  if (header.photo_visible === false) return null;
+  if (header.photo && typeof ctx.photoUrl === 'string' && PHOTO_URL.test(ctx.photoUrl)) {
+    return h('div', { class: 'doc-photo-frame' }, h('img', { class: 'doc-photo', src: ctx.photoUrl, alt: '' }));
+  }
+  if (header.photo || !ctx.editable || !ctx.photoSlot) return null;
+  const label = known('doc.photo_slot') ? t('doc.photo_slot') : '';
+  return h('div', { class: 'doc-photo-slot-box', contenteditable: 'false' },
+    h('div', {
+      class: 'doc-photo-frame doc-photo-slot', 'data-photo-slot': '', role: 'button', tabindex: '0',
+      'aria-label': label || null, title: label || null,
+    }, h('span', { class: 'doc-photo-slot-label', 'aria-hidden': 'true', text: label })));
 }
 
 function contactItem(contact, ctx) {
@@ -337,6 +354,7 @@ function context(content, templateKey, opts) {
     editable: Boolean(o.editable),
     showHidden: Boolean(o.showHidden),
     photoUrl: o.photoUrl,
+    photoSlot: Boolean(o.photoSlot),
     language: content && content.language === 'fr' ? 'fr' : 'en',
   };
 }

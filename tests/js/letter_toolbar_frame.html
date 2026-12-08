@@ -21,7 +21,7 @@
     import { call } from '/js/bridge.js';
     import * as i18n from '/js/i18n.js';
     import { renderLetterEditor } from '/js/editor/letter_editor.js';
-    import { renderResumeEditor } from '/js/editor/resume_editor.js';
+    import { renderResumeEditor, resumeEditorSession } from '/js/editor/resume_editor.js';
 
     const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     async function until(check) {
@@ -100,6 +100,8 @@
         main.replaceChildren(renderView({ state: { active: profile }, params: {}, setParams: () => {}, go: () => {} }));
         await until(() => main.querySelector('.ed-page .doc-sheet') && main.querySelector('.ed-sent:not([hidden])'));
         await until(() => main.querySelector('.lbl-panel .lbl-switch')); // keyword labels loaded
+        // The résumé with a photo: its Photo switch is in the tool row too (the widest row).
+        if (name === 'resume') resumeEditorSession().state.apply({ type: 'setPhoto', name: 'photo-12345678.png' });
         await sleep(100);
         out[name] = measure(main);
       }

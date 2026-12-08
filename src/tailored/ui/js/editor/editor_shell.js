@@ -5,7 +5,8 @@
 //
 // Top bar: the document (title, language, the list of the profile's documents of this kind),
 // the save state, History, Save, Download PDF.
-// Tool row: Undo, Redo | Template | Zoom | the kind's own tools, Mark as sent, Aa, Structure.
+// Tool row: Undo, Redo | Template | the kind's settings | Zoom | the kind's own tools, Mark as
+// sent, Aa, Structure.
 //
 // The open document lives in its editor for the whole session: switching to another view and
 // back keeps it, unsaved changes included, without a question. The question (Save, Discard,
@@ -20,7 +21,8 @@
 //     newForm(ctx, onCreated(id)) -> {form, focus()}  the New dialog and the empty state's form
 //     opened(session, repaint)                        after a document is opened (optional)
 //     build({ctx, session, state, stage, showToast, showText, setNotice}) -> {
-//       page, panel, tools: [elements before Mark as sent], statusExtra(): text,
+//       page, panel, tools: [elements before Mark as sent], docTools: [.ed-group elements: the
+//       document's settings, after the template], statusExtra(): text,
 //       photoChanged(), cleanup: [fn]}
 //   }
 // ctx (from main.js): {state, params, setParams(params), go(view, params)}
@@ -522,6 +524,7 @@ export function createDocumentEditor(kind) {
       on: { change: (event) => apply({ type: 'setTemplate', key: event.currentTarget.value }) },
     }, templates.list().map(({ key, nameKey }) => h('option', { value: key, text: t(nameKey) })));
     templatePicker.value = state.template();
+    const templateGroup = h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.template') }), templatePicker);
     const zoomPicker = segmented('ed-zoom', t('editor.zoom'), ui.zoom, [['fit', t('editor.zoom.fit')], ['100', t('editor.zoom.full')]], (value) => {
       ui.zoom = value;
       page.setZoom(value);
@@ -531,7 +534,7 @@ export function createDocumentEditor(kind) {
     const endGroup = h('div', { class: 'ed-group ed-group-end' }, applicationTool(s.doc, { ...ctx, notify: (text) => showText(text) }), panelToggle); // Analytics: Mark as sent
     const tools = h('div', { class: 'ed-tools', role: 'toolbar', 'aria-label': t('editor.tools') },
       h('div', { class: 'ed-group' }, undoButton, redoButton),
-      h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.template') }), templatePicker),
+      templateGroup,
       h('div', { class: 'ed-group' }, h('span', { class: 'ed-group-label', 'aria-hidden': 'true', text: t('editor.zoom') }), zoomPicker),
       endGroup);
 
@@ -578,6 +581,8 @@ export function createDocumentEditor(kind) {
     const { page, panel } = parts;
     stage.append(page.element);
     for (const tool of parts.tools || []) endGroup.insertBefore(tool, panelToggle); // after Mark as sent
+    // The document's own settings (the résumé's photo switch): groups after the template.
+    templateGroup.after(...(parts.docTools || []));
     cleanup.push(() => page.destroy(), () => panel.destroy(), () => clearTimeout(toastTimer), ...(parts.cleanup || []));
 
     // ---- Typography: fonts per part, a tab beside the structure tree, and the "Aa" button ----
