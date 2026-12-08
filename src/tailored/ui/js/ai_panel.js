@@ -20,6 +20,7 @@ function taskTitle(task) {
   if (task === 'ping') return t('ai.task.ping');
   if (task === 'label_notes') return t('ai.task.label_notes');
   if (task === 'tailor_resume') return t('ai.task.tailor_resume');
+  if (task === 'score_offers') return t('ai.task.score_offers'); // Job Spotter
   return t('ai.task.other');
 }
 

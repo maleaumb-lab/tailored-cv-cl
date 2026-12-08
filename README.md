@@ -79,6 +79,29 @@ Open **Cover Letter Editor** in the sidebar. It works like the Résumé Editor: 
   application then records this letter) work as for a résumé. A cover letter cannot be the starting point of
   **Tailor to a job ad**: choose a résumé for that.
 
+### Job Spotter
+
+Open **Job Spotter** in the sidebar to collect the job offers you come across and see which ones fit you best.
+**The app never searches job sites by itself and never goes online for this section**: offers come in only when you
+paste them or give it a file.
+
+- **Add offers**: paste one offer or a whole job alert email (the offers in it are split apart), with an optional
+  link, or choose or drop files: .txt, .md, .eml (the text of the email; attachments are ignored), .pdf with text
+  in it, and .docx. The title, company, place, contract, start date and language are guessed from the text, in
+  English and French; every guess can be corrected. The same offer added twice is kept once.
+- **My targets**: the job titles you want, keywords to look for or to avoid, places you want or avoid, the
+  languages of the job, and the résumé to compare with. **Fill from my résumé** proposes targets from that résumé.
+- **Quick score** (0 to 100): worked out on your Mac from your targets and your résumé, always the same for the
+  same offer, with the reasons listed. **Rate with AI** (optional, 10 offers at a time) goes through the AI you
+  chose in Settings; your contacts are left out of what is sent.
+- **More like this** and **Less like this** move similar offers a little up or down; click again to undo.
+- **Table** or **Cards**, filters by stage, score and text. Each offer has a sheet with its fields, its original
+  text, a note, its stage (New, Shortlisted, Applied, Interview, Offer, Rejected, Archived), and the buttons
+  **Tailor my résumé for this offer**, **Write a cover letter**, **Mark as applied** and **Open the offer**.
+  An offer becomes Applied on its own when its application is marked as sent in Analytics.
+- Deleting an offer keeps the job ads, résumés, letters and applications made from it. **Download my data**
+  and **Import** carry your offers and targets.
+
 ### Install (3 steps)
 
 You need a Mac with macOS 11 (Big Sur) or later and an internet connection. You do not need to be technical.
@@ -188,6 +211,32 @@ sur la page, et le panneau **Structure** à droite liste les parties de la lettr
 - **Enregistrer**, **Historique**, **Annuler** et **Rétablir**, **Télécharger le PDF** (une page A4) et
   **Marquer comme envoyée** (la candidature retient alors cette lettre) fonctionnent comme pour un CV. Une lettre
   ne peut pas servir de point de départ à **Adapter à une annonce** : choisissez un CV pour cela.
+
+### Repérage d'offres
+
+Ouvrez **Repérage d'offres** dans la barre latérale pour rassembler les offres d'emploi que vous trouvez et voir
+celles qui vous correspondent le mieux. **L'application ne cherche jamais d'elle-même sur les sites d'emploi et ne
+va jamais en ligne pour cette partie** : les offres n'arrivent que si vous les collez ou lui donnez un fichier.
+
+- **Ajouter des offres** : collez une offre ou un e-mail d'alerte entier (les offres qu'il contient sont séparées),
+  avec un lien facultatif, ou choisissez ou déposez des fichiers : .txt, .md, .eml (le texte de l'e-mail ; les
+  pièces jointes sont ignorées), .pdf contenant du texte et .docx. L'intitulé, l'entreprise, le lieu, le contrat,
+  la date de début et la langue sont devinés à partir du texte, en français et en anglais ; chaque champ peut être
+  corrigé. Une même offre ajoutée deux fois n'est gardée qu'une fois.
+- **Mes cibles** : les intitulés de poste voulus, les mots-clés à chercher ou à éviter, les lieux souhaités ou à
+  éviter, les langues du poste et le CV de référence. **Remplir depuis mon CV** propose des cibles tirées de ce CV.
+- **Note rapide** (de 0 à 100) : calculée sur votre Mac à partir de vos cibles et de votre CV, toujours la même
+  pour la même offre, avec ses raisons. **Noter avec l'IA** (facultatif, 10 offres à la fois) passe par l'IA
+  choisie dans les Réglages ; vos coordonnées sont retirées de ce qui est envoyé.
+- **Plus comme celle-ci** et **Moins comme celle-ci** font monter ou descendre un peu les offres semblables ; un
+  second clic annule.
+- **Tableau** ou **Cartes**, filtres par étape, note et texte. Chaque offre a une fiche avec ses champs, son texte
+  d'origine, une remarque, son étape (Nouvelle, Retenue, Postulée, Entretien, Proposition, Refusée, Archivée) et
+  les boutons **Adapter mon CV à cette offre**, **Écrire une lettre de motivation**, **Marquer comme postulée** et
+  **Ouvrir l'offre**. Une offre passe d'elle-même à Postulée quand sa candidature est marquée comme envoyée dans
+  Statistiques.
+- Supprimer une offre conserve les annonces, CV, lettres et candidatures créés à partir d'elle. **Télécharger mes
+  données** et **Importer** emportent vos offres et vos cibles.
 
 ### Installation (3 étapes)
 
