@@ -238,12 +238,12 @@ _MORE_STREETS = re.compile(
     r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
     r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
 _VIA = re.compile(r"(?<!\w)Via(?!\w)")
-# A postcode token: 4 or 5 digits, with a country prefix ("CH-1003", "F-75011") or not; a US
-# ZIP+4 ("94105-1234"); a Dutch postcode before its town ("1012 AB Amsterdam", never one that
-# starts with a year: "2019 AB Testing"). A year 1900 to
-# 2099 written alone is not one.
+# Bare years are excluded below. A Dutch postcode can start with one, so recognise its
+# two letters first and keep the common prose phrase "AB Testing" out of that branch.
 _POSTCODE = re.compile(
-    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?(?:\d{5}-\d{4}|(?!19|20)\d{4} ?[A-Z]{2}(?=\s+[A-ZÀ-Ý])|\d{4,5})(?![\w.,%/-])")
+    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?"
+    r"(?:\d{5}-\d{4}|(?P<dutch>\d{4} ?(?!AB\s+(?i:testing)\b)[A-Z]{2})(?=\s+[A-ZÀ-Ý]|\s*$)"
+    r"|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
 _PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
 _CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
@@ -357,6 +357,14 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                 token = match.group(0)
                 if _year(token):
                     continue
+                if match.group("dutch"):
+                    town = segment[match.end():].split()
+                    if not town:
+                        if in_contact_zone:
+                            spans.append((seg_at + match.start(), seg_at + match.end()))
+                        continue
+                    if not (_place(town) or _caps_town(town)):
+                        continue
                 if in_contact_zone:
                     keep = _zone_sign(text, segment, match, has_contact)
                 else:
