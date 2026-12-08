@@ -304,12 +304,14 @@ test('typing stays cheap with 300 labels (no scan of the other fields)', () => {
     }
   }
   // Counted, not timed (a time limit failed now and then on a busy machine): a label of another
-  // field is never read beyond its path, and stays the same object.
+  // field is never read beyond its path, its path is read only a few times in all (no loop over
+  // the 300 labels at each keystroke), and it stays the same object.
   let reads = 0;
+  let pathReads = 0;
   const watched = new Set();
   content.labels = list.slice(0, 300).map((l) => {
     if (l.path === B2) return l;
-    const proxy = new Proxy(l, { get(target, key) { if (key !== 'path') reads += 1; return target[key]; } });
+    const proxy = new Proxy(l, { get(target, key) { if (key === 'path') pathReads += 1; else reads += 1; return target[key]; } });
     watched.add(proxy);
     return proxy;
   });
@@ -317,12 +319,16 @@ test('typing stays cheap with 300 labels (no scan of the other fields)', () => {
   let time = 0;
   const state = createEditorState(content, 'classic', { now: () => (time += 5000) });
   reads = 0;
+  pathReads = 0;
   let value = rules.valueAt(content, B2);
   for (let i = 0; i < 200; i += 1) {
     value += 'x';
     assert(state.apply({ type: 'setText', path: B2, value, source: 'page' }).ok);
   }
   assertEqual(reads, 0, 'reads of labels on other fields');
+  // At most 2 path reads per keystroke on average: one index of the fields (300 reads) fits;
+  // a loop over all the labels at each keystroke would read 60,000.
+  assert(pathReads <= 2 * 200, `${pathReads} path reads for 200 keystrokes`);
   const after = state.get().labels;
   assertEqual(after.filter((l) => watched.has(l)).length, watched.size);
   assertEqual(rules.clean(state.get()).dropped, 0);

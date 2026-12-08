@@ -272,11 +272,25 @@ def _choice(alternate: Any) -> Any:
     return next((c for c in alternate if c.tag == _CHOICE), None)
 
 
-def _hidden(run: Any) -> bool:
-    """A run marked hidden (w:vanish in its own properties): not shown, so not imported."""
+def _hidden(run: Any, styles: Any = None, para_sid: Optional[str] = None) -> bool:
+    """A run marked hidden (w:vanish), in its own properties or else through its character
+    style, then its paragraph's style (each with the styles it is based on): not shown, so not
+    imported. The reader and the cross-check both ask here."""
     props = run.find(_w("rPr"))
     node = props.find(_w("vanish")) if props is not None else None
+    if node is None and styles is not None:
+        rs = props.find(_w("rStyle")) if props is not None else None
+        char_sid = rs.get(_w("val")) if rs is not None else None
+        node = styles.run_prop(char_sid, "vanish") if char_sid else None
+        if node is None:
+            node = styles.run_prop(para_sid or styles.default_para, "vanish")
     return bool(_on(node))
+
+
+def _para_sid(p: Any) -> Optional[str]:
+    ppr = p.find(_w("pPr"))
+    ps = ppr.find(_w("pStyle")) if ppr is not None else None
+    return ps.get(_w("val")) if ps is not None else None
 
 
 def _math_text(node: Any) -> str:
@@ -548,7 +562,7 @@ class _Docx:
                     walk(child, self.link_target(part, child.get("{%s}id" % R)))
                     continue
                 if tag == _R:
-                    if _hidden(child):
+                    if _hidden(child, self.styles, sid):
                         if "".join(t.text or "" for t in child.iter(_T)).strip():
                             self.warn("hidden")
                         continue
@@ -713,7 +727,7 @@ def _docx(path: Path) -> Dict[str, Any]:
     # A header or footer repeated in each section is read once: the same key (the words of the
     # part, as the cross-check reads them) decides for the reader and for the check.
     all_headers = headers  # the photo may be in a header without words
-    headers, footers = _unique_parts(headers), _unique_parts(footers)
+    headers, footers = _unique_parts(headers, reader.styles), _unique_parts(footers, reader.styles)
     for hpart in headers:
         reader.blocks(hpart.element, hpart, "header")
     reader.blocks(document.element.body, part, "body")
@@ -727,7 +741,7 @@ def _docx(path: Path) -> Dict[str, Any]:
     check = source_check(
         [document.element.body] + [h.element for h in headers] + [f.element for f in footers]
         + [note for _, _, note in notes],
-        lines, reader.link_words,
+        lines, reader.link_words, reader.styles,
     )
     return {
         "file_type": "docx", "pages": 1, "lines": lines, "photo": _docx_photo(document, all_headers),
@@ -760,37 +774,37 @@ def _note_parts(part: Any) -> List[Tuple[str, Any, Any]]:
     return found
 
 
-def _unique_parts(parts: List[Any]) -> List[Any]:
+def _unique_parts(parts: List[Any], styles: Any = None) -> List[Any]:
     """The header (or footer) parts with different words: a repeated one is read once (an empty
     one is skipped)."""
     out, seen = [], set()
     for part in parts:
-        key = tuple(_WORDS.findall(_raw_text(part.element)))
+        key = tuple(_WORDS.findall(_raw_text(part.element, styles)))
         if key and key not in seen:
             seen.add(key)
             out.append(part)
     return out
 
 
-def _raw_text(root: Any) -> str:
+def _raw_text(root: Any, styles: Any = None) -> str:
     """Every piece of text in ``root`` as Word stores it, read independently of the line reader:
     all w:t and special characters, minus deleted and moved-away text, field codes and the
     fallback copies of drawings; paragraphs and line breaks separate words."""
     out: List[str] = []
 
-    def walk(node: Any) -> None:
+    def walk(node: Any, para_sid: Optional[str] = None) -> None:
         for child in node:
             tag = child.tag
             if not isinstance(tag, str) or tag in _SKIP_TEXT:
                 continue
             if tag == _TR and _deleted_row(child):
                 continue
-            if tag == _R and _hidden(child):
+            if tag == _R and _hidden(child, styles, para_sid):
                 continue
             if tag == _ALT_CONTENT:
                 choice = _choice(child)
                 if choice is not None:
-                    walk(choice)
+                    walk(choice, para_sid)
                 continue
             if tag in (_T, _MATH_T):
                 out.append(child.text or "")
@@ -804,23 +818,23 @@ def _raw_text(root: Any) -> str:
                 continue
             if tag == _P:
                 out.append("\n")
-                walk(child)
+                walk(child, _para_sid(child))
                 out.append("\n")
                 continue
-            walk(child)
+            walk(child, para_sid)
 
     walk(root)
     return "".join(out)
 
 
-def source_check(roots: List[Any], lines: List[Dict[str, Any]], link_words: List[str]) -> Dict[str, Any]:
+def source_check(roots: List[Any], lines: List[Dict[str, Any]], link_words: List[str], styles: Any = None) -> Dict[str, Any]:
     """The words of the file (read straight from its XML) against the words of the lines read
     from it (minus the link addresses the reader wrote in). A difference is shown to the user."""
     from collections import Counter
 
     source = Counter()
     for root in roots:
-        source.update(_WORDS.findall(_raw_text(root)))
+        source.update(_WORDS.findall(_raw_text(root, styles)))
     read = Counter(w for line in lines for w in _WORDS.findall(line["text"]))
     read.subtract(Counter(link_words))
     missing = sorted((source - read).elements())
@@ -884,7 +898,14 @@ PDF_SECONDS = 60.0  # reading a PDF stops after this long (checked between pages
 # own passes cannot be interrupted, so their input is bounded). A dense résumé page drawn letter
 # by letter has about 4,000; at this cap one page takes about 1.5 s here.
 MAX_TEXT_OPS = 15000
+# The page's content once unpacked, the forms it draws (Form XObjects) counted each time they
+# are drawn. pypdf goes through all of it twice and neither pass can be interrupted: about 1 s
+# per MB each on the development Mac. A résumé page is usually under 200 KB (the cap on text
+# pieces above is about 500 KB), so 1 MB leaves room and bounds the late stop to about 1 s.
+MAX_PAGE_CONTENT = 1024 * 1024
 _TEXT_OP = re.compile(rb"(?<![A-Za-z])T[Jj](?![A-Za-z])")
+_DO_OP = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do(?![A-Za-z])")
+_FORM_DEPTH = 8
 _CHECK_ROWS = 200  # the clock is asked again after this many rows of one page
 
 
@@ -922,8 +943,11 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
     two_columns = 0
     for page in reader.pages:
         clock.check()
-        if _text_ops(page) > MAX_TEXT_OPS:
+        size, ops = _page_cost(page)
+        if ops > MAX_TEXT_OPS:
             raise ImportError("import_too_long", "A page of this PDF draws its text in too many pieces to be read.")
+        if size > MAX_PAGE_CONTENT:
+            raise ImportError("import_too_long", "A page of this PDF holds too much drawing to be read.")
         clock.check()
         pieces = _pdf_pieces(page, clock)
         clock.check()
@@ -1021,18 +1045,58 @@ def _pdf_pieces(page: Any, clock: Optional[_Clock] = None) -> List[List[Any]]:
 
 
 def _text_ops(page: Any) -> int:
-    """How many text-drawing operators the page's content holds (without parsing it)."""
+    """How many text-drawing operators the page draws, its forms included (without parsing it)."""
+    return _page_cost(page)[1]
+
+
+def _page_cost(page: Any) -> Tuple[int, int]:
+    """(bytes of content, text-drawing operators) pypdf will go through for the page: its own
+    content, plus each form (Form XObject) as many times as it is drawn, forms inside forms
+    too. Counted without parsing; stops counting once past the caps."""
+    memo: Dict[Any, Tuple[int, int]] = {}
+
+    def cost(data: bytes, resources: Any, depth: int, inside: Tuple[Any, ...]) -> Tuple[int, int]:
+        size, ops = len(data), len(_TEXT_OP.findall(data))
+        if depth >= _FORM_DEPTH:
+            return size, ops
+        forms = {}
+        try:
+            xobjects = resources.get_object().get("/XObject") if resources is not None else None
+            xobjects = xobjects.get_object() if xobjects is not None else {}
+        except Exception:
+            xobjects = {}
+        for match in _DO_OP.finditer(data):
+            if size > MAX_PAGE_CONTENT or ops > MAX_TEXT_OPS:
+                break
+            name = "/" + match.group(1).decode("latin-1")
+            if name not in forms:
+                forms[name] = (0, 0)
+                try:
+                    ref = xobjects.get(name)
+                    key = getattr(ref, "idnum", None) or id(ref)
+                    form = ref.get_object() if ref is not None else None
+                    if form is not None and form.get("/Subtype") == "/Form" and key not in inside:
+                        if key not in memo:
+                            memo[key] = cost(form.get_data(), form.get("/Resources"), depth + 1, inside + (key,))
+                        forms[name] = memo[key]
+                except Exception:
+                    pass
+            size += forms[name][0]
+            ops += forms[name][1]
+        return size, ops
+
     try:
         contents = page.get("/Contents")
         if contents is None:
-            return 0
+            return 0, 0
         contents = contents.get_object()
         parts = list(contents) if isinstance(contents, list) else [contents]
-        return sum(len(_TEXT_OP.findall(part.get_object().get_data())) for part in parts)
+        data = b"\n".join(part.get_object().get_data() for part in parts)
+        return cost(data, page.get("/Resources"), 0, ())
     except ImportError:
         raise
     except Exception:
-        return 0
+        return 0, 0
 
 
 class _PieceIndex:

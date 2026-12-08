@@ -10,7 +10,7 @@ import struct
 import zipfile
 import zlib
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import docx
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -657,3 +657,148 @@ def many_pieces_pdf(path: Path, count: int) -> Path:
     """One page drawn with ``count`` one-letter text objects."""
     items = [(20 + (i % 100) * 5.5, 820 - (i // 100) * 1.3, 2, "abcdefghij"[i % 10], False) for i in range(count)]
     return write_text_pdf(path, [items])
+
+
+# ---------------------------------------------------------------------------
+# Fix round 3
+
+
+def raw_page_pdf(path: Path, content: bytes, forms: Optional[Dict[str, bytes]] = None) -> Path:
+    """One page with the given content stream (Flate-compressed) and Form XObjects by name."""
+    import zlib
+
+    objects: List[bytes] = []
+
+    def add(body: bytes) -> int:
+        objects.append(body)
+        return len(objects)
+
+    def stream(data: bytes, extra: bytes = b"") -> bytes:
+        packed = zlib.compress(data, 9)
+        return b"<< /Length %d /Filter /FlateDecode %s>>\nstream\n" % (len(packed), extra) + packed + b"\nendstream"
+
+    catalog = add(b"")
+    pages_id = add(b"")
+    font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    names = []
+    for name, data in (forms or {}).items():
+        form = add(stream(data, b"/Type /XObject /Subtype /Form /BBox [0 0 595 842] "
+                                b"/Resources << /Font << /F1 %d 0 R >> >> " % font))
+        names.append(b"/%s %d 0 R" % (name.encode(), form))
+    body = add(stream(content))
+    page = add(b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 595 842] /Contents %d 0 R "
+               b"/Resources << /Font << /F1 %d 0 R >> /XObject << %s >> >> >>" % (pages_id, body, font, b" ".join(names)))
+    objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id
+    objects[pages_id - 1] = b"<< /Type /Pages /Kids [%d 0 R] /Count 1 >>" % page
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, obj in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    path.write_bytes(out)
+    return path
+
+
+_SOME_TEXT = b"".join(b"BT /F1 11 Tf 40 %d Td (Camille Durand line %d) Tj ET\n" % (800 - 14 * i, i) for i in range(40))
+
+
+def drawing_bomb_pdf(path: Path, megabytes: float) -> Path:
+    """A small file whose page unpacks to ``megabytes`` of drawing operators (no text)."""
+    line = b"0 0 m 1 1 l S\n"
+    return raw_page_pdf(path, _SOME_TEXT + line * int(megabytes * 1024 * 1024 / len(line)))
+
+
+def form_text_pdf(path: Path, pieces_per_form: int, draws: int) -> Path:
+    """A page that draws one form ``draws`` times; the form draws ``pieces_per_form`` text pieces."""
+    form = b"".join(b"BT /F1 2 Tf %d %d Td (a) Tj ET\n" % (20 + i % 100 * 5, 800 - i // 100) for i in range(pieces_per_form))
+    return raw_page_pdf(path, _SOME_TEXT + b"/Fm1 Do\n" * draws, {"Fm1": form})
+
+
+def styled_hidden_docx(path: Path) -> Path:
+    """Text hidden through a character style (one based on a hidden style too) and through a
+    paragraph style; a run of the hidden paragraph that turns hiding off stays visible."""
+    from docx.enum.style import WD_STYLE_TYPE
+
+    d = docx.Document()
+    secret = d.styles.add_style("Secret", WD_STYLE_TYPE.CHARACTER)
+    secret.font.hidden = True
+    child = d.styles.add_style("SecretChild", WD_STYLE_TYPE.CHARACTER)
+    child.base_style = secret
+    para_style = d.styles.add_style("SecretPara", WD_STYLE_TYPE.PARAGRAPH)
+    para_style.font.hidden = True
+    _para(d, "Camille Durand")
+    p = d.add_paragraph()
+    p.add_run("Shown ")
+    p.add_run("charstyle words").style = "Secret"
+    p.add_run(" based words").style = "SecretChild"
+    hidden = d.add_paragraph("paragraph style words", style="SecretPara")
+    shown = hidden.add_run(" but this")
+    shown.font.hidden = False
+    _para(d, "EXPERIENCE")
+    return _save(d, path)
+
+
+ZONE_RESUME = [
+    "Camille Durand",
+    "10000 hours of flight",
+    "rue des Lilas, Lyon",
+    "Résidence Les Pins, bât. B",
+    "CH-1003 Lausanne | camille@example.com",
+    "Calle Mayor 5, Madrid",
+    "Visit Camille-Durand.fr",
+    "EXPERIENCE",
+    "Office: 75011 PARIS",
+    "F-75011 Paris",
+    "L-1234 Luxembourg",
+    "San Francisco, CA 94105",
+    "Mail stop 94105-1234",
+    "1012 AB Amsterdam",
+    "Hauptstraße 12, 10115 Berlin",
+    "12 Hauptstraße",
+    "Managed 15000 customers across Europe",
+    "ISO 9001 audits",
+    "Top 1000 Paris",
+    "Lyon 2024",
+    "Budget 5000 EUR",
+    "Built with Node.js, Vue.js and ASP.NET",
+    "Read Camille-Durand.fr",
+]
+
+NO_TITLES = [
+    "Camille Durand",
+    "camille@example.com | Lyon",
+    "Data Analyst",
+    "Analyst at Acme",
+    "Planned 2500 deliveries",
+    "Wrote reports",
+    "Led a team",
+    "Built dashboards",
+    "Managed 15000 customers across Europe",
+    "Shipped 12000 parcels to Lyon",
+]
+
+ZONE_LETTER = [
+    "Camille Durand",
+    "Hauptstraße 12",
+    "10115 Berlin",
+    "Visit Camille-Durand.fr",
+    "Acme GmbH",
+    "Calle Mayor 5, Madrid",
+    "Berlin, 3 March 2026",
+    "Dear Ms Blake,",
+    "At my last post I served 15000 customers and logged 10000 hours of flight.",
+    "My portfolio is at Camille-Durand.fr and I work with Node.js and ASP.NET.",
+    "Yours sincerely,",
+    "Camille Durand",
+]
+
+
+def lines_docx(path: Path, texts: Sequence[str]) -> Path:
+    d = docx.Document()
+    for text in texts:
+        _para(d, text)
+    return _save(d, path)

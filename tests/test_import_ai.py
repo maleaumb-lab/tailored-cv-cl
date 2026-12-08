@@ -227,7 +227,7 @@ def test_numbers_are_sent_and_only_postcodes_and_addresses_are_withheld(tmp_path
     ("Founded in 2019", True, [], []),
     ("Lyon 2019", False, [], []),
     ("12 rue des Lilas, 75011 Paris", False, ["12 rue des Lilas"], ["75011"]),
-    ("Grew sales by 3500 units", True, [], ["3500"]),  # the contact zone takes any such number
+    ("Grew sales by 3500 units", True, [], []),  # in the contact zone too: no sign of an address
     ("+33 6 12 34 56 78", True, [], []),
     ("London SW1A 1AA", False, [], ["SW1A 1AA"]),
 ])
@@ -247,3 +247,95 @@ def test_address_pieces(text, zone, streets, postcodes):
 ])
 def test_web_addresses_in_any_case(text, found):
     assert sorted(set(A._domains(text))) == sorted(found)
+
+
+# ---------------------------------------------------------------------------
+# Fix round 3: postcodes in more shapes, a short contact zone, streets in it, domains in any case
+
+
+def _rows(path, kind):
+    extracted = X.extract(path)
+    local = P.parse(extracted["lines"], kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    rows = {int(r.split("|", 1)[0]): r.split("] ", 1)[1] for r in payload["lines"].split("\n")}
+    return rows, {v: k for k, v in mapping.items()}, A.contact_zone(extracted, local)
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_round3_lines_in_both_directions(tmp_path, kind):
+    rows, ph, _ = _rows(F.lines_docx(tmp_path / "z.docx", F.ZONE_RESUME), kind)
+    # outside the contact zone (after the section title): withheld
+    assert rows[9] == "Office: %s PARIS" % ph["75011"]
+    assert rows[10] == "%s Paris" % ph["F-75011"]
+    assert rows[11] == "%s Luxembourg" % ph["L-1234"]
+    assert rows[12] == "San Francisco, CA %s" % ph["94105"]
+    assert rows[13] == "Mail stop %s" % ph["94105-1234"]
+    assert rows[14] == "%s Amsterdam" % ph["1012 AB"]
+    assert rows[15] == "Hauptstraße 12, %s Berlin" % ph["10115"]  # outside the zone: the street needs its number first
+    assert rows[16] == ph["12 Hauptstraße"]
+    # outside the contact zone: sent as written
+    for n in range(17, 23):
+        assert rows[n] == F.ZONE_RESUME[n - 1], rows[n]
+    if kind == "resume":
+        # the top of a résumé is its contact zone
+        assert rows[2] == "10000 hours of flight"  # no other sign of an address on the line
+        assert rows[3] == "%s, Lyon" % ph["rue des Lilas"]
+        assert rows[4] == "%s, %s" % (ph["Résidence Les Pins"], ph["bât. B"])
+        assert rows[5].startswith("%s Lausanne | " % ph["CH-1003"])
+        assert rows[6] == "%s, Madrid" % ph["Calle Mayor 5"]
+        assert rows[7] == "Visit %s" % ph["Camille-Durand.fr"]
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_a_letter_s_blocks_and_body(tmp_path, kind):
+    rows, ph, zone = _rows(F.lines_docx(tmp_path / "l.docx", F.ZONE_LETTER), kind)
+    assert {2, 3, 4, 6} <= zone
+    assert rows[2] == ph["Hauptstraße 12"]
+    assert rows[3] == "%s Berlin" % ph["10115"]
+    assert rows[4] == "Visit %s" % ph["Camille-Durand.fr"]
+    assert rows[6] == "%s, Madrid" % ph["Calle Mayor 5"]
+    assert rows[9] == F.ZONE_LETTER[8]  # 15000 customers, 10000 hours: sent
+    assert rows[10] == "My portfolio is at %s and I work with Node.js and ASP.NET." % ph["Camille-Durand.fr"]
+
+
+def test_without_section_titles_the_zone_stops_after_8_lines(tmp_path):
+    rows, ph, zone = _rows(F.lines_docx(tmp_path / "n.docx", F.NO_TITLES), "resume")
+    assert max(zone) <= 8
+    assert rows[5] == "Planned 2500 deliveries"  # in the zone, no sign of an address
+    assert rows[9] == "Managed 15000 customers across Europe"
+    assert rows[10] == "Shipped 12000 parcels to Lyon"
+
+
+@pytest.mark.parametrize("text, zone, streets, postcodes", [
+    ("75011 PARIS", False, [], ["75011"]),
+    ("Budget 5000 EUR", False, [], []),
+    ("CH-1003 Lausanne", True, [], ["CH-1003"]),
+    ("CH-1003 Lausanne", False, [], ["CH-1003"]),
+    ("CA 94105", False, [], ["94105"]),
+    ("94105-1234", False, [], ["94105-1234"]),
+    ("Projects 2019-2021", False, [], []),
+    ("1012 AB Amsterdam", False, [], ["1012 AB"]),
+    ("Top 1000 Paris", False, [], []),
+    ("Lyon 2024", True, [], []),
+    ("10000 hours of flight", True, [], []),
+    ("Lyon, 69002", True, [], ["69002"]),
+    ("rue des Lilas, Lyon", True, ["rue des Lilas"], []),
+    ("rue des Lilas, Lyon", False, [], []),
+    ("Hauptstraße 12", True, ["Hauptstraße 12"], []),
+    ("Via Roma 12, 00184 Roma", True, ["Via Roma 12"], ["00184"]),
+    ("Applied via LinkedIn", True, [], []),
+])
+def test_address_pieces_round3(text, zone, streets, postcodes):
+    found_streets, spans = A.address_pieces(text, zone)
+    assert found_streets == streets
+    assert [text[a:b] for a, b in spans] == postcodes
+
+
+@pytest.mark.parametrize("text, any_case, found", [
+    ("Visit Camille-Durand.fr", True, ["Camille-Durand.fr"]),
+    ("Visit Camille-Durand.fr", False, []),
+    ("Node.js, Vue.js, ASP.NET, Socket.IO", True, []),
+    ("e.g. the U.S. market", True, []),
+])
+def test_mixed_case_domains_in_the_zone_and_letters(text, any_case, found):
+    assert sorted(set(A._domains(text, any_case))) == found

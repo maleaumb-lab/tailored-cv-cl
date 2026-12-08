@@ -357,3 +357,46 @@ def test_choice_ruby_equations_and_hidden_text(tmp_path):
     assert texts(result) == ["Camille Durand", "Chosen words", "Run inside", "Tokyo", "Score x+y=2", "Visible"]
     assert {w["code"]: w["count"] for w in result["warnings"]} == {"equations": 1, "hidden": 1}
     assert result["source_check"]["ok"] is True, result["source_check"]
+
+
+# ---------------------------------------------------------------------------
+# Fix round 3: unpacked content and forms are bounded; hidden through styles
+
+
+def test_a_page_that_unpacks_to_too_much_drawing_is_refused_at_once(tmp_path):
+    import time
+
+    path = F.drawing_bomb_pdf(tmp_path / "b.pdf", 20)
+    assert path.stat().st_size < 64 * 1024  # a small file
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(path.read_bytes(), seconds=1.0)
+    assert exc.value.code == "import_too_long"
+    assert time.monotonic() - start < 1.5
+
+
+def test_a_page_just_under_the_content_cap_stops_about_on_time(tmp_path):
+    import time
+
+    data = F.drawing_bomb_pdf(tmp_path / "b.pdf", 0.95).read_bytes()
+    start = time.monotonic()
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(data, seconds=0.3)
+    assert exc.value.code == "import_timeout"
+    assert time.monotonic() - start < 3.0  # about 1.3 s here: one pypdf pass past the deadline
+
+
+def test_text_drawn_through_forms_counts_toward_the_cap(tmp_path):
+    ok = X.extract(F.form_text_pdf(tmp_path / "ok.pdf", 100, 100))  # 10,000 pieces through a form
+    assert ok["lines"]
+    for per, draws in ((100, 200), (5000, 10)):  # 20,000 and 50,000 pieces
+        with pytest.raises(X.ImportError) as exc:
+            X.extract(F.form_text_pdf(tmp_path / "f.pdf", per, draws))
+        assert exc.value.code == "import_too_long"
+
+
+def test_text_hidden_through_a_style_is_left_out_and_checks_clean(tmp_path):
+    result = X.extract(F.styled_hidden_docx(tmp_path / "h.docx"))
+    assert texts(result) == ["Camille Durand", "Shown", "but this", "EXPERIENCE"]
+    assert {w["code"]: w["count"] for w in result["warnings"]} == {"hidden": 3}
+    assert result["source_check"]["ok"] is True, result["source_check"]

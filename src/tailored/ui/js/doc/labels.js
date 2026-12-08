@@ -221,13 +221,16 @@ function followText(labels, path, before, after) {
   while (s > 0 && (splits(old, old.length - s) || splits(now, now.length - s))) s -= 1;
   const editEnd = old.length - s;
   const delta = now.length - old.length;
-  const out = [];
+  // Only the labels of this field are read (an index by field, kept from one keystroke to the
+  // next): typing costs the same with 3 labels or 300.
+  const index = pathIndex(labels);
+  const mine = index.get(path);
+  if (!mine || !mine.length) return labels;
+  const out = labels.slice();
+  const own = [];
   let changed = false;
-  for (const label of labels) {
-    if (label.path !== path) {
-      out.push(label);
-      continue;
-    }
+  for (const i of mine) {
+    const label = labels[i];
     let next;
     if (label.end <= p) next = placed(label, now, label.start, label.end);
     else if (label.start >= editEnd) next = placed(label, now, label.start + delta, label.end + delta);
@@ -236,9 +239,33 @@ function followText(labels, path, before, after) {
     else if (p > label.start) next = placed(label, now, label.start, p); // its end cut off
     else next = placed(label, now, editEnd + delta, label.end + delta); // its start cut off
     if (next !== label) changed = true;
-    if (next) out.push(next);
+    out[i] = next;
+    if (next) own.push(next);
   }
-  return changed ? dropOverlaps(out) : labels;
+  if (!changed) return labels;
+  const kept = new Set(dropOverlaps(own)); // only this field's labels can overlap each other
+  if (kept.size === mine.length) {
+    PATH_INDEX.set(out, index); // same places, same fields: the index still holds
+    return out;
+  }
+  return out.filter((l) => l && kept.has(l));
+}
+
+// labels array -> Map(path -> its positions in the array). A labels array is never changed in place.
+const PATH_INDEX = new WeakMap();
+
+function pathIndex(labels) {
+  let index = PATH_INDEX.get(labels);
+  if (!index) {
+    index = new Map();
+    labels.forEach((l, i) => {
+      const where = index.get(l.path);
+      if (where) where.push(i);
+      else index.set(l.path, [i]);
+    });
+    PATH_INDEX.set(labels, index);
+  }
+  return index;
 }
 
 const TAG_PATH = /^(sections\.[^.]+\.entries\.[^.]+\.tags\.)(\d+)$/;

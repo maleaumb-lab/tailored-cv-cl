@@ -198,10 +198,12 @@ def _hints(line: Dict[str, Any]) -> str:
 
 
 def _local_contacts(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The emails, phone numbers and links the parser read in the header (a letter's sender).
+    Its places and "other" details are left to the rules on each line (an "other" detail may
+    be "10000 hours of flight")."""
     content = result["content"]
-    if result["kind"] == "letter":
-        return list(content["sender"]["contacts"])
-    return list(content["header"]["contacts"])
+    contacts = content["sender"]["contacts"] if result["kind"] == "letter" else content["header"]["contacts"]
+    return [c for c in contacts if c.get("type") not in ("other", "city")]
 
 
 # ---------------------------------------------------------------------------
@@ -224,48 +226,115 @@ _DOMAIN_PATH = re.compile(r"(?<![\w@./-])%s%s/[^\s<>()\[\]]*" % (_LABELS, _TLD),
 _HOSTS = ("linkedin", "github", "gitlab", "bitbucket", "behance", "dribbble", "medium", "twitter", "x", "instagram",
           "facebook", "youtube", "vimeo", "tiktok", "stackoverflow", "kaggle", "substack", "malt", "xing", "viadeo")
 _DOMAIN_HOST = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9-]+\.)?(?:%s)\.%s(?![\w@/-])" % ("|".join(_HOSTS), _TLD), re.IGNORECASE)  # with a path: _DOMAIN_PATH
-_NOT_DOMAINS = {"asp.net", "vb.net", "ado.net"}
-# A postcode: 4 or 5 digits (a year 1900 to 2099 is not one), or a UK postcode.
-_POSTCODE = re.compile(r"(?<![\w.,/-])\d{4,5}(?![\w.,%/-])")
+_NOT_DOMAINS = {"asp.net", "vb.net", "ado.net", "ext.net", "socket.io"}  # tech names, sent
+# Any bare domain, whatever its case ("Camille-Durand.fr"): withheld in the contact zone and in
+# a letter only (labels of 2 characters or more, so "e.g" or "U.S" never match).
+_DOMAIN_ANY = re.compile(r"(?<![\w@./-])(?:[A-Za-z0-9][A-Za-z0-9-]+\.)+%s(?![\w@/-])" % _TLD, re.IGNORECASE)
+
+# Streets: tailoring's words, and the usual German, Spanish, Italian, Dutch and French ones it
+# does not know (with "Via" only capitalised: "via LinkedIn" is no street).
+_MORE_STREETS = re.compile(
+    r"(?<!\w)(?:calle|avenida|paseo|plaza|carrer|viale|piazza|corso|vicolo|straat|laan|plein|gracht|gasse|platz"
+    r"|résidence|residence|bât|bâtiment|batiment|appartement|apt)(?!\w)"
+    r"|\w(?:straße|strasse|straat|gasse|weg|platz|laan|gracht|plein)(?!\w)", re.IGNORECASE)
+_VIA = re.compile(r"(?<!\w)Via(?!\w)")
+# A postcode token: 4 or 5 digits, with a country prefix ("CH-1003", "F-75011") or not; a US
+# ZIP+4 ("94105-1234"); a Dutch postcode before its town ("1012 AB Amsterdam"). A year 1900 to
+# 2099 written alone is not one.
+_POSTCODE = re.compile(
+    r"(?<![\w.,/-])(?:[A-Z]{1,2}-)?(?:\d{5}-\d{4}|\d{4} ?[A-Z]{2}(?=\s+[A-ZÀ-Ý])|\d{4,5})(?![\w.,%/-])")
+_ZIP4 = re.compile(r"^\d{5}-\d{4}$")
 _PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
+_CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
+_US_STATES = set(
+    "AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK "
+    "OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC".split())
+_ROW_SPLIT = re.compile(r"\s*[|•·;,]\s*|:\s+")
+_ZONE_LINES = 8  # the contact zone of a résumé ends after this many lines at the latest
+_ZONE_END = re.compile(r"^sections\.[^.]+\.(?:title$|entries\.[^.]+\.(?:bullets\.|dates))")
+
+
+def _street_word(text: str) -> bool:
+    return tailoring._street_like(text) or bool(_MORE_STREETS.search(text) or _VIA.search(text))
 
 
 def _year(token: str) -> bool:
     return len(token) == 4 and token[:2] in ("19", "20")
 
 
+def _place(words: List[str]) -> bool:
+    """A town name: 1 to 4 words, "Paris", "Saint-Étienne", "Aix en Provence"."""
+    return 1 <= len(words) <= 4 and any(c.islower() for c in words[0]) and all(_PLACE_WORD.match(w) for w in words)
+
+
+def _caps_town(words: List[str]) -> bool:
+    """A town in capitals, as French addresses write it ("PARIS", "AIX-EN-PROVENCE"): 1 to 4
+    words, the first of 4 letters or more ("EUR", "ISO" or "USD" are not towns)."""
+    return 1 <= len(words) <= 4 and all(_CAPS_WORD.match(w) for w in words) and len(words[0].replace("-", "")) >= 4
+
+
 def _postcode_shape(segment: str, match: "re.Match[str]") -> bool:
-    """A postcode beside a place name only, at the start or the end of the segment: "75011 Paris",
-    "Paris 75011", "1003 Lausanne". "Team of 1200 people in Lyon" or "ISO 9001" are not."""
-    before, after = segment[: match.start()].strip(), segment[match.end():].strip()
+    """A postcode beside a town and nothing else, outside the contact zone: "75011 Paris",
+    "Paris 75011", "75011 PARIS", "CH-1003 Lausanne", "1012 AB Amsterdam", "CA 94105", "San
+    Francisco CA 94105-1234", or a ZIP+4 alone. "Managed 15000 customers", "ISO 9001", "Top 1000
+    Paris" or "Lyon 2024" are not."""
+    token = match.group(0)
+    digits = token.split("-", 1)[1] if re.match(r"^[A-Z]{1,2}-", token) else token
+    if _ZIP4.match(digits):
+        return True
+    before, after = segment[: match.start()].split(), segment[match.end():].split()
     if before and after:
         return False
-    place = (before or after).split()
-    return 1 <= len(place) <= 4 and any(c.islower() for c in place[0]) and all(_PLACE_WORD.match(w) for w in place)
+    if after:
+        return _place(after) or _caps_town(after)
+    if before and before[-1] in _US_STATES and re.match(r"^\d{5}$", digits):
+        return not before[:-1] or _place(before[:-1])
+    return bool(before) and _place(before)
+
+
+def _zone_sign(text: str, segment: str, match: "re.Match[str]", has_contact: bool) -> bool:
+    """In the contact zone, a 4- or 5-digit number is a postcode only with another sign of an
+    address on its line: a town beside it ("Lausanne 1003", "1003 LAUSANNE"), a street word, an
+    email, a phone or a web address, or the number alone in one cell of a row ("Lyon, 69002",
+    "69002 | Lyon"). "10000 hours of flight" or "Managed 15000 customers" are not."""
+    if has_contact or _street_word(text) or _postcode_shape(segment, match):
+        return True
+    cells = [c for c in _ROW_SPLIT.split(text) if c.strip()]
+    return len(cells) >= 2 and segment.strip() == match.group(0)
 
 
 def _street(segment: str) -> str:
-    """The street of a segment that names one with a number ("4 Chemin du Moulin 69002 Lyon" gives
-    "4 Chemin du Moulin"), or ""."""
-    if not (tailoring._street_like(segment) and any(c.isdigit() for c in segment)):
+    """Outside the contact zone: the street of a segment that starts with its house number ("4
+    Chemin du Moulin 69002 Lyon" gives "4 Chemin du Moulin", "221B Baker Street"), or ""."""
+    if not (_street_word(segment) and any(c.isdigit() for c in segment)):
         return ""
-    street = re.split(r"\s+(?=\d{4,5}(?:\s|$))", segment.strip())[0]
-    # It starts with its house number ("12 rue des Lilas", "221B Baker Street").
-    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and tailoring._street_like(street) else ""
+    street = re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", segment.strip())[0]
+    return street if re.match(r"^\d+\s*(?:bis|ter|[A-Za-z])?\b", street) and _street_word(street) else ""
+
+
+def _zone_street(piece: str) -> str:
+    """In the contact zone: a piece that names a street, wherever its number stands ("rue des
+    Lilas", "Calle Mayor 5", "Hauptstraße 12", "Résidence Les Pins", "bât. B"), without a
+    postcode and town that follow it."""
+    if not _street_word(piece):
+        return ""
+    return re.split(r"\s+(?=(?:[A-Z]{1,2}-)?\d{4,5}(?:\s|$))", piece.strip())[0].strip()
 
 
 def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tuple[int, int]]]:
-    """(streets, postcode spans) to withhold in one line. A street is a segment that names a street
-    with a house number. A 4- or 5-digit number is a postcode only in the contact zone (the top of
-    a résumé, a letter's sender and recipient), in a segment that names a street, or beside a
-    place name alone ("75011 Paris", "Paris 75011"); a UK postcode is always one. Nothing else
-    of the line is withheld."""
+    """(streets, postcode spans) to withhold in one line; nothing else of the line is withheld.
+
+    In the contact zone (see ``contact_zone``): every piece of the line that names a street, and
+    a postcode when its line shows another sign of an address (``_zone_sign``). Outside it: a
+    street that starts with its house number, a postcode in a piece that names such a street,
+    or a postcode beside a town and nothing else (``_postcode_shape``); a UK postcode anywhere."""
     streets: List[str] = []
     spans: List[Tuple[int, int]] = []
     # Digits of a phone number, an email address or a web address are never a postcode.
     taken = [m.span() for m in tailoring._PHONE_RE.finditer(text)]
     taken += [m.span() for m in tailoring._EMAIL_RE.finditer(text)]
-    taken += [m.span() for pattern in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER) for m in pattern.finditer(text)]
+    taken += [m.span() for p in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER, _DOMAIN_ANY) for m in p.finditer(text)]
+    has_contact = bool(taken)
     offset = 0
     for piece in re.split(r"(\s*[|•·;]\s*|:\s+)", text):
         start = text.find(piece, offset) if piece else offset
@@ -273,17 +342,25 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
         if not piece.strip() or re.fullmatch(r"\s*[|•·;]\s*|:\s+", piece):
             continue
         found = import_parse.contact_type(piece.strip())
-        if found and found[0] not in ("city", "other"):
-            continue  # a phone number, an email or a link
+        if found and found[0] not in ("city", "other") and not _ZIP4.match(piece.strip()):
+            continue  # a phone number, an email or a link ("94105-1234" alone is a ZIP code)
         segments = piece.split(",")
-        named = [_street(segment) for segment in segments]
-        streets.extend(street for street in named if street)
+        if in_contact_zone:
+            named = [_zone_street(segment) for segment in segments]
+        else:
+            named = [_street(segment) for segment in segments]
+        streets.extend(street for street in named if street and len(street) >= 3)
         seg_at = start
         for segment in segments:
             for match in _POSTCODE.finditer(segment):
-                if _year(match.group(0)):
+                token = match.group(0)
+                if _year(token):
                     continue
-                if in_contact_zone or any(named) or _postcode_shape(segment, match):
+                if in_contact_zone:
+                    keep = _zone_sign(text, segment, match, has_contact)
+                else:
+                    keep = any(named) or _postcode_shape(segment, match)
+                if keep:
                     spans.append((seg_at + match.start(), seg_at + match.end()))
             for match in tailoring._UK_POSTCODE.finditer(segment):
                 spans.append((seg_at + match.start(), seg_at + match.end()))
@@ -292,9 +369,12 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
     return streets, sorted(spans)
 
 
-def _domains(text: str) -> List[str]:
+def _domains(text: str, any_case: bool = False) -> List[str]:
+    """The web addresses of a line: with https or www, a lower-case domain, a domain with a path,
+    a known profile host; with ``any_case`` (the contact zone, a letter) any bare domain."""
     out = []
-    for pattern in (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER):
+    patterns = (_URL, _DOMAIN_PATH, _DOMAIN_HOST, _DOMAIN_LOWER) + ((_DOMAIN_ANY,) if any_case else ())
+    for pattern in patterns:
         for match in pattern.finditer(text):
             found = match.group(0).rstrip(".,;:!?")
             if found.lower() not in _NOT_DOMAINS:
@@ -303,19 +383,19 @@ def _domains(text: str) -> List[str]:
 
 
 def contact_zone(extracted: Dict[str, Any], local: Dict[str, Any]) -> set:
-    """The lines of the contact zone: a résumé's top (before its first section title, and the
-    header's lines), a letter's sender and recipient (and the lines above the greeting)."""
+    """The lines of the contact zone. A letter: its sender and recipient lines, and the lines
+    above the greeting (at most the first 8; the first 8 without a greeting). A résumé: the lines at the top, up to the first
+    section title, bullet or dated entry, and at most 8."""
     order = [line["n"] for line in extracted["lines"]]
     placement = local.get("placement", {})
     paths = {n: placement.get(str(n), []) for n in order}
     if local.get("kind") == "letter":
         zone = {n for n in order if any(p.startswith(("sender.", "recipient.")) for p in paths[n])}
         greeting = next((i for i, n in enumerate(order) if "greeting" in paths[n]), None)
-        return zone | (set(order[:greeting]) if greeting is not None else set())
-    zone = {n for n in order if any(p.startswith("header.") for p in paths[n])}
-    first = next((i for i, n in enumerate(order) if any(re.match(r"^sections\.[^.]+\.title$", p) for p in paths[n])),
-                 len(order))
-    return zone | set(order[:first])
+        top = order[: min(len(order) if greeting is None else greeting, _ZONE_LINES)]
+        return zone | set(top)
+    end = next((i for i, n in enumerate(order) if any(_ZONE_END.match(p) for p in paths[n])), len(order))
+    return set(order[: min(end, _ZONE_LINES)])
 
 
 class _Held:
@@ -349,7 +429,7 @@ class _Held:
 def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> _Held:
     """The contact details of the file, found two ways: the contacts the local parser read
     (tailoring's rules), and patterns on every line: email addresses, phone numbers, web
-    addresses, streets with a house number and postcodes (see ``address_pieces``). Each gets a
+    addresses (see ``_domains``), streets and postcodes (see ``address_pieces``). Each gets a
     placeholder; the document is always built from the file's own lines, so nothing has to be
     restored in it."""
     lines = extracted["lines"]
@@ -358,9 +438,10 @@ def withholder(extracted: Dict[str, Any], local: Dict[str, Any]) -> _Held:
     w = tailoring._Withholder.for_content(holder, tailoring.placeholder_literals(texts))
     held = _Held(w)
     zone = contact_zone(extracted, local)
+    letter = local.get("kind") == "letter"
     for line in lines:
         text = line["text"]
-        for found in _domains(text):
+        for found in _domains(text, any_case=letter or line["n"] in zone):
             w.register(found, "LINK")
         pieces = import_parse.contact_pieces(text) or []
         single = import_parse.contact_type(text)

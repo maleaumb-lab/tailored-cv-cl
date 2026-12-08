@@ -100,9 +100,11 @@ your documents also has **From a file…**. Your file itself is never changed: t
   reader could extract, to compare with the original; a header or footer repeated on every page is kept once,
   and words cut by a hyphen at the end of a line are joined back (both are said on screen).
 - **Ask the AI to tidy the structure** sends the lines without their email addresses, phone numbers, web
-  addresses, streets that start with a house number and postcodes (a postcode is a 4- or 5-digit number in the
-  contact details at the top, next to a street, or alone beside a town; other numbers are sent). Each is replaced
-  by a placeholder, and **Show exactly what is sent** shows the text. The AI answers with line numbers only: it
+  addresses, streets and postcodes. A postcode (4 or 5 digits with or without a country prefix, US, Dutch or UK)
+  is withheld beside a town or a street, or in the contact details (a résumé's first lines up to its first
+  section, at most 8; a letter's sender, recipient and first lines) on a line that shows another address sign;
+  in the contact details any part of a line that names a street is withheld too. Other numbers are sent. Each is
+  replaced by a placeholder, and **Show exactly what is sent** shows the text. The AI answers with line numbers only: it
   can move your lines, not change or add a word. **Back to the app's version** undoes it.
 - A PDF does not keep its layout, so the app says so and offers three choices: **Choose a Word file instead**,
   **Use a simple layout**, or **Ask Claude to recreate the layout** (the closer of the app's two templates, the
@@ -267,9 +269,12 @@ l'application en fait un nouveau document.
   un en-tête ou un pied de page répété sur chaque page n'est gardé qu'une fois, et les mots coupés par un trait
   d'union en fin de ligne sont recollés (les deux sont signalés à l'écran).
 - **Demander à l'IA de ranger la structure** envoie les lignes sans leurs adresses e-mail, numéros de
-  téléphone, adresses web, rues qui commencent par un numéro et codes postaux (un code postal est un nombre de 4 ou
-  5 chiffres dans les coordonnées en haut, à côté d'une rue, ou seul à côté d'une ville ; les autres nombres sont
-  envoyés). Chacun est remplacé par un repère, et **Voir exactement ce qui est envoyé** montre le texte. L'IA ne
+  téléphone, adresses web, rues et codes postaux. Un code postal (4 ou 5 chiffres avec ou sans préfixe de pays,
+  américain, néerlandais ou britannique) est retenu à côté d'une ville ou d'une rue, ou dans les coordonnées (les
+  premières lignes d'un CV jusqu'à sa première section, 8 au plus ; l'expéditeur, le destinataire et les
+  premières lignes d'une lettre) sur une ligne qui montre un autre signe d'adresse ; dans les coordonnées, toute
+  partie d'une ligne qui nomme une rue est retenue aussi. Les autres nombres sont envoyés. Chacun est remplacé par
+  un repère, et **Voir exactement ce qui est envoyé** montre le texte. L'IA ne
   répond qu'avec des numéros de ligne : elle peut déplacer vos lignes, pas changer ni ajouter un mot. **Revenir à la
   version de l'application** annule ce rangement.
 - Un PDF ne conserve pas sa mise en page : l'application le dit et propose trois choix, **Choisir plutôt un fichier
