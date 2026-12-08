@@ -357,17 +357,14 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                 token = match.group(0)
                 if _year(token):
                     continue
-                if match.group("dutch"):
-                    town = segment[match.end():].split()
-                    if not town:
-                        if in_contact_zone:
-                            spans.append((seg_at + match.start(), seg_at + match.end()))
-                        continue
-                    if not (_place(town) or _caps_town(town)):
-                        continue
+                dutch = match.group("dutch")
                 if in_contact_zone:
-                    keep = _zone_sign(text, segment, match, has_contact)
+                    keep = (dutch and not segment[match.end():].strip()) or _zone_sign(text, segment, match, has_contact)
                 else:
+                    if dutch:
+                        town = segment[match.end():].split()
+                        if not (_place(town) or _caps_town(town)):
+                            continue
                     keep = any(named) or _postcode_shape(segment, match)
                 if keep:
                     spans.append((seg_at + match.start(), seg_at + match.end()))
