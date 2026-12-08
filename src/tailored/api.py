@@ -1644,7 +1644,7 @@ class Api:
             if not isinstance(profile_id, str):
                 raise ValueError("bad_request")
             generation = job_spotter.new_rescore(profile_id)
-            report("scoring", 0.0)
+            report("spotter.rescore.stage", 0.0)
             done = job_spotter.rescore_all(self._conn, profile_id, report=report, generation=generation)
             return {"rescored": done}
 

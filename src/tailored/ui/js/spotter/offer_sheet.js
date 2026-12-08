@@ -9,6 +9,8 @@ import { errorText, formatNumber, t } from '../i18n.js';
 import { dayText } from './offer_list.js';
 import { changedFields, LIMITS, pointsText, placeText, reasonText, STAGES } from './spotter_logic.js';
 
+const BEFORE_APPLIED = ['new', 'shortlisted'];
+
 function listFormat(items) {
   try {
     return new Intl.ListFormat(document.documentElement.lang || 'en', { style: 'long', type: 'conjunction' }).format(items);
@@ -62,7 +64,7 @@ export function renderSheet(offer, ctx) {
   const actions = h('div', { class: 'sp-sheet-actions' },
     button('tailor', 'spotter.sheet.tailor', 'resume', true),
     button('letter', 'spotter.sheet.letter', 'letter'),
-    offer.stage === 'applied' ? null : button('applied', 'spotter.sheet.applied', 'check'),
+    BEFORE_APPLIED.includes(offer.stage) ? button('applied', 'spotter.sheet.applied', 'check') : null,
     offer.link ? button('open', 'spotter.sheet.open', 'external') : null);
 
   // ----- stage and preference -----
@@ -73,7 +75,9 @@ export function renderSheet(offer, ctx) {
     const previous = offer.stage;
     stage.disabled = true;
     try {
-      await ctx.act(stage.value === 'applied' ? 'applied' : 'stage', offer, stage, stage.value);
+      // From New or Shortlisted, Applied goes through Mark as applied (and may offer the Record an
+      // application form); from a later stage it is a plain move back, set by hand.
+      await ctx.act(stage.value === 'applied' && BEFORE_APPLIED.includes(previous) ? 'applied' : 'stage', offer, stage, stage.value);
     } catch (exc) {
       stage.value = previous;
       error.textContent = errorText(exc);

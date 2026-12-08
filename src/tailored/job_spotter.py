@@ -308,7 +308,7 @@ def rescore_all(
                 raise
         done += len(rows)
         if report is not None:
-            report("scoring", done / float(len(ids)))
+            report("spotter.rescore.stage", done / float(len(ids)))
     return done
 
 

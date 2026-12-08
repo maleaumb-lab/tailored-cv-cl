@@ -1183,5 +1183,10 @@
   "spotter.targets.save": "Enregistrer",
   "spotter.targets.saved": "Cibles enregistrées. Les notes sont à jour.",
   "spotter.targets.too_many": "30 lignes au plus.",
-  "spotter.targets.too_long": "Chaque ligne peut avoir 80 caractères au plus."
+  "spotter.targets.too_long": "Chaque ligne peut avoir 80 caractères au plus.",
+  "spotter.intake.dup_names": "Déjà dans votre liste : {names}.",
+  "spotter.intake.dup_more": "Et {count} autres.",
+  "spotter.intake.too_many_files": "{count} fichiers de plus n'ont pas été lus : {max} fichiers au plus à la fois. Ajoutez-les en une autre fois.",
+  "spotter.rescore.stage": "Nouvelle notation de vos offres",
+  "data.import.warning.too_many_offers": "Seules les 5 000 premières offres d'emploi de cette archive ont été importées ; les autres ont été ignorées."
 }

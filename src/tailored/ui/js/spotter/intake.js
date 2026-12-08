@@ -40,8 +40,16 @@ export function resultLine(result, name) {
   else if (!dup) text = t(added === 1 ? 'spotter.intake.added_one' : 'spotter.intake.added_many', { count: formatNumber(added) });
   else if (!added) text = t(dup === 1 ? 'spotter.intake.dup_one' : 'spotter.intake.dup_many', { count: formatNumber(dup) });
   else text = t('spotter.intake.added_and_dup', { added: formatNumber(added), dup: formatNumber(dup) });
+  // a refused repeat is always named, never dropped in silence
+  const names = (result.duplicate_titles || []).filter(Boolean).map(String);
+  if (names.length) {
+    text = `${text} ${t('spotter.intake.dup_names', { names: names.join(' ; ') })}`;
+    if (dup > names.length) text = `${text} ${t('spotter.intake.dup_more', { count: formatNumber(dup - names.length) })}`;
+  }
   return name ? t('spotter.intake.file_line', { name, text }) : text;
 }
+
+export const MAX_DROPPED = 20; // files taken from one drop or one choice
 
 function fileError(name, exc) {
   return t('spotter.intake.file_line', { name, text: errorText(exc) });
@@ -151,6 +159,7 @@ export function intakeCard({ onAdded, onClose }) {
           say(fileError(file.name, file.error), true);
         }
       }
+      if (done.skipped) say(t('spotter.intake.too_many_files', { count: formatNumber(done.skipped), max: formatNumber(MAX_DROPPED) }), true);
       onAdded(kept);
     } catch (exc) {
       if (!exc || exc.code !== 'cancelled') error.textContent = errorText(exc);
@@ -197,9 +206,15 @@ export function intakeCard({ onAdded, onClose }) {
     event.preventDefault();
     depth = 0;
     form.classList.remove('is-over');
-    const files = Array.prototype.slice.call(event.dataTransfer.files || [], 0, 20);
+    const all = Array.prototype.slice.call(event.dataTransfer.files || []);
+    const files = all.slice(0, MAX_DROPPED);
     if (!files.length || busy) return;
-    run(() => addFiles(files));
+    run(async () => {
+      await addFiles(files);
+      if (all.length > files.length) {
+        say(t('spotter.intake.too_many_files', { count: formatNumber(all.length - files.length), max: formatNumber(MAX_DROPPED) }), true);
+      }
+    });
   });
   if (close) close.addEventListener('click', onClose);
 

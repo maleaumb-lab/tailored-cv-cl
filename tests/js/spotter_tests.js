@@ -9,7 +9,7 @@ import {
 import { createTable, createCards, ROW_HEIGHT } from '/js/spotter/offer_list.js';
 import { renderSheet } from '/js/spotter/offer_sheet.js';
 import { intakeCard, resultLine } from '/js/spotter/intake.js';
-import { leaveSpotter, renderSpotter } from '/js/spotter/spotter.js';
+import { leaveSpotter, loadPages, renderSpotter, replaceOffer } from '/js/spotter/spotter.js';
 import * as i18n from '/js/i18n.js';
 
 await i18n.load('en');
@@ -31,7 +31,7 @@ async function until(check, what, ms = 6000) {
   for (;;) {
     const value = check();
     if (value) return value;
-    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === "function" ? what() : what}`);
     await sleep(30);
   }
 }
@@ -254,10 +254,10 @@ test('sheet: fields, both scores with reasons, the original text, and the action
   }
 });
 
-test('sheet: no link, no Open; an archived offer has no Archive; Applied has no Mark as applied', () => {
+test('sheet: no link, no Open; an archived offer has no Archive and no Mark as applied; Applied neither', () => {
   const sheet = renderSheet(offer(4, { link: null, stage: 'archived', description: '' }), { onClose() {}, act: async () => {} });
   const actions = Array.from(sheet.querySelectorAll('[data-action]')).map((b) => b.dataset.action);
-  assertEqual(actions, ['tailor', 'letter', 'applied', 'ai', 'delete']);
+  assertEqual(actions, ['tailor', 'letter', 'ai', 'delete']);
   const applied = renderSheet(offer(5, { stage: 'applied', description: '' }), { onClose() {}, act: async () => {} });
   assert(!applied.querySelector('[data-action="applied"]'));
 });
@@ -354,7 +354,9 @@ test('result lines: nothing found, duplicates only', () => {
 // ---------- the view: Table / Cards, empty state, selection ----------
 
 function overview(offers, view = 'table') {
-  return okEnv({ offers, settings: { targets: { titles: ['sales'] }, resume_id: null, view }, resumes: [] });
+  const page = { offers: offers.slice(0, 500), total: offers.length, page: 0, pages: Math.max(1, Math.ceil(offers.length / 500)) };
+  handlers.spotter_list = handlers.spotter_list || ((n) => okEnv({ offers: offers.slice(n * 500, (n + 1) * 500), total: offers.length, page: n, pages: page.pages }));
+  return okEnv({ page, settings: { targets: { titles: ['sales'] }, resume_id: null, view }, resumes: [], rescore_task: null });
 }
 
 let viewCount = 0;
@@ -451,6 +453,120 @@ test('opening an offer shows the sheet; Escape closes it', async () => {
     assert(host.querySelector('tr[data-id="o2"]').classList.contains('is-open'));
     host.querySelector('.sp-sheet').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await until(() => !host.querySelector('.sp-sheet'), 'closed');
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
+// ---------- fix round 1 ----------
+
+test('the list comes in pages: every page is asked for, an offer met twice is kept once', async () => {
+  reset();
+  const all = many(1203);
+  handlers.spotter_list = (n) => okEnv({ offers: all.slice(n * 500, (n + 1) * 500).concat(n === 1 ? [all[0]] : []), total: 1203, page: n, pages: 3 });
+  const loaded = await loadPages();
+  assertEqual(loaded.length, 1203);
+  assertEqual(calls.filter((c) => c[0] === 'spotter_list').map((c) => c[1][0]), [0, 1, 2]);
+});
+
+test('a view of 1,200 offers loads the other pages after the first', async () => {
+  reset();
+  handlers.spotter_overview = () => overview(many(1200));
+  const host = await openView();
+  try {
+    await until(() => host.querySelector('.sp-count').textContent.includes('1,200'), 'all pages');
+    host.querySelector('#sp-filter-stage').value = 'all';
+    host.querySelector('#sp-filter-stage').dispatchEvent(new Event('change'));
+    assertEqual(host.querySelector('.sp-count').textContent, '1,200 offers');
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
+test('one offer changed: its row is replaced where it is, its adjustment kept', () => {
+  const list = indexOffers([offer(1, { adjustment: 8, adjust_reasons: [{ key: 'like_self', points: 8 }], quick_score: 50 }), offer(2)]);
+  const row = replaceOffer(list, { ...offer(1, { stage: 'interview', quick_score: 60 }), description: 'text', adjustment: undefined });
+  assertEqual(list.length, 2);
+  assertEqual(list[0].stage, 'interview');
+  assertEqual(row.rank_score, 68);
+  assert(!('description' in list[0]), 'no full text kept in the list');
+});
+
+test('a stage change updates the row without reading the whole list again', async () => {
+  reset();
+  const list = indexOffers([offer(1), offer(2)]);
+  handlers.spotter_overview = () => overview(list);
+  handlers.spotter_get = (id) => okEnv({ ...list.find((o) => o.id === id), description: 'Text' });
+  handlers.spotter_set_stage = (id, stage) => okEnv({ ...list.find((o) => o.id === id), stage, description: 'Text' });
+  const host = await openView();
+  try {
+    host.querySelector('tr[data-id="o1"] .sp-open').click();
+    await until(() => host.querySelector('#sp-sheet-stage'), 'the sheet');
+    const before = calls.filter((c) => c[0] === 'spotter_list').length;
+    const stage = host.querySelector('#sp-sheet-stage');
+    stage.value = 'interview';
+    stage.dispatchEvent(new Event('change'));
+    await until(() => host.querySelector('tr[data-id="o1"] .sp-stage').textContent === 'Interview', 'the row');
+    assertEqual(calls.filter((c) => c[0] === 'spotter_list').length, before, 'no list reload');
+  } finally {
+    leaveSpotter();
+    host.remove();
+  }
+});
+
+test('sheet: Applied chosen from Interview, Offer or Rejected is a plain move, no form', async () => {
+  for (const from of ['interview', 'offer', 'rejected']) {
+    const acted = [];
+    const sheet = renderSheet(offer(3, { stage: from, description: '' }), { onClose() {}, act: async (name, o, el, value) => { acted.push([name, value]); } });
+    const host = mount(sheet);
+    try {
+      assert(!sheet.querySelector('[data-action="applied"]'), `no Mark as applied at ${from}`);
+      const stage = sheet.querySelector('#sp-sheet-stage');
+      stage.value = 'applied';
+      stage.dispatchEvent(new Event('change'));
+      await until(() => acted.length, 'the change');
+      assertEqual(acted[0], ['stage', 'applied']);
+    } finally {
+      host.remove();
+    }
+  }
+});
+
+test('a refused repeat is named; too many dropped files are said', async () => {
+  assertEqual(resultLine({ added: [], duplicates: 2, duplicate_titles: ['Sales Manager · Nordvik Pumps', 'Buyer'] }),
+    'These 2 offers are already in your list. Already in your list: Sales Manager · Nordvik Pumps ; Buyer.');
+  reset();
+  handlers.spotter_add_dropped = () => okEnv({ added: [], duplicates: 0, found: 0 });
+  const card = intakeCard({ onAdded() {}, onClose() {} });
+  const host = mount(card.element);
+  try {
+    const transfer = new DataTransfer();
+    for (let i = 0; i < 23; i += 1) transfer.items.add(new File([`Offer ${i} text`], `offer-${i}.txt`, { type: 'text/plain' }));
+    card.element.dispatchEvent(new DragEvent('drop', { dataTransfer: transfer, cancelable: true, bubbles: true }));
+    await until(() => card.element.querySelector('.sp-intake-results li.is-error'), () => `the warning (${calls.filter((c) => c[0] === 'spotter_add_dropped').length} sent; ${card.element.querySelector('.sp-intake-results').textContent})`, 30000);
+    assertEqual(calls.filter((c) => c[0] === 'spotter_add_dropped').length, 20);
+    assertEqual(card.element.querySelector('.sp-intake-results li.is-error').textContent,
+      '3 more files were not read: at most 20 files at a time. Add them in another go.');
+  } finally {
+    host.remove();
+  }
+});
+
+test('bulk archive of more than 2,000 selected offers goes in batches', async () => {
+  reset();
+  const list = many(2300).map((o) => ({ ...o, stage: 'new' }));
+  handlers.spotter_overview = () => overview(list);
+  handlers.spotter_archive = (ids) => (ids.length > 2000 ? failEnv('bad_request', 'too many') : okEnv({ archived: ids.length }));
+  const host = await openView();
+  try {
+    await until(() => host.querySelector('.sp-count').textContent.includes('2,300'), 'all pages');
+    host.querySelector('th.sp-col-check .sp-check').click();
+    await until(() => host.querySelector('.sp-selection-text').textContent === '2,300 selected', 'selected');
+    Array.from(host.querySelectorAll('.sp-selection button')).find((b) => b.textContent === 'Archive').click();
+    await until(() => host.querySelector('.sp-notice').textContent === '2,300 offers archived.', 'archived');
+    assertEqual(calls.filter((c) => c[0] === 'spotter_archive').map((c) => c[1][0].length), [2000, 300]);
   } finally {
     leaveSpotter();
     host.remove();

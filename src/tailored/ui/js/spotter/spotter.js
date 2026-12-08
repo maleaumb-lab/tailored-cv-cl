@@ -9,6 +9,7 @@ import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
 import { errorText, formatNumber, t } from '../i18n.js';
 import { openAiPanel } from '../ai_panel.js';
+import { createProgress, isFinal, watchTask } from '../progress.js';
 import { confirmModal, openApplicationForm } from '../analytics/application_form.js';
 import { intakeCard } from './intake.js';
 import { createCards, createTable } from './offer_list.js';
@@ -67,8 +68,50 @@ export function renderSpotter(ctx) {
   return root;
 }
 
+// The ranked list comes in pages (spotter_list): the first page is given, the others are asked
+// for one after the other. An offer met twice (the list changed between two pages) is kept once.
+export async function loadPages(first) {
+  const seen = new Set();
+  const out = [];
+  const take = (page) => {
+    for (const offer of page.offers || []) {
+      if (seen.has(offer.id)) continue;
+      seen.add(offer.id);
+      out.push(offer);
+    }
+  };
+  let page = first || (await call('spotter_list', 0));
+  take(page);
+  for (let n = 1; n < (page.pages || 1); n += 1) {
+    page = await call('spotter_list', n);
+    take(page);
+  }
+  return out;
+}
+
+// An offer changed alone (stage, fields, note): it replaces its row where it is, keeping the
+// "more like this" adjustment the last full ranking gave it.
+export function replaceOffer(offers, updated) {
+  const index = offers.findIndex((o) => o.id === updated.id);
+  const before = index >= 0 ? offers[index] : null;
+  const row = { ...updated };
+  delete row.description;
+  row.adjustment = before ? before.adjustment || 0 : 0;
+  row.adjust_reasons = before ? before.adjust_reasons || [] : [];
+  if (!row.excerpt && before) row.excerpt = before.excerpt;
+  const base = typeof row.ai_score === 'number' ? row.ai_score : row.quick_score;
+  row.rank_score = typeof base === 'number' ? Math.max(0, Math.min(100, base + row.adjustment)) : null;
+  indexOffers([row]);
+  if (index >= 0) offers[index] = row;
+  else offers.push(row);
+  return row;
+}
+
+const BULK_BATCH = 2000; // the most ids one call may name (job_spotter.MAX_IDS)
+
 function build(root, data, ctx, me, live) {
-  let offers = indexOffers(data.offers || []);
+  const firstPage = data.page || { offers: [], total: 0, pages: 1 };
+  let offers = indexOffers(firstPage.offers || []);
   let settings = data.settings || { targets: {}, resume_id: null, view: 'table' };
   const resumes = data.resumes || [];
   const selected = new Set();
@@ -186,7 +229,7 @@ function build(root, data, ctx, me, live) {
 
   async function reload({ top = false } = {}) {
     try {
-      offers = indexOffers(await call('spotter_list'));
+      offers = indexOffers(await loadPages());
     } catch (exc) {
       say(errorText(exc));
       return;
@@ -232,6 +275,18 @@ function build(root, data, ctx, me, live) {
     }
   }
 
+  // One offer changed alone: its row is replaced where it is (no full reload), and its sheet
+  // shows the new state.
+  function changed(updated) {
+    if (!live() || !updated) return;
+    replaceOffer(offers, updated);
+    refresh();
+    if (memory.openId === updated.id && updated.description !== undefined) {
+      sheetOffer = updated;
+      sheetHost.replaceChildren(renderSheet(updated, { onClose: () => closeSheet(true), act }));
+    }
+  }
+
   // ----- actions -----
   function resumeForLetter() {
     if (settings.resume_id && resumes.some((d) => d.id === settings.resume_id)) return settings.resume_id;
@@ -240,7 +295,7 @@ function build(root, data, ctx, me, live) {
 
   async function markApplied(offer) {
     const result = await call('spotter_mark_applied', offer.id);
-    await reload();
+    changed(result.offer);
     if (!result.needs_form) {
       say(t('spotter.applied.sent'));
       return;
@@ -250,9 +305,8 @@ function build(root, data, ctx, me, live) {
       preset: { company: offer.company || '', role: offer.title || '', language: offer.language || '', status: 'sent' },
       onSaved: async (application) => {
         try {
-          await call('spotter_link_application', offer.id, application.id);
+          changed(await call('spotter_link_application', offer.id, application.id));
           say(t('spotter.applied.recorded'));
-          if (live()) await reload();
         } catch (exc) {
           say(errorText(exc));
         }
@@ -270,15 +324,13 @@ function build(root, data, ctx, me, live) {
     } else if (name === 'applied') {
       await markApplied(offer);
     } else if (name === 'stage') {
-      await call('spotter_set_stage', offer.id, value);
-      await reload();
+      changed(await call('spotter_set_stage', offer.id, value));
     } else if (name === 'preference') {
       await call('spotter_set_preference', offer.id, value);
       say(t(value === 'none' ? 'spotter.preference.cleared' : `spotter.preference.${value}`));
       await reload();
     } else if (name === 'save') {
-      await call('spotter_update', offer.id, value);
-      await reload();
+      changed(await call('spotter_update', offer.id, value));
     } else if (name === 'open') {
       await call('spotter_open_link', offer.id);
     } else if (name === 'ai') {
@@ -290,13 +342,26 @@ function build(root, data, ctx, me, live) {
     }
   }
 
+  // A bulk call names at most 2,000 offers: more are sent in batches.
+  async function inBatches(name, ids, key) {
+    let total = 0;
+    for (let start = 0; start < ids.length; start += BULK_BATCH) {
+      const done = await call(name, ids.slice(start, start + BULK_BATCH));
+      total += Number(done[key]) || 0;
+    }
+    return total;
+  }
+
   async function archive(ids) {
     if (!ids.length) return;
     try {
-      const done = await call('spotter_archive', ids);
+      const archived = await inBatches('spotter_archive', ids, 'archived');
+      const gone = new Set(ids);
+      for (const offer of offers) if (gone.has(offer.id)) offer.stage = 'archived';
       for (const id of ids) selected.delete(id);
-      say(t(done.archived === 1 ? 'spotter.archived_one' : 'spotter.archived_many', { count: formatNumber(done.archived) }));
-      await reload();
+      say(t(archived === 1 ? 'spotter.archived_one' : 'spotter.archived_many', { count: formatNumber(archived) }));
+      refresh();
+      if (memory.openId && gone.has(memory.openId)) openSheet(memory.openId, { focus: false });
     } catch (exc) {
       say(errorText(exc));
     }
@@ -309,11 +374,14 @@ function build(root, data, ctx, me, live) {
       text: t('spotter.delete.text'),
       confirmLabel: t('spotter.delete.confirm'),
       onConfirm: async () => {
-        const done = await call('spotter_delete', ids);
+        const deleted = await inBatches('spotter_delete', ids, 'deleted');
+        const gone = new Set(ids);
         for (const id of ids) selected.delete(id);
-        if (ids.includes(memory.openId)) closeSheet(false);
-        say(t(done.deleted === 1 ? 'spotter.deleted_one' : 'spotter.deleted_many', { count: formatNumber(done.deleted) }));
-        if (live()) await reload();
+        if (gone.has(memory.openId)) closeSheet(false);
+        say(t(deleted === 1 ? 'spotter.deleted_one' : 'spotter.deleted_many', { count: formatNumber(deleted) }));
+        if (!live()) return;
+        offers = offers.filter((o) => !gone.has(o.id));
+        refresh();
       },
     });
   }
@@ -329,7 +397,7 @@ function build(root, data, ctx, me, live) {
         try {
           const done = await call('spotter_ai_apply', proposalId);
           say(t(done.rated.length === 1 ? 'spotter.ai.rated_one' : 'spotter.ai.rated_many', { count: formatNumber(done.rated.length) }));
-          if (live()) await reload();
+          if (live()) await reload(); // an AI score moves the offer in the ranking
         } catch (exc) {
           say(errorText(exc));
         }
@@ -342,12 +410,30 @@ function build(root, data, ctx, me, live) {
     settings, resumes,
     onSaved: (saved) => {
       settings = Object.assign({}, settings, saved.settings);
-      offers = indexOffers(saved.offers || []);
       say(t('spotter.targets.saved'));
-      refresh();
-      if (memory.openId) openSheet(memory.openId, { focus: false });
+      if (saved.task_id) followRescore(saved.task_id);
     },
   }));
+
+  // Scoring every offer again runs in the background, a few offers at a time: the list stays
+  // usable, the app's progress bar shows how far it is, and the list is read again at the end.
+  const rescoreHost = h('div', { class: 'sp-rescore', hidden: true });
+  let rescoreWatch = null;
+  me.cleanup.push(() => { if (rescoreWatch) rescoreWatch.stop(); });
+  function followRescore(taskId) {
+    if (rescoreWatch) rescoreWatch.stop();
+    rescoreHost.hidden = false;
+    const progress = createProgress(rescoreHost, { onRetry: followRescore });
+    progress.update({ id: taskId, state: 'indeterminate', stage: 'spotter.rescore.stage', fill: 0 });
+    rescoreWatch = watchTask(taskId, async (task) => {
+      progress.update(task);
+      if (!isFinal(task) || !live()) return;
+      if (task.state === 'complete') {
+        await reload();
+        if (live()) setTimeout(() => { if (live()) rescoreHost.hidden = true; }, 1500);
+      }
+    }, (exc) => { rescoreHost.hidden = true; say(errorText(exc)); });
+  }
 
   // Escape closes the sheet (when no dialog is open above it).
   const onKey = (event) => {
@@ -358,9 +444,21 @@ function build(root, data, ctx, me, live) {
   };
   root.addEventListener('keydown', onKey);
 
-  root.querySelector('.sp-loading').replaceWith(h('div', { class: 'sp-body' }, notice, empty, intakeHost, filters, selectionBar, nothingShown, main));
+  root.querySelector('.sp-loading').replaceWith(h('div', { class: 'sp-body' }, notice, rescoreHost, empty, intakeHost, filters, selectionBar, nothingShown, main));
   mountList();
-  showIntake(memory.intake || offers.length === 0);
+  showIntake(memory.intake || (firstPage.total || 0) === 0);
   if (memory.openId && offers.some((o) => o.id === memory.openId)) openSheet(memory.openId, { focus: false });
   else memory.openId = null;
+  if ((firstPage.pages || 1) > 1) {
+    loadPages(firstPage).then((all) => {
+      if (!live()) return;
+      offers = indexOffers(all);
+      refresh();
+    }).catch((exc) => { if (live()) say(errorText(exc)); });
+  }
+  if (data.rescore_task) {
+    call('task_get', data.rescore_task).then((task) => {
+      if (live() && !isFinal(task)) followRescore(data.rescore_task);
+    }).catch(() => {});
+  }
 }

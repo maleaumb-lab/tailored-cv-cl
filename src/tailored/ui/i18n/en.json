@@ -1183,5 +1183,10 @@
   "spotter.targets.save": "Save",
   "spotter.targets.saved": "Targets saved. Scores are up to date.",
   "spotter.targets.too_many": "At most 30 lines.",
-  "spotter.targets.too_long": "Each line can have at most 80 characters."
+  "spotter.targets.too_long": "Each line can have at most 80 characters.",
+  "spotter.intake.dup_names": "Already in your list: {names}.",
+  "spotter.intake.dup_more": "And {count} more.",
+  "spotter.intake.too_many_files": "{count} more files were not read: at most {max} files at a time. Add them in another go.",
+  "spotter.rescore.stage": "Scoring your offers again",
+  "data.import.warning.too_many_offers": "Only the first 5,000 job offers of this archive were imported; the others were skipped."
 }

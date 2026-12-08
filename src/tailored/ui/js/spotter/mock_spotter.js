@@ -130,6 +130,13 @@ export function installSpotterMock(api, env) {
     return list;
   }
 
+  // The ranked list in pages of 500, as job_spotter.list_page.
+  const PAGE_SIZE = 500;
+  function pageOf(page) {
+    const all = ranked();
+    return { offers: all.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), total: all.length, page, pages: Math.max(1, Math.ceil(all.length / PAGE_SIZE)) };
+  }
+
   // ----- offers in -----
   function guess(text) {
     const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -164,9 +171,10 @@ export function installSpotterMock(api, env) {
     }
     return [clean];
   }
-  const keyOf = (fields, description) => [fold(fields.title), fold(fields.company), fold(description.slice(0, 500)).replace(/\s+/g, ' ')].join('|');
+  const keyOf = (fields, description) => ['v2', fold(fields.title), fold(fields.company), fold(fields.city), fold(fields.country), fields.link || '', fold(description).replace(/\s+/g, ' ').trim()].join('|');
   function addOffers(pieces, source, sourceName, link) {
     const added = [];
+    const duplicateTitles = [];
     let duplicates = 0;
     const today = now().slice(0, 10);
     for (const piece of pieces) {
@@ -174,7 +182,11 @@ export function installSpotterMock(api, env) {
       if (!description) continue;
       const fields = guess(description);
       const key = keyOf(fields, description);
-      if (mine().some((o) => o.source_key === key)) { duplicates += 1; continue; }
+      if (mine().some((o) => o.source_key === key)) {
+        duplicates += 1;
+        duplicateTitles.push([fields.title, fields.company].filter(Boolean).join(' · ') || description.slice(0, 60));
+        continue;
+      }
       const offer = {
         id: uid(), profile_id: db.active, ...fields, link: pieces.length === 1 && link ? link : fields.link,
         description, source, source_name: sourceName || null, source_key: key, stage: 'new', stage_dates: { new: today },
@@ -186,7 +198,7 @@ export function installSpotterMock(api, env) {
       db.offers.push(offer);
       added.push(summary(offer));
     }
-    return { added, duplicates };
+    return { added, duplicates, duplicate_titles: duplicateTitles.slice(0, 20) };
   }
   const cleanLink = (value) => (typeof value === 'string' && /^https?:\/\/[^\s/?#]+\S*$/i.test(value.trim()) && value.trim().length <= 2000 ? value.trim() : null);
 
@@ -231,11 +243,12 @@ export function installSpotterMock(api, env) {
   Object.assign(api, {
     spotter_overview() {
       if (needProfile()) return needProfile();
-      return ok({ offers: ranked(), settings: copy(settingsOf(db.active)), resumes: db.documents.filter((d) => d.profile_id === db.active && d.kind === 'resume').map((d) => ({ id: d.id, title: d.title, language: d.language })) });
+      return ok({ page: pageOf(0), rescore_task: null, settings: copy(settingsOf(db.active)), resumes: db.documents.filter((d) => d.profile_id === db.active && d.kind === 'resume').map((d) => ({ id: d.id, title: d.title, language: d.language })) });
     },
-    spotter_list() {
+    spotter_list(page = 0) {
       if (needProfile()) return needProfile();
-      return ok(ranked());
+      if (!Number.isInteger(page) || page < 0) return fail('bad_request');
+      return ok(pageOf(page));
     },
     spotter_get(id) {
       if (needProfile()) return needProfile();
@@ -282,7 +295,7 @@ export function installSpotterMock(api, env) {
       if (option === 'cancel') return fail('cancelled');
       const pieces = split(`${SEED[6][0]}\n${SEED[6][1]}\n${SEED[6][2]}, ${SEED[6][3]}\n\n${SEED[6][6]} (from a file)`);
       const result = addOffers(pieces, 'file', 'offer.pdf', null);
-      return ok({ files: [{ name: 'offer.pdf', ok: true, ...result, found: pieces.length }, { name: 'scan.pdf', ok: false, error: { code: 'no_text', message: 'This PDF has no text in it.' } }] });
+      return ok({ files: [{ name: 'offer.pdf', ok: true, ...result, found: pieces.length }, { name: 'scan.pdf', ok: false, error: { code: 'no_text', message: 'This PDF has no text in it.' } }], skipped: 0 });
     },
     spotter_update(id, fields) {
       if (needProfile()) return needProfile();
@@ -349,7 +362,10 @@ export function installSpotterMock(api, env) {
       s.targets = clean;
       s.resume_id = resumeId || null;
       for (const o of mine()) rescore(o);
-      return ok({ settings: copy(s), offers: ranked() });
+      // Python scores again in a background task; here it is done at once and the task is done.
+      const task = { id: uid(), kind: 'spotter_rescore', profile_id: db.active, status: 'done', started: Date.now(), input: { profile_id: db.active } };
+      db.tasks[task.id] = task;
+      return ok({ settings: copy(s), task_id: task.id });
     },
     spotter_suggest_targets(resumeId) {
       if (needProfile()) return needProfile();
@@ -445,7 +461,7 @@ export function installSpotterMock(api, env) {
       }
       proposal.status = rated.length ? 'accepted' : 'rejected';
       if (!rated.length) return fail('bad_answer');
-      return ok({ rated, problems, offers: ranked() });
+      return ok({ rated, problems, offers: rated.map((id) => summary(own(id))) });
     },
   });
 
