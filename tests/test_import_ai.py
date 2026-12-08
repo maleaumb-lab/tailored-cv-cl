@@ -354,6 +354,7 @@ def test_without_section_titles_body_figures_are_still_sent(tmp_path):
     ("1012 AB Amsterdam", False, [], ["1012 AB"]),
     ("2012 AB Haarlem", False, [], ["2012 AB"]),
     ("2012 AB Haarlem", True, [], ["2012 AB"]),
+    ("2012 AB Aerdenhout", True, [], ["2012 AB"]),
     ("2012 AB", True, [], ["2012 AB"]),
     ("2012 AB", False, [], []),
     ("Kerkstraat 5, 1012 AB Amsterdam (NL)", True, ["Kerkstraat 5"], ["1012 AB"]),
@@ -377,6 +378,14 @@ def test_address_pieces_round3(text, zone, streets, postcodes):
     found_streets, spans = A.address_pieces(text, zone)
     assert found_streets == streets
     assert [text[a:b] for a, b in spans] == postcodes
+
+
+@pytest.mark.parametrize("text", [
+    "2018 IT Strategy", "2023 HR Transformation", "2021 QA Lead", "2020 US Election",
+    "2019 BV Holland", "2019 AB Volvo partnership", "2019 EU Commission grant",
+])
+def test_dutch_postcode_like_body_text_is_sent(text):
+    assert A.address_pieces(text, False) == ([], [])
 
 
 @pytest.mark.parametrize("text, any_case, found", [

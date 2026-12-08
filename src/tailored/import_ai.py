@@ -245,6 +245,14 @@ _POSTCODE = re.compile(
     r"(?:\d{5}-\d{4}|(?P<dutch>\d{4} ?(?!AB\s+(?i:testing)\b)[A-Z]{2})(?=\s+[A-ZÀ-Ý]|\s*$)"
     r"|\d{4,5})(?![\w.,%/-])")
 _ZIP4 = re.compile(r"^\d{5}-\d{4}$")
+_DUTCH_PROSE_CODES = frozenset("AG AI BI BV EU FC HR IT NL PR QA SA UK US".split())
+_DUTCH_TOWNS = frozenset({
+    "alkmaar", "almere", "amersfoort", "amsterdam", "apeldoorn", "arnhem", "assen", "breda",
+    "delft", "den bosch", "den haag", "deventer", "dordrecht", "eindhoven", "enschede", "gouda",
+    "groningen", "haarlem", "heerlen", "hilversum", "leeuwarden", "leiden", "lelystad", "maastricht",
+    "middelburg", "nijmegen", "rotterdam", "sittard", "the hague", "tilburg", "utrecht", "venlo",
+    "zaandam", "zoetermeer", "zwolle",
+})
 _PLACE_WORD = re.compile(r"^(?:[A-ZÀ-Ý][a-zà-ÿ'’-]+(?:-[A-ZÀ-Ýa-zà-ÿ'’-]+)*|de|du|des|la|le|les|sur|en|am|im|upon|on)$")
 _CAPS_WORD = re.compile(r"^[A-ZÀ-Ý][A-ZÀ-Ý'’-]*$")
 _US_STATES = set(
@@ -358,6 +366,12 @@ def address_pieces(text: str, in_contact_zone: bool) -> Tuple[List[str], List[Tu
                 if _year(token):
                     continue
                 dutch = match.group("dutch")
+                if dutch and _year(dutch[:4]):
+                    town = segment[match.end():].strip()
+                    needs_known_town = not in_contact_zone or dutch[-2:] in _DUTCH_PROSE_CODES
+                    if town and needs_known_town and not (
+                            has_contact or _street_word(text) or town.casefold() in _DUTCH_TOWNS):
+                        continue
                 if in_contact_zone:
                     keep = (dutch and not segment[match.end():].strip()) or _zone_sign(text, segment, match, has_contact)
                 else:
