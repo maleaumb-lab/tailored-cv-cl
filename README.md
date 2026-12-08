@@ -87,16 +87,30 @@ your documents also has **From a file…**. Your file itself is never changed: t
 - The screen shows the lines of your file on the left, page by page, and the document made from them on the right.
   Click a line to see where it went, or a part of the document to see the line it came from.
 - No line is ever dropped or reworded. A line the app cannot place goes to a **To sort** section (a hidden
-  paragraph in a letter), and the screen counts them. You can change the kind, the language and the template;
-  nothing is saved until you press **Save as a résumé** or **Save as a letter**. **Cancel** saves nothing.
-- **Ask the AI to tidy the structure** sends the lines (without your email, phone, links and street address) and
-  the AI answers with line numbers only: it can move your lines, not change or add a word. **Back to the app's
-  version** undoes it.
+  paragraph in a letter), and the screen counts them. Footnotes and endnotes are read too, into **To sort**,
+  marked as such. You can change the kind, the language and the template; nothing is saved until you press
+  **Save as a résumé** or **Save as a letter**. **Cancel** saves nothing.
+- Each line has a **Move to…** button (keyboard too): the line goes to the name, the headline, a section, an
+  entry's field, a bullet, a paragraph of a letter… and the document is built again from your lines. The move can
+  be undone.
+- For a Word file, a second reading checks that every word of the file was read (headers, footers, notes,
+  tables, content controls) and lists any word that was not; an embedded document, object, chart or diagram is
+  named on screen because its text is not read. When the words of the file and of the document differ, saving
+  asks a second time and lists the differences. For a PDF, the screen says plainly that the text is what the PDF
+  reader could extract, to compare with the original; a header or footer repeated on every page is kept once,
+  and words cut by a hyphen at the end of a line are joined back (both are said on screen).
+- **Ask the AI to tidy the structure** sends the lines without any email address, phone number, web address
+  (with or without https), street address or postcode found in them (each replaced by a placeholder; **Show
+  exactly what is sent** shows the text) and the AI answers with line numbers only: it can move your lines, not
+  change or add a word. **Back to the app's version** undoes it.
 - A PDF does not keep its layout, so the app says so and offers three choices: **Choose a Word file instead**,
   **Use a simple layout**, or **Ask Claude to recreate the layout** (the closer of the app's two templates, the
-  section order and the fonts; in Copy-paste mode, attach your original file in claude.ai). A Pages file is read
-  through the copy of its pages it keeps inside; when it has none, export it from Pages (File, Export To, Word).
-  Scanned pages (pictures of text) cannot be read.
+  section order and the fonts). In Copy-paste mode you may attach your original file in claude.ai: that file is
+  sent whole, contact details included; leave it out if you prefer.
+- **Pages files: most need to be exported first** (in Pages: File, Export To, Word, then import the Word file).
+  Without that, the app reads the small preview a Pages file keeps inside, which may hold only the first page;
+  reading Pages files this way has not been checked on many real files. Scanned pages (pictures of text) cannot
+  be read.
 
 ### Install (3 steps)
 
@@ -217,18 +231,34 @@ l'application en fait un nouveau document.
 - L'écran montre à gauche les lignes de votre fichier, page par page, et à droite le document qui en est tiré.
   Cliquez sur une ligne pour voir où elle est allée, ou sur une partie du document pour voir sa ligne d'origine.
 - Aucune ligne n'est jamais perdue ni reformulée. Une ligne que l'application ne sait pas placer va dans une
-  rubrique **À classer** (un paragraphe masqué dans une lettre), et l'écran les compte. Vous pouvez changer le type,
-  la langue et le modèle ; rien n'est enregistré avant **Enregistrer comme CV** ou **Enregistrer comme lettre**.
-  **Annuler** n'enregistre rien.
-- **Demander à l'IA de ranger la structure** envoie les lignes (sans votre e-mail, votre téléphone, vos liens ni
-  votre adresse) et l'IA ne répond qu'avec des numéros de ligne : elle peut déplacer vos lignes, pas changer ni
-  ajouter un mot. **Revenir à la version de l'application** annule ce rangement.
+  rubrique **À classer** (un paragraphe masqué dans une lettre), et l'écran les compte. Les notes de bas de page et
+  de fin sont lues aussi, dans **À classer**, marquées comme telles. Vous pouvez changer le type, la langue et le
+  modèle ; rien n'est enregistré avant **Enregistrer comme CV** ou **Enregistrer comme lettre**. **Annuler**
+  n'enregistre rien.
+- Chaque ligne a un bouton **Déplacer vers…** (au clavier aussi) : la ligne va vers le nom, le titre, une rubrique,
+  un champ d'une entrée, une puce, un paragraphe de lettre… et le document est refait à partir de vos lignes. Le
+  déplacement peut être annulé.
+- Pour un fichier Word, une seconde lecture vérifie que chaque mot du fichier a été lu (en-têtes, pieds de page,
+  notes, tableaux, contrôles de contenu) et liste les mots qui ne l'ont pas été ; un document, un objet, un
+  graphique ou un diagramme incorporé est signalé à l'écran, car son texte n'est pas lu. Quand les mots du fichier
+  et du document diffèrent, l'enregistrement demande une seconde confirmation qui liste les différences. Pour un
+  PDF, l'écran dit clairement que le texte est ce que le lecteur de PDF a pu extraire, à comparer avec l'original ;
+  un en-tête ou un pied de page répété sur chaque page n'est gardé qu'une fois, et les mots coupés par un trait
+  d'union en fin de ligne sont recollés (les deux sont signalés à l'écran).
+- **Demander à l'IA de ranger la structure** envoie les lignes sans aucune adresse e-mail, aucun numéro de
+  téléphone, aucune adresse web (avec ou sans https), adresse postale ni code postal trouvés (chacun remplacé par un
+  repère ; **Voir exactement ce qui est envoyé** montre le texte) et l'IA ne répond qu'avec des numéros de ligne :
+  elle peut déplacer vos lignes, pas changer ni ajouter un mot. **Revenir à la version de l'application** annule ce
+  rangement.
 - Un PDF ne conserve pas sa mise en page : l'application le dit et propose trois choix, **Choisir plutôt un fichier
   Word**, **Utiliser une mise en page simple** ou **Demander à Claude de recréer la mise en page** (le plus proche
-  des deux modèles de l'application, l'ordre des rubriques et les polices ; en mode copier-coller, joignez votre
-  fichier d'origine sur claude.ai). Un fichier Pages est lu grâce à la copie de ses pages qu'il contient ; s'il
-  n'en a pas, exportez-le depuis Pages (Fichier, Exporter vers, Word). Les pages scannées (des images de texte) ne
-  peuvent pas être lues.
+  des deux modèles de l'application, l'ordre des rubriques et les polices). En mode copier-coller, vous pouvez
+  joindre votre fichier d'origine sur claude.ai : ce fichier est envoyé en entier, coordonnées comprises ; ne le
+  joignez pas si vous préférez.
+- **Fichiers Pages : la plupart doivent d'abord être exportés** (dans Pages : Fichier, Exporter vers, Word, puis
+  importez le fichier Word). Sinon, l'application lit le petit aperçu contenu dans le fichier Pages, qui n'est
+  parfois que la première page ; cette lecture n'a pas été vérifiée sur beaucoup de vrais fichiers. Les pages
+  scannées (des images de texte) ne peuvent pas être lues.
 
 ### Installation (3 étapes)
 

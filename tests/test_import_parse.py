@@ -1,6 +1,7 @@
 """The local parser (import_parse.py): every line lands somewhere, nothing is reworded."""
 from __future__ import annotations
 
+import json
 import random
 from collections import Counter
 
@@ -243,3 +244,119 @@ def test_a_huge_document_overflows_into_to_sort():
     assert_nothing_lost(lines, P.parse(lines, "resume", "en"))
     with pytest.raises(P.TooLong):
         P.parse(lines, "letter", "en")
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1: headings, dates, cities, the name, columns, hyphens and notes
+
+
+def made(texts, **extra):
+    out = []
+    for i, item in enumerate(texts, start=1):
+        text, style = (item, {}) if isinstance(item, str) else item
+        line = {"n": i, "page": 1, "text": text, "source": "body"}
+        line.update(extra)
+        line.update(style)
+        out.append(line)
+    return out
+
+
+def section_titles(result):
+    return [s["title"] for s in result["content"]["sections"]]
+
+
+def test_a_short_capitalised_skill_is_no_section():
+    lines = made(["Camille Durand", "camille@example.com", ("SKILLS", {"bold": True}), "PYTHON", "SQL", "EXCEL",
+                  ("EXPERIENCE", {"bold": True}), "Analyst, Acme"])
+    result = P.parse(lines, "resume", "en")
+    assert section_titles(result) == ["SKILLS", "EXPERIENCE"]
+    assert_nothing_lost(lines, result)
+
+
+def test_a_bold_line_standing_alone_opens_a_custom_section():
+    lines = made(["Camille Durand", ("EXPERIENCE", {"bold": True}), "Analyst, Acme",
+                  ("VOLUNTEERING", {"bold": True}), "Food bank, Lyon"])
+    assert "VOLUNTEERING" in section_titles(P.parse(lines, "resume", "en"))
+
+
+@pytest.mark.parametrize("text", ["2019-2021", "09/2019-06/2021", "2015/2016", "2018 – 2020", "2015/16"])
+def test_date_ranges_are_not_phone_numbers(text):
+    assert P.contact_type(text) is None
+
+
+@pytest.mark.parametrize("text", ["06 12 34 56 78", "+44 7700 900123"])
+def test_phone_numbers_are_still_phones(text):
+    assert P.contact_type(text)[0] == "phone"
+
+
+@pytest.mark.parametrize("text", ["Analyst at Acme", "Responsable export chez Verlaine", "Data Analyst",
+                                  "Sales and Marketing Manager", "Head of Data"])
+def test_a_job_line_is_not_a_city(text):
+    found = P.contact_type(text)
+    assert found is None or found[0] != "city", found
+
+
+@pytest.mark.parametrize("text", ["Paris", "Lyon, France", "Saint-Étienne", "New York", "Aix-en-Provence"])
+def test_places_are_cities(text):
+    assert P.contact_type(text) == ("city", text, "")
+
+
+def test_a_job_title_above_the_name_is_the_headline():
+    lines = made(["Product Manager", ("Camille Durand", {"bold": True, "size": 20}), "camille@example.com",
+                  ("EXPERIENCE", {"bold": True}), "Product Manager, Acme"])
+    result = P.parse(lines, "resume", "en")
+    header = result["content"]["header"]
+    assert header["name"] == "Camille Durand" and header["title"] == "Product Manager"
+    assert_nothing_lost(lines, result)
+
+
+def test_two_columns_the_name_at_the_top_of_the_right_column():
+    left = ["CONTACT", "Paris", "camille@example.com", "SKILLS", "Python", "SQL", "LANGUAGES", "English", "French"]
+    right = [("Camille Durand", {"bold": True, "size": 20}), "EXPERIENCE", "Data Analyst at Acme Corporation, Paris",
+             "Built dashboards used by the sales teams"]
+    lines = made([(t, {"column": 1}) for t in left] + [(t if isinstance(t, str) else t[0],
+                                                          dict({"column": 2}, **(t[1] if not isinstance(t, str) else {})))
+                                                         for t in right])
+    result = P.parse(lines, "resume", "en", wrapped=True)
+    assert result["content"]["header"]["name"] == "Camille Durand"
+    languages = next(s for s in result["content"]["sections"] if s["type"] == "languages")
+    assert "Camille Durand" not in json.dumps(languages, ensure_ascii=False)
+    assert_nothing_lost(lines, result)
+
+
+def test_hyphenated_pdf_lines_are_joined_and_counted(tmp_path):
+    extracted = X.extract(F.hyphenated_pdf(tmp_path / "h.pdf"))
+    result = P.parse(extracted["lines"], "resume", "en", wrapped=True)
+    texts = json.dumps(result["content"], ensure_ascii=False)
+    assert "manage-ment of a team" in texts  # no space added; the hyphen stays (the file's characters)
+    assert "well- Known" in texts  # a capital after the hyphen: kept with its space
+    assert result["hyphen_joins"] == 1
+    assert result["check"]["ok"], result["check"]
+
+
+def test_footnotes_go_to_sort_in_a_resume_and_a_letter(tmp_path):
+    extracted = X.extract(F.notes_docx(tmp_path / "n.docx"))
+    notes = [line["n"] for line in extracted["lines"] if line["source"] in ("footnote", "endnote")]
+    for kind in ("resume", "letter"):
+        result = P.parse(extracted["lines"], kind, "en")
+        assert set(notes) <= set(result["to_sort"]), kind
+        assert result["check"]["ok"], kind
+
+
+def test_literal_lines_reach_the_document_exactly_as_written(tmp_path):
+    extracted = X.extract(F.literal_marks_docx(tmp_path / "l.docx"))
+    result = P.parse(extracted["lines"], "resume", "en")
+    texts = P.content_texts(result["content"])
+    joined = "\n".join(texts)
+    for text in ("Rated 5* hotel * best * service", "Rating ****", "a *bold*", "My [best] site"):
+        assert text in joined, text
+    assert "**" not in joined.replace("Rating ****", "")
+    assert result["check"]["ok"]
+
+
+def test_the_result_carries_the_roles_it_was_built_from(tmp_path):
+    lines, result = parsed(tmp_path, "en.docx", F.resume_en_docx)
+    again = P.build_resume(lines, "en", result["roles"])
+    strip = lambda h: dict(h, contacts=[(c["type"], c["label"]) for c in h["contacts"]])
+    assert strip(again["content"]["header"]) == strip(result["content"]["header"])
+    assert [s["title"] for s in again["content"]["sections"]] == section_titles(result)

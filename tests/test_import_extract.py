@@ -210,3 +210,87 @@ def test_clean_text_and_long_lines():
     parts = X._cut_long("word " * 1000, 100)
     assert all(len(p) <= 100 for p in parts)
     assert " ".join(parts).split() == ("word " * 1000).split()
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1: text that was dropped, changed or doubled; the independent cross-check
+
+
+def test_no_break_hyphen_soft_hyphen_symbol_tab_and_break(tmp_path):
+    result = X.extract(F.special_characters_docx(tmp_path / "s.docx"))
+    assert texts(result) == ["Jean‑Pierre Martin", "Phone 06 xy", "Left\tRight", "Below"]
+    assert {"code": "symbols", "count": 1} in result["warnings"]
+    assert result["source_check"]["ok"] is True
+
+
+def test_a_row_inside_a_content_control_and_a_cell_inside_custom_xml_are_read(tmp_path):
+    result = X.extract(F.row_content_control_docx(tmp_path / "r.docx"))
+    assert texts(result) == ["Camille Durand", "Experience", "Analyst at Acme 2019 - 2021", "Education",
+                             "Master of Science Lyon 2018"]
+    assert result["source_check"]["ok"] is True
+
+
+def test_moved_and_deleted_text_is_read_once(tmp_path):
+    result = X.extract(F.moved_text_docx(tmp_path / "m.docx"))
+    assert texts(result) == ["Camille Durand", "Body text here", "Oldplace Added"]
+    assert result["source_check"]["ok"] is True
+
+
+def test_footnotes_and_endnotes_are_their_own_lines_and_alt_chunks_warn(tmp_path):
+    result = X.extract(F.notes_docx(tmp_path / "n.docx"))
+    notes = [(line["text"], line["source"]) for line in result["lines"] if line["source"] in ("footnote", "endnote")]
+    assert notes == [("Footnote about Acme figures", "footnote"), ("Endnote with sources", "endnote")]
+    codes = {w["code"]: w["count"] for w in result["warnings"]}
+    assert codes == {"alt_chunk": 1, "embedded_object": 1, "notes": 2}
+    assert result["source_check"]["ok"] is True
+
+
+def test_the_cross_check_is_independent_of_the_reader(tmp_path, monkeypatch):
+    """A line the reader loses is reported by the cross-check, which walks the XML itself."""
+    original = X._Docx.add_runs
+
+    def lose_education(self, runs, **style):
+        if "Education" in "".join(r[0] for r in runs):
+            return None
+        return original(self, runs, **style)
+
+    monkeypatch.setattr(X._Docx, "add_runs", lose_education)
+    result = X.extract(F.row_content_control_docx(tmp_path / "r.docx"))
+    check = result["source_check"]
+    assert check["ok"] is False and check["missing"] == ["Education"] and check["missing_count"] == 1
+
+
+def test_literal_marks_are_kept_exactly_as_written(tmp_path):
+    result = X.extract(F.literal_marks_docx(tmp_path / "l.docx"))
+    lines = {line["text"]: line for line in result["lines"]}
+    for text in ("Rated 5* hotel * best * service", "Rating ****", "a *bold*",
+                 "Notes [draft] see [x](javascript:alert(1))", "My [best] site"):
+        assert text in lines, text
+        assert not lines[text].get("rich"), text  # no marker added: imported as written
+    assert {"code": "links_as_text", "count": 1} in result["warnings"]
+    assert result["source_check"]["ok"] is True
+
+
+def test_pdf_repeated_page_header_and_footer_are_kept_once(tmp_path):
+    result = X.extract(F.repeated_header_pdf(tmp_path / "h.pdf", pages=4))
+    all_texts = texts(result)
+    assert all_texts.count("Camille Durand - Resume") == 1
+    assert len([t for t in all_texts if t.startswith("Page ")]) == 1
+    assert {"code": "repeated_lines", "count": 6} in result["warnings"]
+    assert result["source_check"] == {"kind": "pdf", "ok": None}
+
+
+def test_pdf_two_columns_are_marked_and_warned(tmp_path):
+    result = X.extract(F.resume_pdf_two_columns(tmp_path / "c.pdf"))
+    assert {line.get("column") for line in result["lines"]} == {1, 2}
+    assert any(w["code"] == "columns" for w in result["warnings"])
+
+
+def test_pdf_reading_stops_when_cancelled_or_too_long(tmp_path):
+    path = F.long_pdf(tmp_path / "l.pdf", 5)
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=lambda: True)
+    assert exc.value.code == "import_cancelled"
+    with pytest.raises(X.ImportError) as exc:
+        X._pdf(path.read_bytes(), seconds=0.0)
+    assert exc.value.code == "import_timeout"

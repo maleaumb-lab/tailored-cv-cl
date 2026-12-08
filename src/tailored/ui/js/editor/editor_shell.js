@@ -86,6 +86,21 @@ async function confirmQuit() {
   call('app_quit').catch(() => {});
 }
 
+// Another view with work that is not saved (an import being reviewed) takes part in the same
+// guard: {hasUnsavedChanges(), askBeforeQuit() -> Promise<bool>, saveBeforeQuit() -> Promise<bool>,
+// confirmLeave() -> Promise<bool>}. Returns {changed(): tell Python, remove()}.
+export function registerQuitGuard(guard) {
+  editors.push(guard);
+  return {
+    changed: syncUnsaved,
+    remove() {
+      const at = editors.indexOf(guard);
+      if (at >= 0) editors.splice(at, 1);
+      syncUnsaved();
+    },
+  };
+}
+
 window.__tailoredConfirmQuit = () => {
   if (!quitAsking) {
     quitAsking = true;

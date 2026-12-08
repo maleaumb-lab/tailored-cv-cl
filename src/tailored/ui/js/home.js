@@ -342,6 +342,13 @@ function interrupted(ctx) {
               return;
             }
             progress.update(view);
+            // An import read again: its review opens (the import lives only in this session).
+            if (view.state === 'complete' && task.kind === 'import' && view.result && view.result.import_id && ctx.go) {
+              watcher.stop();
+              forget(taskId);
+              ctx.go('import', { importId: view.result.import_id });
+              return;
+            }
             if (view.state === 'complete') setTimeout(() => removeRow(item, taskId), 1200);
           },
           (exc) => progress.update({ id: taskId, state: 'failed', error: exc && exc.code, fill: 0 })

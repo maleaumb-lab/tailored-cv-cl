@@ -135,6 +135,9 @@ ERROR_CODES = (
     "import_pages_export",
     "import_too_long_letter",
     "import_too_long_resume",
+    "import_cancelled",
+    "import_timeout",
+    "check_failed",
 )
 
 
@@ -1472,7 +1475,7 @@ class Api:
             try:
                 return fn(self, *args, **kwargs)
             except imports.ImportFailure as exc:
-                raise ApiError(exc.code, str(exc))
+                raise ApiError(exc.code, str(exc), exc.data)
 
         return wrapper
 
@@ -1515,7 +1518,24 @@ class Api:
     @_endpoint()
     @_import_errors
     def import_get(self, import_id: Any) -> Dict[str, Any]:
-        return imports.view(self._imports.get(self._profile_id(), import_id))
+        """The import on the review screen (it is never the one dropped to make room)."""
+        return imports.view(self._imports.get(self._profile_id(), import_id, shown=True))
+
+    @_endpoint()
+    @_import_errors
+    def import_move(self, import_id: Any, line: Any, target: Any) -> Dict[str, Any]:
+        """Move one line of the file to another part of the document ("Move to…"; see
+        import_moves.py). The document is built again from the lines; undo with import_move_undo."""
+        item = self._imports.get(self._profile_id(), import_id)
+        imports.move(item, line, target)
+        return imports.view(item)
+
+    @_endpoint()
+    @_import_errors
+    def import_move_undo(self, import_id: Any) -> Dict[str, Any]:
+        item = self._imports.get(self._profile_id(), import_id)
+        imports.undo_move(item)
+        return imports.view(item)
 
     @_endpoint()
     @_import_errors
@@ -1551,8 +1571,17 @@ class Api:
             item.ai_task = request["task"]
             activity.log(self._conn, profile_id, "ai_request", proposal_id, {"task": request["task"], "provider": provider})
         sent = prompting.sent_summary(definition, request["payload"])
+        for row in sent:  # the file's lines: shown exactly as they are sent
+            if row["label_key"] == definition.sent_labels.get("lines"):
+                row["text"] = import_ai.sent_text(request["payload"])
         sent.append({"label_key": "import.sent.contacts_withheld", "chars": None})
+        if request["withheld"]:
+            sent.append({
+                "label_key": "import.sent.withheld_list", "chars": None,
+                "vars": {"list": "; ".join("%s %s" % (w["placeholder"], w["original"]) for w in request["withheld"])},
+            })
         return {
+            "withheld": request["withheld"],
             "proposal_id": proposal_id,
             "prompt": prompting.build_prompt(definition, request["payload"]),
             "sent": sent,
@@ -1595,11 +1624,13 @@ class Api:
 
     @_endpoint()
     @_import_errors
-    def import_confirm(self, import_id: Any, title: Any = None) -> Dict[str, Any]:
-        """Save the reviewed document (title: the file's name unless given) and forget the import."""
+    def import_confirm(self, import_id: Any, title: Any = None, save_anyway: Any = False) -> Dict[str, Any]:
+        """Save the reviewed document (title: the file's name unless given) and forget the import.
+        While the words of the document and the file differ: ``check_failed`` with what differs,
+        unless ``save_anyway`` is true (sent by the second confirmation that listed them)."""
         profile_id = self._profile_id()
         item = self._imports.get(profile_id, import_id)
-        created = imports.confirm(self._conn, item, title)
+        created = imports.confirm(self._conn, item, title, save_anyway is True)
         self._imports.drop(profile_id, item.id)
         return created
 

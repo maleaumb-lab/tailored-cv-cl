@@ -6,22 +6,67 @@
 //   {importId}      show an import already read (after a language change, for example)
 // Nothing is saved before "Save"; "Cancel" and leaving (after a question) forget the import.
 // The left column lists the file's lines page by page; the right side draws the document with
-// the real renderer. A click on one side shows the matching part of the other.
+// the real renderer. A click on one side shows the matching part of the other. Each line has a
+// "Move to…" button: the document is built again from the lines (undo just above the panes).
+// Saving while the words of the file and of the document differ needs a second confirmation
+// that lists what differs. Quitting the app with an import not saved asks first (the editors'
+// quit guard, editor_shell.js).
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
 import { errorText, t } from '../i18n.js';
 import { createProgress, watchTask } from '../progress.js';
 import { openAiPanel } from '../ai_panel.js';
 import { openDialog } from '../editor/dialogs.js';
+import { registerQuitGuard } from '../editor/editor_shell.js';
 import * as render from '../doc/render.js';
+import { toNodes } from '../doc/inline.js';
 import * as logic from './import_logic.js';
 
 let current = null; // {importId, pending, cleanup: [], go}
+
+function setPending(mine, value) {
+  mine.pending = value;
+  quitGuard.changed();
+}
+
+// Command+Q or closing the window with an import read but not saved: the same question as the
+// editors' (they are asked in turn); "Quit without saving" forgets the import.
+const quitGuard = registerQuitGuard({
+  hasUnsavedChanges: () => Boolean(current && current.pending && current.importId),
+  async askBeforeQuit() {
+    if (!current || !current.pending || !current.importId) return true;
+    const value = await openDialog({
+      title: t('import.quit.title'),
+      lead: t('import.quit.lead'),
+      actions: [
+        { label: t('import.quit.stay'), value: 'stay', kind: 'quiet' },
+        { label: t('import.quit.quit'), value: 'quit', kind: 'danger' },
+      ],
+      dismiss: 'stay',
+    });
+    if (value !== 'quit') return false;
+    const id = current && current.importId;
+    if (current) setPending(current, false);
+    if (id) await call('import_discard', id).catch(() => {});
+    return true;
+  },
+  // The question could not be shown: an import is never saved without its review; stay open.
+  saveBeforeQuit: async () => !(current && current.pending && current.importId),
+  confirmLeave: () => confirmLeaveImport(),
+});
+
+// The text the renderer shows for a stored text.
+function shownText(text) {
+  const box = document.createElement('div');
+  for (const node of toNodes(text)) box.appendChild(node);
+  return box.textContent;
+}
 
 export function leaveImport() {
   if (!current) return;
   for (const fn of current.cleanup) fn();
   current = null;
+  quitGuard.changed();
 }
 
 // Before another view or profile: an import read but not saved asks first. -> Promise<bool>
@@ -38,7 +83,7 @@ export async function confirmLeaveImport() {
   });
   if (value !== 'discard') return false;
   const id = current && current.importId;
-  if (current) current.pending = false;
+  if (current) setPending(current, false);
   if (id) call('import_discard', id).catch(() => {});
   return true;
 }
@@ -52,6 +97,7 @@ export function renderImport(ctx) {
   let view = null; // import_get's answer
   let warningDone = false;
   let selected = null; // {line} or {path}
+  let moved = null; // {n}: the last line moved (its notice offers Undo)
 
   const subtitle = h('p', { class: 'view-subtitle' });
   const body = h('div', { class: 'import-body' });
@@ -124,7 +170,15 @@ export function renderImport(ctx) {
   async function start(fileId, kind) {
     subtitle.textContent = t('import.reading');
     const holder = h('div', { class: 'import-progress' });
-    body.replaceChildren(holder);
+    const stop = h('button', { type: 'button', class: 'btn btn-quiet', text: t('import.progress.cancel') });
+    stop.addEventListener('click', async () => {
+      stop.disabled = true;
+      const id = mine.importId;
+      setPending(mine, false);
+      if (id) await call('import_discard', id).catch(() => {}); // the reading stops at its next check
+      if (alive()) ctx.go('home');
+    });
+    body.replaceChildren(holder, h('div', { class: 'import-actions' }, stop));
     let begun;
     try {
       begun = await call('import_start', fileId, kind || null);
@@ -152,6 +206,7 @@ export function renderImport(ctx) {
           showFailure(task.error);
           return;
         }
+        if (task.status === 'done' || task.status === 'failed') stopButton(false);
         progress.update(task);
         if (task.status === 'done') {
           const result = task.result || {};
@@ -166,6 +221,11 @@ export function renderImport(ctx) {
     mine.cleanup.push(() => watcher && watcher.stop());
   }
 
+  function stopButton(shown) {
+    const button = body.querySelector('.import-actions .btn-quiet');
+    if (button && !shown) button.hidden = true;
+  }
+
   function showFailure(code) {
     const failure = logic.failureOf(code);
     const extra = [];
@@ -174,7 +234,7 @@ export function renderImport(ctx) {
     if (failure.kind && view === null) {
       buttons.unshift(h('button', { type: 'button', class: 'btn btn-primary', text: t('import.as_resume'), on: { click: () => retryAs(failure.kind) } }));
     }
-    mine.pending = false;
+    setPending(mine, false);
     body.replaceChildren(problem(t(failure.key), ...extra), h('div', { class: 'import-actions' }, ...buttons));
   }
 
@@ -299,7 +359,7 @@ export function renderImport(ctx) {
       const row = await call('source_choose', view.zone_kind || view.kind);
       if (!alive()) return;
       const old = mine.importId;
-      mine.pending = false;
+      setPending(mine, false);
       call('import_discard', old).catch(() => {});
       view = null;
       warningDone = false;
@@ -351,7 +411,7 @@ export function renderImport(ctx) {
   function linesPane() {
     const pages = logic.linesByPage(view.lines).map(({ page, lines }) => h('section', { class: 'import-page' },
       h('h3', { class: 'import-page-title', text: t('import.page', { n: page }) }),
-      h('ol', { class: 'import-lines' }, ...lines.map((line) => h('li', {},
+      h('ol', { class: 'import-lines' }, ...lines.map((line) => h('li', { class: 'import-line-row' },
         h('button', {
           type: 'button',
           class: `import-line${line.to_sort ? ' is-to-sort' : ''}`,
@@ -361,7 +421,15 @@ export function renderImport(ctx) {
         },
         h('span', { class: 'import-line-n', text: String(line.n) }),
         h('span', { class: 'import-line-text', text: line.text }),
-        line.to_sort ? h('span', { class: 'import-line-badge', text: t('import.part.to_sort') }) : null))))));
+        logic.sourceKey(line) ? h('span', { class: 'import-line-badge is-source', text: t(logic.sourceKey(line)) }) : null,
+        line.to_sort ? h('span', { class: 'import-line-badge', text: t('import.part.to_sort') }) : null),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-quiet import-move',
+          text: t('import.move.button'),
+          'aria-label': t('import.move.button_line', { n: line.n }),
+          on: { click: () => moveLine(line) },
+        }))))));
     return h('div', { class: 'import-lines-pane', role: 'region', 'aria-label': t('import.lines_label') }, ...pages);
   }
 
@@ -406,6 +474,95 @@ export function renderImport(ctx) {
     if (scrollTo && scrollTo.scrollIntoView) scrollTo.scrollIntoView({ block: 'nearest' });
   }
 
+  // ---------- Move to… ----------
+
+  async function moveLine(line) {
+    const targets = logic.moveTargets(view, t);
+    const groups = new Map();
+    targets.forEach((item, i) => {
+      if (!groups.has(item.group)) groups.set(item.group, h('optgroup', { label: item.group }));
+      groups.get(item.group).appendChild(h('option', { value: String(i), text: item.label }));
+    });
+    const picker = h('select', { class: 'field import-move-select', 'aria-label': t('import.move.where') }, ...groups.values());
+    const value = await openDialog({
+      title: t('import.move.title'),
+      lead: t('import.move.lead', { n: line.n, text: line.text.slice(0, 120) }),
+      body: [h('label', { class: 'import-choice' }, h('span', { class: 'import-choice-label', text: t('import.move.where') }), picker)],
+      actions: [
+        { label: t('import.move.cancel'), value: 'cancel', kind: 'quiet' },
+        { label: t('import.move.ok'), value: 'move', kind: 'primary' },
+      ],
+      focus: picker,
+    });
+    if (value !== 'move' || !alive()) return;
+    const chosen = targets[Number(picker.value)];
+    if (!chosen) return;
+    try {
+      view = await call('import_move', mine.importId, line.n, chosen.target);
+      moved = { n: line.n };
+      selected = { line };
+    } catch (exc) {
+      if (!alive()) return;
+      notice(exc.code === 'import_too_long_letter' || exc.code === 'import_too_long_resume' ? t(`error.${exc.code}`) : errorText(exc));
+    }
+    if (alive()) draw();
+  }
+
+  async function undoMove() {
+    try {
+      view = await call('import_move_undo', mine.importId);
+    } catch (exc) {
+      notice(errorText(exc));
+    }
+    moved = null;
+    if (alive()) draw();
+  }
+
+  function moveNotice() {
+    if (!view.can_undo_move) return null;
+    return h('div', { class: 'notice import-move-notice', role: 'status' },
+      h('p', { text: moved ? t('import.move.done', { n: moved.n }) : '' }),
+      h('button', { type: 'button', class: 'btn btn-quiet', text: t('import.move.undo'), on: { click: undoMove } }));
+  }
+
+  // Saving while the words differ: a second question that lists what differs.
+  async function saveAnyway(data) {
+    const parts = logic.differenceParts(data);
+    const value = await openDialog({
+      title: t('import.save_anyway.title'),
+      lead: t('import.save_anyway.lead'),
+      body: [h('ul', { class: 'import-differences' }, ...parts.map((p) => h('li', { text: t(p.key, { words: p.words }) })))],
+      actions: [
+        { label: t('import.save_anyway.back'), value: 'back', kind: 'quiet' },
+        { label: t('import.save_anyway.save'), value: 'save', kind: 'danger' },
+      ],
+      dismiss: 'back',
+    });
+    return value === 'save';
+  }
+
+  // ---------- what the reading found ----------
+
+  function readingBlock() {
+    const items = [];
+    const source = view.source_check || {};
+    if (source.ok === false) {
+      items.push(problem(t('import.source_check_failed', { count: source.missing_count || (source.missing || []).length }),
+        h('p', { class: 'notice-detail', text: (source.missing || []).join(' ') }),
+        (source.extra || []).length ? h('p', { class: 'notice-detail', text: t('import.source_check_extra', { words: source.extra.join(' ') }) }) : null));
+    } else if (source.ok === true) {
+      items.push(h('p', { class: 'import-hint import-source-ok', text: t('import.source_check_ok') }));
+    }
+    if (view.file_type === 'pdf' || view.file_type === 'pages') items.push(h('p', { class: 'import-hint import-honest', text: t('import.pdf.honest') }));
+    if (view.file_type === 'pages') items.push(h('p', { class: 'import-hint', text: t('import.pages_note') }));
+    for (const part of logic.readingNotices(view)) items.push(h('p', { class: 'import-hint import-reading-note', text: t(part.key, part.vars) }));
+    const literal = logic.literalProblems(view.lines, shownText);
+    if (literal.length) {
+      items.push(h('p', { class: 'import-hint import-literal', role: 'status', text: t('import.literal_report', { count: literal.length, lines: literal.join(', ') }) }));
+    }
+    return items.length ? h('div', { class: 'import-reading', role: 'region', 'aria-label': t('import.lines_label') }, ...items) : null;
+  }
+
   function footer() {
     const title = h('input', { class: 'field import-title', type: 'text', maxlength: '120', value: view.title, 'aria-label': t('import.doc_title') });
     const save = h('button', { type: 'button', class: 'btn btn-primary', text: t(view.kind === 'letter' ? 'import.save_letter' : 'import.save_resume') });
@@ -414,9 +571,20 @@ export function renderImport(ctx) {
     save.addEventListener('click', async () => {
       save.disabled = true;
       note.textContent = '';
+      const name = logic.titleFor(title.value, view);
       try {
-        const created = await call('import_confirm', mine.importId, logic.titleFor(title.value, view));
-        mine.pending = false;
+        let created;
+        try {
+          created = await call('import_confirm', mine.importId, name, false);
+        } catch (exc) {
+          if (exc.code !== 'check_failed' || !alive()) throw exc;
+          if (!(await saveAnyway(exc.data))) {
+            save.disabled = false;
+            return;
+          }
+          created = await call('import_confirm', mine.importId, name, true);
+        }
+        setPending(mine, false);
         if (alive()) ctx.go(logic.editorFor(created.kind), { documentId: created.id });
       } catch (exc) {
         save.disabled = false;
@@ -424,7 +592,7 @@ export function renderImport(ctx) {
       }
     });
     cancel.addEventListener('click', async () => {
-      mine.pending = false;
+      setPending(mine, false);
       try {
         await call('import_discard', mine.importId);
       } catch (ignored) {
@@ -438,7 +606,7 @@ export function renderImport(ctx) {
   }
 
   function draw() {
-    mine.pending = true;
+    setPending(mine, true);
     subtitle.textContent = view.file_name;
     const messages = [];
     if (pendingNotice) messages.push(problem(pendingNotice));
@@ -451,9 +619,11 @@ export function renderImport(ctx) {
     body.replaceChildren(
       ...messages,
       warning(),
+      readingBlock(),
       bar(),
       aiBlock(),
       dropped,
+      moveNotice(),
       h('div', { class: 'import-panes' }, linesPane(), previewPane()),
       footer()
     );

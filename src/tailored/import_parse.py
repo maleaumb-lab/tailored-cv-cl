@@ -23,6 +23,7 @@ recipient, place and date, subject, greeting, paragraphs, closing, signature.
 """
 from __future__ import annotations
 
+import copy
 import re
 import unicodedata
 from collections import Counter
@@ -201,6 +202,9 @@ _POSTCODE = re.compile(r"\b\d{5}\b|\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b")
 _LABELLED = re.compile(r"^(?:e-?mail|courriel|mail|t[ée]l(?:[ée]phone)?\.?|phone|mobile|portable|tel)\s*:\s*", re.IGNORECASE)
 
 
+_YEARS_ONLY = re.compile(r"^\s*(?:\d{1,2}[/.])?(?:19|20)\d\d\s*[/\-–—]\s*(?:\d{1,2}[/.])?(?:(?:19|20)\d\d|\d\d)\s*$")
+
+
 def _digits(text: str) -> int:
     return sum(c.isdigit() for c in text)
 
@@ -225,6 +229,8 @@ def contact_type(piece: str) -> Optional[Tuple[str, str, str]]:
     bare = _LABELLED.sub("", piece)
     if _EMAIL.match(bare):
         return ("email", piece, "")
+    if find_dates(bare) or _YEARS_ONLY.match(bare):  # "2019-2021", "09/2019-06/2021", "2015/2016"
+        return None
     if _PHONE.match(bare) and 8 <= _digits(bare) <= 15:
         return ("phone", piece, "")
     low = piece.lower()
@@ -238,9 +244,25 @@ def contact_type(piece: str) -> Optional[Tuple[str, str, str]]:
     if len(piece) <= 80 and len(piece.split()) <= 8 and (piece[:1].isupper() or piece[:1].isdigit()):
         if (_STREET.search(piece) or _POSTCODE.search(piece)) and _digits(piece) >= 1 and len(piece) <= 80:
             return ("other", piece, "")
-        if piece[:1].isupper() and not _ends_sentence(piece) and _digits(piece) == 0 and len(piece.split()) <= 4:
+        if _city_like(piece):
             return ("city", piece, "")
     return None
+
+
+_PLACE_JOINS = ("de", "du", "des", "la", "le", "les", "sur", "en", "upon", "on", "am", "im", "d", "l")
+_NOT_PLACE = re.compile(r"\b(?:at|chez|for|pour|with|avec|and|et|in|of)\b", re.IGNORECASE)
+
+
+def _city_like(piece: str) -> bool:
+    """A place name: at most three words (four with a country after a comma), each capitalised
+    (joining words aside), no digits, no sentence and no "at" / "chez" ("Analyst at Acme")."""
+    if _digits(piece) or _ends_sentence(piece) or _NOT_PLACE.search(piece) or title_type(piece) or _JOB_WORDS.search(piece):
+        return False
+    words_ = re.split(r"[\s,\-']+", piece.strip())
+    words_ = [w for w in words_ if w]
+    if not words_ or len(words_) > (4 if "," in piece else 3):
+        return False
+    return all(w[:1].isupper() or w.lower() in _PLACE_JOINS for w in words_) and words_[0][:1].isupper()
 
 
 def contact_pieces(text: str) -> Optional[List[Tuple[str, str, str]]]:
@@ -336,6 +358,21 @@ class _Result:
         self.to_sort: List[int] = []
         self.added: List[str] = []
         self.separators: List[str] = []
+        self.hyphen_joins = 0  # PDF lines ending "manage-" joined to "ment" without a space
+
+    def wrap_join(self, texts: Sequence[str]) -> str:
+        """Wrapped lines of one paragraph, joined with a space; a line that ends with a hyphen
+        after a letter and is followed by a lower-case word is joined without one."""
+        out = ""
+        for i, text in enumerate(texts):
+            if i == 0:
+                out = text
+            elif re.search(r"[^\W\d_]-$", out) and text[:1].islower():
+                out += text
+                self.hyphen_joins += 1
+            else:
+                out += " " + text
+        return out
 
     def text(self, n: int) -> str:
         return strip_bullet(self.lines[n]["text"])[0]
@@ -372,6 +409,7 @@ class _Result:
             "added": list(self.added),
             "separators": list(self.separators),
             "notes": notes,
+            "hyphen_joins": self.hyphen_joins,
         }
         result["check"] = word_check([self.lines[n] for n in self.order], result)
         return result
@@ -419,7 +457,9 @@ _AT = re.compile(r"\s+(at|chez|@)\s+", re.IGNORECASE)
 
 class _Entry:
     def __init__(self, head: Optional[List[int]] = None, text: Optional[List[int]] = None,
-                 bullets: Optional[List[List[int]]] = None, tags: Optional[List[int]] = None) -> None:
+                 bullets: Optional[List[List[int]]] = None, tags: Optional[List[int]] = None,
+                 fields: Optional[Dict[str, int]] = None) -> None:
+        self.fields: Dict[str, int] = dict(fields or {})  # a line given whole to one field (a move)
         self.head: List[int] = list(head or [])
         self.text: List[int] = list(text or [])
         self.bullets: List[List[int]] = [list(b) for b in bullets or []]  # a wrapped bullet has several lines
@@ -454,6 +494,24 @@ class _ResumeBuilder:
         base = "sections.%s.entries.%s" % (sid, e["id"])
         fields = ["title", "organisation", "place"]
         texts: List[Tuple[int, str]] = []
+        for field, n in raw.fields.items():
+            text = res.text(n)
+            if len(text) > model.MAX_TITLE:
+                texts.append((n, text))
+            elif field == "dates":
+                dates = find_dates(text)
+                if dates and only_dates(text):
+                    e["start"], e["end"] = dates["start"], dates["end"]
+                    res.place(n, base + ".start")
+                    if dates["end"]:
+                        res.place(n, base + ".end")
+                    res.separators.extend(dates["dropped"])
+                else:
+                    e["start"] = text
+                    res.place(n, base + ".start")
+            elif field in fields:
+                e[field] = text
+                res.place(n, "%s.%s" % (base, field))
         for n in raw.head:
             text = res.text(n)
             dates = find_dates(text)
@@ -504,7 +562,7 @@ class _ResumeBuilder:
                 for n in joined[0]:
                     res.place(n, base + ".text")
         for lines in raw.bullets[: model.MAX_BULLETS]:
-            text = " ".join(res.rich(n) for n in lines)
+            text = res.wrap_join([res.rich(n) for n in lines])
             if len(text) > model.MAX_TEXT:
                 for n in lines:
                     res.sort_later(n)
@@ -558,7 +616,7 @@ class _ResumeBuilder:
             if i == 0:
                 out = text
             elif self.wrapped and not _ends_sentence(items[i - 1][1]):
-                out += " " + text
+                out = self.res.wrap_join([out, text])
             else:
                 out += "\n" + text
         return [n for n, _ in items], out
@@ -695,24 +753,66 @@ def _is_heading(res: _Result, n: int, body: Optional[float]) -> Optional[str]:
         return None
     if _digits(text) or len(text.split()) > 4 or "," in text:
         return None
-    if styled or (caps and len(text.split()) <= 4) or (bigger and line.get("bold")):
+    if styled or (bigger and line.get("bold")):
+        return "custom"
+    if caps and (line.get("bold") or bigger) and _stands_alone(res, n):
         return "custom"
     return None
 
 
+def _stands_alone(res: _Result, n: int) -> bool:
+    """Not one item of a list of short lines that look alike ("SQL" among other skills)."""
+    at = res.order.index(n)
+    line = res.lines[n]
+    for i in (at - 1, at + 1):
+        if 0 <= i < len(res.order):
+            other = res.lines[res.order[i]]
+            text = res.text(res.order[i])
+            if len(text) <= 20 and bool(other.get("bold")) == bool(line.get("bold")) and \
+                    other.get("size") == line.get("size") and not title_type(text):
+                return False
+    return True
+
+
+_JOB_WORDS = re.compile(
+    r"\b(?:manager|engineer|analyst|developer|consultant|director|designer|sales|marketing|product|data|"
+    r"senior|junior|lead|head|officer|specialist|student|intern|assistant|executive|president|founder|"
+    r"responsable|chef|ing[ée]nieur|charg[ée]e?|directeur|directrice|d[ée]veloppeur|d[ée]veloppeuse|"
+    r"commercial|commerciale|[ée]tudiant|[ée]tudiante|stagiaire|conseiller|conseill[eè]re|technicien|"
+    r"technicienne|coordinator|coordinateur|coordinatrice|architect|architecte|scientist|accountant|"
+    r"comptable|teacher|professeur|nurse|infirmier|infirmi[eè]re|export|account)\b", re.IGNORECASE)
+
+
+_ASIDE = ("header", "footer", "footnote", "endnote")  # never part of a section: "To sort"
+
+
 def _find_name(res: _Result, body: Optional[float], first_heading: int) -> Optional[int]:
     """The name: the largest name-like line when it stands out, else the first name-like line
-    before the first section."""
-    candidates = [n for n in res.order if name_like(res.text(n)) and not _is_bullet(res.lines[n])]
+    before the first section that is not a job title ("Product Manager" above the name), else,
+    in a PDF read in two columns, a name-like line at the top of a column."""
+    candidates = [n for n in res.order if name_like(res.text(n)) and not _is_bullet(res.lines[n])
+                  and not title_type(res.text(n))]
     if not candidates:
         return None
+    people = [n for n in candidates if not _JOB_WORDS.search(res.text(n))]
     sized = [n for n in candidates if res.lines[n].get("size")]
     if sized and body:
         best = max(sized, key=lambda n: (res.lines[n]["size"], -res.order.index(n)))
         if res.lines[best]["size"] >= body + 3:
             return best
     early = [n for n in candidates if res.order.index(n) < max(first_heading, 1) and res.order.index(n) < 8]
-    return early[0] if early else None
+    early_people = [n for n in early if n in people]
+    if early_people:
+        return early_people[0]
+    if early:
+        return early[0]
+    tops = []
+    for column in (1, 2):
+        first = next((n for n in res.order if res.lines[n].get("column") == column and res.lines[n].get("page", 1) == 1), None)
+        if first is not None and first in people:
+            tops.append(first)
+    styled = [n for n in tops if res.lines[n].get("bold") or (body and (res.lines[n].get("size") or 0) > body)]
+    return (styled or tops or [None])[0]
 
 
 def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict[str, Any]:
@@ -745,6 +845,14 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
                 headings[nxt] = None
                 roles["headline"] = [nxt]
                 reserved.add(nxt)
+        if not roles["headline"] and at >= 1:
+            prev = res.order[at - 1]
+            text = res.text(prev)
+            if (headings[prev] in (None, "custom") and _JOB_WORDS.search(text) and len(text) <= 100
+                    and not strong_contact(text) and not find_dates(text) and not _ends_sentence(text)):
+                headings[prev] = None
+                roles["headline"] = [prev]
+                reserved.add(prev)
     first_heading = next((res.order.index(n) for n in res.order if headings[n]), len(res.order))
 
     # Contact details: in the header zone, in a "Contact" section, in the page header or
@@ -785,7 +893,7 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
     # Lines before the first section that are not the header: a summary when they read as one.
     groups: List[Tuple[Optional[int], str, List[int]]] = []
     intro = [n for n in res.order[:first_heading] if n not in reserved
-             and res.lines[n].get("source") not in ("header", "footer")]
+             and res.lines[n].get("source") not in _ASIDE]
     if intro and any(len(res.text(n)) > 80 or _ends_sentence(res.text(n)) for n in intro):
         groups.append((None, "summary", intro))
     current_group: Optional[Tuple[Optional[int], str, List[int]]] = None
@@ -799,7 +907,7 @@ def resume_roles(lines: Sequence[Dict[str, Any]], wrapped: bool = False) -> Dict
             current_group = (n, kind, [])
             groups.append(current_group)
             continue
-        if current_group is None or res.lines[n].get("source") in ("header", "footer"):
+        if current_group is None or res.lines[n].get("source") in _ASIDE:
             continue  # not part of a section: "To sort"
         current_group[2].append(n)
 
@@ -886,10 +994,12 @@ def build_resume(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
                 text=[n for n in raw.get("text", []) if known(n)],
                 bullets=[[n for n in b if known(n)] for b in raw.get("bullets", [])],
                 tags=[n for n in raw.get("tags", []) if known(n)],
+                fields={k: v for k, v in (raw.get("fields") or {}).items()
+                        if k in ("title", "organisation", "place", "dates") and known(v)},
             )
             entry.bullets = [b for b in entry.bullets if b]
             if section_type == "languages":
-                for n in entry.head + entry.text + [m for b in entry.bullets for m in b] + entry.tags:
+                for n in list(entry.fields.values()) + entry.head + entry.text + [m for b in entry.bullets for m in b] + entry.tags:
                     if len(section["entries"]) < model.MAX_ENTRIES:
                         section["entries"].append(_language_entry(res, sid, n))
                 continue
@@ -903,7 +1013,9 @@ def build_resume(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
     for n in res.unplaced():
         res.sort_later(n)
     _to_sort_section(res, content)
-    return res.out("resume", content)
+    result = res.out("resume", content)
+    result["roles"] = copy.deepcopy(dict(roles))  # what was asked: a move changes these and builds again
+    return result
 
 
 def parse_resume(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool = False) -> Dict[str, Any]:
@@ -937,7 +1049,7 @@ def _to_sort_section(res: _Result, content: Dict[str, Any]) -> None:
 
 def parse_letter(lines: Sequence[Dict[str, Any]], language: str, wrapped: bool = False) -> Dict[str, Any]:
     res = _Result(lines, language)
-    order = res.order
+    order = [n for n in res.order if res.lines[n].get("source") not in ("footnote", "endnote")]
     texts = {n: res.text(n) for n in order}
     greeting = next((n for n in order if _GREETING.match(texts[n]) and len(texts[n]) <= 80), None)
     g_at = order.index(greeting) if greeting is not None else None
@@ -999,6 +1111,7 @@ def build_letter(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
     """A letter from lines given their roles: {"sender", "recipient", "place_date", "subject",
     "greeting", "closing", "signature": [line numbers], "paragraphs": [[line numbers]]}. Lines in
     no role, or that do not fit, go to "To sort" (a hidden paragraph at the end)."""
+    asked = roles
     res = _res or _Result(lines, language)
     content = letter_content.new_letter(language)
     content["sender"] = {"name": "", "title": "", "contacts": []}
@@ -1077,8 +1190,8 @@ def build_letter(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
             chunks.append(chunk)
     bodies = [[c] for c in chunks]  # a paragraph: its chunks
 
-    def body_text(body: List[List[int]]) -> str:
-        return "\n\n".join(_joined(res, c, wrapped) for c in body)
+    def body_text(body: List[List[int]], count: bool = False) -> str:
+        return "\n\n".join(_joined(res, c, wrapped, count=count) for c in body)
 
     in_chunks = {n for c in chunks for n in c}
     waiting = [n for n in res.order if n in res.to_sort or (n not in res.placement and n not in in_chunks)]
@@ -1096,7 +1209,7 @@ def build_letter(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
             for n in c:
                 res.sort_later(n)
     for body in bodies[: room - 1]:
-        paragraph = {"id": model.new_id(), "text": body_text(body), "hidden": False}
+        paragraph = {"id": model.new_id(), "text": body_text(body, count=True), "hidden": False}
         content["paragraphs"].append(paragraph)
         for c in body:
             for n in c:
@@ -1115,7 +1228,9 @@ def build_letter(lines: Sequence[Dict[str, Any]], language: str, roles: Dict[str
             res.placement[n] = ["paragraphs.%s.text" % paragraph["id"]]
     if not content["paragraphs"]:
         content["paragraphs"].append({"id": model.new_id(), "text": "", "hidden": False})
-    return res.out("letter", content)
+    result = res.out("letter", content)
+    result["roles"] = copy.deepcopy(dict(asked))
+    return result
 
 
 def _pack(res: _Result, numbers: List[int]) -> List[List[int]]:
@@ -1133,8 +1248,14 @@ def _pack(res: _Result, numbers: List[int]) -> List[List[int]]:
     return out
 
 
-def _joined(res: _Result, chunk: List[int], wrapped: bool) -> str:
-    return (" " if wrapped else "\n").join(res.rich(n) for n in chunk)
+def _joined(res: _Result, chunk: List[int], wrapped: bool, count: bool = False) -> str:
+    if not wrapped:
+        return "\n".join(res.rich(n) for n in chunk)
+    before = res.hyphen_joins
+    text = res.wrap_join([res.rich(n) for n in chunk])
+    if not count:
+        res.hyphen_joins = before  # a trial join (to measure the length) is not counted
+    return text
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,7 @@ PYTHON_KEYS = (
     "ai.stage.sending",
     "ai.stage.reading_answer",
     "startup.crash_dialog",
+    "import.untitled",
 )
 
 

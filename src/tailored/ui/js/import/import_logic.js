@@ -106,7 +106,7 @@ export function editorFor(kind) {
 // The import task's error, as the review shows it: {key, kind} (kind: another kind to offer).
 export function failureOf(code) {
   const known = ['import_no_text', 'import_unreadable', 'import_macros', 'import_too_long', 'import_encrypted',
-    'import_pages_export', 'import_too_long_letter', 'import_too_long_resume', 'too_big', 'empty_file', 'bad_type', 'not_found'];
+    'import_pages_export', 'import_too_long_letter', 'import_too_long_resume', 'import_cancelled', 'import_timeout', 'too_big', 'empty_file', 'bad_type', 'not_found'];
   const key = known.includes(code) ? `error.${code}` : 'import.failed';
   return { key, kind: code === 'import_too_long_letter' ? 'resume' : null };
 }
@@ -121,4 +121,77 @@ export function choiceChange(view, name, value) {
 export function titleFor(typed, view) {
   const clean = String(typed || '').trim();
   return clean || (view && view.title) || '';
+}
+
+// Where a line can be moved ("Move to…"), from import_get's `outline`: [{group, label, target}].
+// `t` is the i18n function (passed in, so this stays free of the page).
+export function moveTargets(view, t) {
+  const out = [];
+  if (!view) return out;
+  const outline = view.outline || {};
+  const add = (group, key, vars, target) => out.push({ group, label: t(key, vars), target });
+  if (view.kind === 'letter') {
+    const group = t('import.move.group_letter');
+    for (const to of ['sender', 'recipient', 'place_date', 'subject', 'greeting']) add(group, `import.move.to.${to}`, {}, { to });
+    (outline.paragraphs || []).forEach((text, k) => add(group, 'import.move.to.paragraph', { n: k + 1, text }, { to: 'paragraph', paragraph: k }));
+    add(group, 'import.move.to.new_paragraph', {}, { to: 'new_paragraph' });
+    for (const to of ['closing', 'signature']) add(group, `import.move.to.${to}`, {}, { to });
+  } else {
+    const top = t('import.move.group_header');
+    for (const to of ['name', 'headline', 'contacts', 'summary', 'skills']) add(top, `import.move.to.${to}`, {}, { to });
+    (outline.sections || []).forEach((section, i) => {
+      const name = section.title || t('import.move.untitled_section', { n: i + 1 });
+      add(name, 'import.move.to.section_title', { section: name }, { to: 'section_title', section: i });
+      (section.entries || []).forEach((label, j) => {
+        const entry = label || t('import.move.untitled_entry', { n: j + 1 });
+        const vars = { section: name, entry };
+        for (const field of ['title', 'organisation', 'place', 'dates']) {
+          add(name, `import.move.to.field_${field}`, vars, { to: 'entry_field', section: i, entry: j, field });
+        }
+        add(name, 'import.move.to.entry_text', vars, { to: 'entry_text', section: i, entry: j });
+        add(name, 'import.move.to.bullet', vars, { to: 'bullet', section: i, entry: j });
+        add(name, 'import.move.to.tags', vars, { to: 'tags', section: i, entry: j });
+      });
+      add(name, 'import.move.to.new_entry', { section: name }, { to: 'new_entry', section: i });
+    });
+    add(t('import.move.group_new'), 'import.move.to.new_section', {}, { to: 'new_section' });
+  }
+  add(t('import.move.group_new'), 'import.move.to.to_sort', {}, { to: 'to_sort' });
+  return out;
+}
+
+// The notices above the review, from the file's reading: [{key, vars}].
+export function readingNotices(view) {
+  const out = [];
+  if (!view) return out;
+  for (const w of view.warnings || []) {
+    if (/^[a-z_]+$/.test(String(w.code))) out.push({ key: `import.warn.${w.code}`, vars: { count: w.count || 1 } });
+  }
+  if (view.hyphen_joins) out.push({ key: 'import.hyphen_joins', vars: { count: view.hyphen_joins } });
+  if ((view.dropped_imports || []).length) out.push({ key: 'import.dropped_imports', vars: { names: view.dropped_imports.join(', ') } });
+  return out;
+}
+
+// What the second confirmation lists: [{key, words}] (empty when nothing differs).
+export function differenceParts(data) {
+  const out = [];
+  const doc = (data && data.document) || {};
+  const file = (data && data.file) || {};
+  if ((doc.missing || []).length) out.push({ key: 'import.save_anyway.missing', words: doc.missing.join(' ') });
+  if ((doc.extra || []).length) out.push({ key: 'import.save_anyway.extra', words: doc.extra.join(' ') });
+  if ((file.missing || []).length) out.push({ key: 'import.save_anyway.unread', words: file.missing.join(' ') });
+  if ((file.extra || []).length) out.push({ key: 'import.save_anyway.extra', words: file.extra.join(' ') });
+  return out;
+}
+
+// Lines imported as written (they hold "*", "[" or "]") that the renderer would still read as
+// formatting: `shown(text)` gives the text the renderer shows. -> [line numbers]
+export function literalProblems(lines, shown) {
+  return (lines || []).filter((line) => line.literal && shown(line.text) !== line.text).map((line) => line.n);
+}
+
+// A badge for where a line came from, other than the body: an i18n key or null.
+export function sourceKey(line) {
+  const known = { footnote: 'import.source.footnote', endnote: 'import.source.endnote', header: 'import.source.header', footer: 'import.source.footer' };
+  return (line && known[line.source]) || null;
 }

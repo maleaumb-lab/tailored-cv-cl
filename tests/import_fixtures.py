@@ -441,3 +441,152 @@ def text_box_docx(path: Path) -> Path:
     run._r.append(etree.fromstring(xml))
     _para(d, "Experience")
     return _save(d, path)
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1: the shapes a reviewer found (rebuilt here; invented people only)
+
+W_NS = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+R_NS = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+
+
+def _xml(text: str):
+    from docx.oxml import parse_xml
+
+    return parse_xml(text)
+
+
+def special_characters_docx(path: Path) -> Path:
+    """A non-breaking hyphen, a soft hyphen, a symbol-font character, a tab and a line break."""
+    d = docx.Document()
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:r %s><w:t>Jean</w:t><w:noBreakHyphen/><w:t>Pierre Martin</w:t></w:r>' % W_NS))
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:r %s><w:t>Phone 06</w:t><w:sym w:font="Wingdings" w:char="F028"/><w:t> x</w:t>'
+                     '<w:softHyphen/><w:t>y</w:t></w:r>' % W_NS))
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:r %s><w:t>Left</w:t><w:tab/><w:t>Right</w:t><w:br/><w:t>Below</w:t></w:r>' % W_NS))
+    return _save(d, path)
+
+
+def row_content_control_docx(path: Path) -> Path:
+    """A table whose second row sits inside a content control (w:sdt), and a cell inside a
+    customXml element."""
+    d = docx.Document()
+    _para(d, "Camille Durand")
+    table = d.add_table(rows=1, cols=2)
+    table.cell(0, 0).text = "Experience"
+    table.cell(0, 1).text = "Analyst at Acme 2019 - 2021"
+    table._tbl.append(_xml(
+        '<w:sdt %s><w:sdtPr/><w:sdtContent><w:tr><w:tc><w:p><w:r><w:t>Education</w:t></w:r></w:p></w:tc>'
+        '<w:customXml w:element="degree"><w:tc><w:p><w:r><w:t>Master of Science Lyon 2018</w:t></w:r></w:p></w:tc>'
+        '</w:customXml></w:tr></w:sdtContent></w:sdt>' % W_NS))
+    return _save(d, path)
+
+
+def moved_text_docx(path: Path) -> Path:
+    """Tracked changes: text moved away (w:moveFrom) and its new place (w:moveTo), a deletion
+    and an insertion."""
+    d = docx.Document()
+    _para(d, "Camille Durand")
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:moveFrom %s w:id="1" w:author="x"><w:r><w:t>Oldplace</w:t></w:r></w:moveFrom>' % W_NS))
+    p._p.append(_xml('<w:r %s><w:t>Body text here</w:t></w:r>' % W_NS))
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:moveTo %s w:id="2" w:author="x"><w:r><w:t>Oldplace</w:t></w:r></w:moveTo>' % W_NS))
+    p._p.append(_xml('<w:del %s w:id="3" w:author="x"><w:r><w:delText>Gone</w:delText></w:r></w:del>' % W_NS))
+    p._p.append(_xml('<w:ins %s w:id="4" w:author="x"><w:r><w:t> Added</w:t></w:r></w:ins>' % W_NS))
+    return _save(d, path)
+
+
+def _add_part(document, name: str, content_type: str, reltype: str, blob: bytes, rel_id: Optional[str] = None) -> str:
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+
+    part = Part(PackURI(name), content_type, blob, document.part.package)
+    return document.part.relate_to(part, reltype)
+
+
+_NOTES_XML = (
+    '<w:{kind}s %s>'
+    '<w:{kind} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{kind}>'
+    '<w:{kind} w:id="1"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:{kind}>'
+    '</w:{kind}s>'
+) % W_NS
+
+
+def notes_docx(path: Path) -> Path:
+    """A résumé with a footnote and an endnote, an altChunk (another document embedded) and an
+    embedded object."""
+    d = docx.Document()
+    _para(d, "Camille Durand", bold=True, size=20)
+    _para(d, "EXPERIENCE", bold=True)
+    _para(d, "Analyst, Acme")
+    base = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+    _add_part(d, "/word/footnotes.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml",
+              base + "footnotes", _NOTES_XML.replace("{kind}", "footnote").replace("{text}", "Footnote about Acme figures").encode())
+    _add_part(d, "/word/endnotes.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml",
+              base + "endnotes", _NOTES_XML.replace("{kind}", "endnote").replace("{text}", "Endnote with sources").encode())
+    rid = _add_part(d, "/word/afchunk.html", "text/html", base + "aFChunk",
+                    b"<html><body><p>Embedded text the app cannot read</p></body></html>")
+    body = d.element.body
+    body.insert(len(body) - 1, _xml('<w:altChunk %s %s r:id="%s"/>' % (W_NS, R_NS, rid)))
+    p = d.add_paragraph()
+    p._p.append(_xml('<w:r %s><w:object/></w:r>' % W_NS))
+    return _save(d, path)
+
+
+def literal_marks_docx(path: Path) -> Path:
+    """Lines that hold "*", "[" or "]" as text, and a link whose label holds brackets."""
+    d = docx.Document()
+    _para(d, "Camille Durand")
+    _para(d, "SKILLS")
+    _para(d, "Rated 5* hotel * best * service")
+    _para(d, "Rating ****")
+    p = d.add_paragraph()
+    p.add_run("a ")
+    p.add_run("*bold*").bold = True
+    _para(d, "Notes [draft] see [x](javascript:alert(1))")
+    p = d.add_paragraph()
+    _hyperlink(p, "https://example.com/p", "My [best] site")
+    return _save(d, path)
+
+
+def contacts_docx(path: Path) -> Path:
+    """Contact details everywhere: header lines, a link, a body line with a web address and a
+    phone, a link label, and an address after a colon."""
+    d = docx.Document()
+    _para(d, "Camille Durand")
+    _para(d, "Data Analyst")
+    _para(d, "camille.durand@example.com | +33 6 12 34 56 78")
+    _para(d, "12 rue des Lilas, 75011 Paris")
+    _hyperlink(d.add_paragraph(), "https://www.linkedin.com/in/camille-durand-123", "LinkedIn")
+    _para(d, "EXPERIENCE")
+    _para(d, "Analyst, Acme\t2019 - 2021")
+    _para(d, "Built dashboards; see https://github.com/cdurand42/dash and call 06 98 76 54 32")
+    _hyperlink(d.add_paragraph(), "https://cdurand.example.org/portfolio", "Portfolio")
+    _para(d, "Personal address for mail: 4 Chemin du Moulin 69002 Lyon")
+    _para(d, "Portfolio at cdurand.dev and camille-durand.fr/work, built with Node.js and ASP.NET")
+    return _save(d, path)
+
+
+def repeated_header_pdf(path: Path, pages: int = 4) -> Path:
+    """Pages that each start with the same header and end with "Page n / N"."""
+    out = []
+    for n in range(1, pages + 1):
+        rows = [("Camille Durand - Resume", 9, False)] + [
+            ("Delivered project %d with measurable results" % (n * 10 + i), 10, False) for i in range(5)
+        ] + [("Page %d / %d" % (n, pages), 9, False)]
+        out.append(_column(56, 800, rows))
+    return write_text_pdf(path, out)
+
+
+def hyphenated_pdf(path: Path) -> Path:
+    rows = [
+        ("Camille Durand", 22, True),
+        ("SUMMARY", 13, True),
+        ("I led the manage-", 10, False),
+        ("ment of a team of analysts and a well-", 10, False),
+        ("Known data platform for the sales teams.", 10, False),
+    ]
+    return write_text_pdf(path, [_column(56, 780, rows)])

@@ -23,6 +23,7 @@ from __future__ import annotations
 import io
 import logging
 import re
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
@@ -119,6 +120,8 @@ class _Lines:
                 "align": style.get("align") or "left",
                 "source": style.get("source") or "body",
             }
+            if style.get("column"):
+                line["column"] = style["column"]  # a PDF read in two columns: 1 left, 2 right
             if rich and rich != text and len(pieces) == 1:
                 line["rich"] = rich
             self.items.append(line)
@@ -135,8 +138,9 @@ def _check_size(path: Path) -> None:
         raise ImportError("empty_file", "The file is empty")
 
 
-def extract(path: Path, extension: Optional[str] = None) -> Dict[str, Any]:
-    """The lines (and a photo) of the file at ``path``; ``extension`` overrides the name's."""
+def extract(path: Path, extension: Optional[str] = None, stop: Optional[Any] = None) -> Dict[str, Any]:
+    """The lines (and a photo) of the file at ``path``; ``extension`` overrides the name's.
+    ``stop()``, when given, is asked now and then during a PDF: true cancels the reading."""
     source = Path(path)
     ext = (extension or source.suffix).lower()
     ext = ext if ext.startswith(".") else "." + ext
@@ -146,9 +150,9 @@ def extract(path: Path, extension: Optional[str] = None) -> Dict[str, Any]:
             result = _docx(source)
         elif ext == ".pdf":
             with open(str(source), "rb") as handle:
-                result = _pdf(handle.read())
+                result = _pdf(handle.read(), stop)
         elif ext == ".pages":
-            result = _pages(source)
+            result = _pages(source, stop)
         else:
             raise ImportError("bad_type", "Only Word (.docx), PDF and Pages files can be imported")
     except ImportError:
@@ -210,11 +214,78 @@ def _w(tag: str) -> str:
 
 _P, _TBL, _TR, _TC, _SDT, _SDT_CONTENT = _w("p"), _w("tbl"), _w("tr"), _w("tc"), _w("sdt"), _w("sdtContent")
 _R, _T, _TAB, _PTAB, _BR, _CR = _w("r"), _w("t"), _w("tab"), _w("ptab"), _w("br"), _w("cr")
+_SYM, _NB_HYPHEN, _SOFT_HYPHEN = _w("sym"), _w("noBreakHyphen"), _w("softHyphen")
 _HYPERLINK, _TXBX = _w("hyperlink"), _w("txbxContent")
 _FALLBACK = "{%s}Fallback" % MC
-_DRAWING, _PICT = _w("drawing"), _w("pict")
-_SKIP_TEXT = {_w("del"), _w("instrText"), _w("delText"), _w("rPr"), _w("pPr"), _FALLBACK}
+_DRAWING, _PICT, _OBJECT, _ALT_CHUNK = _w("drawing"), _w("pict"), _w("object"), _w("altChunk")
+_DEL, _MOVE_FROM = _w("del"), _w("moveFrom")
+# Text that is not in the document as it reads now: deleted, moved away (it is read at its new
+# place), field codes, the fallback copy of a drawing, and properties.
+_SKIP_TEXT = {
+    _DEL, _MOVE_FROM, _w("instrText"), _w("delText"), _w("rPr"), _w("pPr"), _w("sdtPr"), _w("sdtEndPr"),
+    _w("tblPr"), _w("tblGrid"), _w("trPr"), _w("tcPr"), _FALLBACK,
+}
+# Elements that only wrap other content (content controls, custom XML, smart tags, insertions
+# and moved-to text of tracked changes): their content is read as if they were not there.
+_WRAPPERS = {_SDT_CONTENT, _w("customXml"), _w("smartTag"), _w("ins"), _w("moveTo"), _w("fldSimple")}
 _MACRO_TYPES = ("macroenabled", "vbaproject", "activex")
+NB_HYPHEN = "‑"
+_LITERAL_MARKS = ("*", "[", "]")
+_WORDS = re.compile(r"\w+")
+
+Run = Tuple[str, bool, bool, Optional[float], Optional[str]]  # text, bold, italic, size, link
+
+
+def _sym_text(node: Any) -> Optional[str]:
+    """A w:sym character, or None for a symbol-font icon (a telephone, an envelope...)."""
+    try:
+        code = int(str(node.get(_w("char")) or ""), 16)
+    except ValueError:
+        return None
+    if 0xF000 <= code <= 0xF0FF or code < 0x20:
+        return None
+    try:
+        return chr(code)
+    except ValueError:
+        return None
+
+
+def _special_text(tag: str, node: Any) -> Optional[str]:
+    """The text a special run element stands for, or None when it is not one."""
+    if tag in (_TAB, _PTAB):
+        return "\t"
+    if tag == _NB_HYPHEN:
+        return NB_HYPHEN
+    if tag == _SOFT_HYPHEN:
+        return ""
+    if tag == _SYM:
+        return _sym_text(node) or ""
+    return None
+
+
+def _deleted_row(row: Any) -> bool:
+    props = row.find(_w("trPr"))
+    return props is not None and props.find(_DEL) is not None
+
+
+def _children(node: Any, wanted: str) -> Iterator[Any]:
+    """The ``wanted`` elements (rows of a table, cells of a row) directly in ``node`` or inside
+    the wrappers around them (a repeating section, custom XML, a tracked insertion)."""
+    for child in node:
+        tag = child.tag
+        if not isinstance(tag, str) or tag in _SKIP_TEXT:
+            continue
+        if tag == wanted:
+            if wanted == _TR and _deleted_row(child):
+                continue
+            yield child
+        elif tag == _SDT:
+            content = child.find(_SDT_CONTENT)
+            if content is not None:
+                yield from _children(content, wanted)
+        elif tag in _WRAPPERS:
+            yield from _children(child, wanted)
+
 
 
 def _on(element: Any) -> Optional[bool]:
@@ -296,6 +367,11 @@ class _Docx:
         self.styles = _Styles(styles_root)
         self.lines = _Lines()
         self.paragraphs = 0
+        self.warnings: Dict[str, int] = {}
+        self.link_words: List[str] = []  # the words of link addresses written into the lines
+
+    def warn(self, code: str, count: int = 1) -> None:
+        self.warnings[code] = self.warnings.get(code, 0) + count
 
     # ---- relationships: only the document's own, never fetched ----
 
@@ -363,6 +439,21 @@ class _Docx:
         size = _half_points(size_node.get(_w("val"))) if size_node is not None else self.styles.default_size
         return out[0], out[1], size
 
+    def embedded(self, node: Any) -> None:
+        """What a drawing or an object holds that is not text the app can read: counted."""
+        for child in node.iter():
+            tag = child.tag
+            if not isinstance(tag, str):
+                continue
+            if tag == _OBJECT or tag.endswith("}OLEObject"):
+                self.warn("embedded_object")
+            elif tag.endswith("}graphicData"):
+                uri = str(child.get("uri") or "")
+                if "chart" in uri:
+                    self.warn("chart")
+                elif "diagram" in uri:
+                    self.warn("diagram")
+
     def paragraph(self, p: Any, part: Any, source: str) -> None:
         self.paragraphs += 1
         if self.paragraphs > MAX_PARAGRAPHS:
@@ -379,7 +470,7 @@ class _Docx:
             jc.get(_w("val")) if jc is not None else "", "left")
 
         # Text runs, in order; a line break inside the paragraph starts a new line.
-        segments: List[List[Tuple[str, bool, bool, Optional[float]]]] = [[]]
+        segments: List[List[Run]] = [[]]
         boxes: List[Any] = []
 
         def walk(node: Any, link: Optional[str]) -> None:
@@ -390,28 +481,32 @@ class _Docx:
                 if tag == _TXBX:
                     boxes.append(child)
                     continue
-                if tag in (_DRAWING, _PICT):
+                if tag in (_DRAWING, _PICT, _OBJECT) or tag.endswith("}AlternateContent"):
                     boxes.extend(_text_boxes(child))
+                    self.embedded(child)
                     continue
                 if tag == _HYPERLINK:
-                    target = self.link_target(part, child.get("{%s}id" % R))
-                    before = len(segments[-1])
-                    walk(child, target)
-                    if target:
-                        _wrap_link(segments[-1], before, target)
+                    walk(child, self.link_target(part, child.get("{%s}id" % R)))
                     continue
                 if tag == _R:
                     bold, italic, size = self.run_style(child, sid)
                     for item in child:
                         itag = item.tag
+                        if not isinstance(itag, str) or itag in _SKIP_TEXT:
+                            continue
                         if itag == _T:
-                            segments[-1].append((item.text or "", bold, italic, size))
-                        elif itag in (_TAB, _PTAB):
-                            segments[-1].append(("\t", bold, italic, size))
+                            segments[-1].append((item.text or "", bold, italic, size, link))
                         elif itag in (_BR, _CR):
                             segments.append([])
-                        elif itag in (_DRAWING, _PICT) or (isinstance(itag, str) and itag.endswith("}AlternateContent")):
+                        elif itag in (_DRAWING, _PICT, _OBJECT) or itag.endswith("}AlternateContent"):
                             boxes.extend(_text_boxes(item))
+                            self.embedded(item)
+                        else:
+                            special = _special_text(itag, item)
+                            if special is not None:
+                                if itag == _SYM and not special:
+                                    self.warn("symbols")
+                                segments[-1].append((special, bold, italic, size, link))
                     continue
                 walk(child, link)
 
@@ -419,29 +514,40 @@ class _Docx:
         for runs in segments:
             self.add_runs(runs, source=source, heading=heading, listed=listed, align=align)
         for box in boxes:
-            self.container(box, part, "textbox")
+            self.blocks(box, part, "textbox")
 
-    def add_runs(self, runs: List[Tuple[str, bool, bool, Optional[float]]], **style: Any) -> None:
-        text = "".join(r[0] for r in runs)
-        if not clean_text(text):
+    def add_runs(self, runs: List[Run], **style: Any) -> None:
+        visible_text = "".join(r[0] for r in runs)
+        if not clean_text(visible_text):
             return
-        visible = [r for r in runs if r[0].strip()]
-        bold = bool(visible) and all(r[1] for r in visible)
-        italic = bool(visible) and all(r[2] for r in visible)
-        sizes = [r[3] for r in visible if r[3]]
-        rich = None
-        if not bold or not italic:
-            rich = _rich(runs, whole_bold=bold, whole_italic=italic)
+        shown = [r for r in runs if r[0].strip()]
+        bold = bool(shown) and all(r[1] for r in shown)
+        italic = bool(shown) and all(r[2] for r in shown)
+        sizes = [r[3] for r in shown if r[3]]
+        # A line holding a literal "*", "[" or "]" is imported exactly as written: no bold or
+        # italic markers and no link syntax, so nothing in it can be read as a marker it is not.
+        literal = any(mark in visible_text for mark in _LITERAL_MARKS)
+        if literal:
+            if any(r[4] for r in runs):
+                self.warn("links_as_text")
+            text, rich = visible_text, None
+        else:
+            text, targets = _compose(runs, False, False, marks=False)
+            rich = _compose(runs, bold, italic, marks=True)[0]
+            for target in targets:
+                self.link_words.extend(_WORDS.findall(target))
         self.lines.add(
             text, rich=rich, size=max(sizes) if sizes else None, bold=bold, italic=italic,
             heading=style["heading"], list=style["listed"], align=style["align"], source=style["source"],
         )
 
-    # ---- containers: the body, table cells, text boxes, headers and footers ----
+    # ---- containers: the body, table cells, text boxes, headers, footers and notes ----
 
-    def container(self, node: Any, part: Any, source: str) -> None:
+    def blocks(self, node: Any, part: Any, source: str) -> None:
         for child in node:
             tag = child.tag
+            if not isinstance(tag, str) or tag in _SKIP_TEXT:
+                continue
             if tag == _P:
                 self.paragraph(child, part, source)
             elif tag == _TBL:
@@ -449,24 +555,21 @@ class _Docx:
             elif tag == _SDT:
                 content = child.find(_SDT_CONTENT)
                 if content is not None:
-                    self.container(content, part, source)
-            elif tag == _SDT_CONTENT or (isinstance(tag, str) and tag.endswith("}customXml")):
-                self.container(child, part, source)
+                    self.blocks(content, part, source)
+            elif tag == _ALT_CHUNK:
+                self.warn("alt_chunk")  # a whole other document pasted in: not read
+            elif tag in _WRAPPERS:
+                self.blocks(child, part, source)
+
+    # (kept for the callers of the first version)
+    container = blocks
 
     def table(self, tbl: Any, part: Any) -> None:
         # Row by row, cell by cell: a one-row, two-column résumé reads its left column, then
-        # its right column.
-        for row in tbl.iter(_TR):
-            if row.getparent() is not tbl and row.getparent().getparent() is not tbl:
-                continue  # a nested table's row: read when its own table is
-            for cell in row:
-                if cell.tag == _TC:
-                    self.container(cell, part, "table")
-                elif cell.tag == _SDT:
-                    content = cell.find(_SDT_CONTENT)
-                    for inner in content if content is not None else []:
-                        if inner.tag == _TC:
-                            self.container(inner, part, "table")
+        # its right column. Rows and cells inside content controls are read too.
+        for row in _children(tbl, _TR):
+            for cell in _children(row, _TC):
+                self.blocks(cell, part, "table")
 
 
 def _text_boxes(node: Any) -> List[Any]:
@@ -486,40 +589,46 @@ def _text_boxes(node: Any) -> List[Any]:
     return found
 
 
-def _wrap_link(runs: List[Tuple[str, bool, bool, Optional[float]]], start: int, target: str) -> None:
-    """The runs added since ``start`` become one ``[label](target)`` run; a label that is the
-    address itself stays plain text (the address is already visible)."""
-    piece = runs[start:]
-    label = "".join(r[0] for r in piece).strip()
-    if not label:
-        return
-    first = piece[0]
-    del runs[start:]
-    bare = re.sub(r"^(?:https?://|mailto:)", "", target, flags=re.IGNORECASE).rstrip("/")
-    shown = re.sub(r"^(?:https?://|mailto:)", "", label, flags=re.IGNORECASE).rstrip("/")
-    if shown.lower() == bare.lower():
-        runs.append((label, first[1], first[2], first[3]))
-        return
-    runs.append(("[%s](%s)" % (label.replace("[", "(").replace("]", ")"), target), first[1], first[2], first[3]))
-
-
-def _rich(runs: List[Tuple[str, bool, bool, Optional[float]]], whole_bold: bool, whole_italic: bool) -> str:
-    """The text with ** and * around its bold and italic runs (formatting of the whole line is
-    a style, not markers)."""
-    out = []
-    for text, bold, italic, _ in runs:
+def _compose(runs: List[Run], whole_bold: bool, whole_italic: bool, marks: bool) -> Tuple[str, List[str]]:
+    """The line's text from its runs: a link with an allowed address is ``[label](address)``
+    (a label that is the address itself stays plain); with ``marks``, bold and italic parts are
+    put between ** and * (formatting of the whole line is a style, not markers). Neighbouring
+    runs with the same formatting and link are joined first, so markers never touch. Returns
+    the text and the link addresses written into it."""
+    groups: List[List[Any]] = []
+    for text, bold, italic, _, link in runs:
+        key = (bold, italic, link)
+        if groups and groups[-1][0] == key and text != "\t":
+            groups[-1][1] += text
+        else:
+            groups.append([key, text])
+    out: List[str] = []
+    targets: List[str] = []
+    for (bold, italic, link), text in groups:
         if not text.strip() or text == "\t":
             out.append(text)
             continue
         lead = text[: len(text) - len(text.lstrip())]
         trail = text[len(text.rstrip()):]
         core = text.strip()
-        if italic and not whole_italic:
+        if link:
+            bare = re.sub(r"^(?:https?://|mailto:)", "", link, flags=re.IGNORECASE).rstrip("/")
+            shown = re.sub(r"^(?:https?://|mailto:)", "", core, flags=re.IGNORECASE).rstrip("/")
+            if shown.lower() != bare.lower():
+                core = "[%s](%s)" % (core, link)
+                targets.append(link)
+        if marks and italic and not whole_italic:
             core = "*%s*" % core
-        if bold and not whole_bold:
+        if marks and bold and not whole_bold:
             core = "**%s**" % core
         out.append(lead + core + trail)
-    return "".join(out).replace("****", "")
+    return "".join(out), targets
+
+
+def _rich(runs: List[Any], whole_bold: bool, whole_italic: bool) -> str:
+    """The text with ** and * around its bold and italic runs (runs without a link)."""
+    full = [tuple(r) + (None,) if len(r) == 4 else tuple(r) for r in runs]
+    return _compose(full, whole_bold, whole_italic, marks=True)[0]  # type: ignore[arg-type]
 
 
 def _check_docx_package(archive: zipfile.ZipFile) -> None:
@@ -550,17 +659,119 @@ def _docx(path: Path) -> Dict[str, Any]:
     reader = _Docx(document)
     part = document.part
     headers, footers = _header_footer_parts(part)
-    seen_texts = set()
+    notes = _note_parts(part)
+    seen_texts: set = set()
     for hpart in headers:
         before = len(reader.lines.items)
-        reader.container(hpart.element, hpart, "header")
+        reader.blocks(hpart.element, hpart, "header")
         _drop_repeats(reader.lines, before, seen_texts)
-    reader.container(document.element.body, part, "body")
+    reader.blocks(document.element.body, part, "body")
     for fpart in footers:
         before = len(reader.lines.items)
-        reader.container(fpart.element, fpart, "footer")
+        reader.blocks(fpart.element, fpart, "footer")
         _drop_repeats(reader.lines, before, seen_texts)
-    return {"file_type": "docx", "pages": 1, "lines": reader.lines.items, "photo": _docx_photo(document, headers)}
+    for source, npart, note in notes:
+        reader.blocks(note, npart, source)
+    if notes:
+        reader.warn("notes", len(notes))
+    lines = reader.lines.items
+    check = source_check(
+        [document.element.body]
+        + _unique_roots([h.element for h in headers])
+        + _unique_roots([f.element for f in footers])
+        + [note for _, _, note in notes],
+        lines, reader.link_words,
+    )
+    return {
+        "file_type": "docx", "pages": 1, "lines": lines, "photo": _docx_photo(document, headers),
+        "warnings": [{"code": code, "count": count} for code, count in sorted(reader.warnings.items())],
+        "source_check": check,
+    }
+
+
+_NOTE_KINDS = (("footnote", "footnotes"), ("endnote", "endnotes"))
+
+
+def _note_parts(part: Any) -> List[Tuple[str, Any, Any]]:
+    """(source, part, note element) for each real footnote and endnote (not the separators)."""
+    found: List[Tuple[str, Any, Any]] = []
+    for source, reltype in _NOTE_KINDS:
+        for rid in sorted(part.rels, key=lambda r: (len(r), r)):
+            rel = part.rels[rid]
+            if getattr(rel, "is_external", False) or not str(rel.reltype).endswith("/" + reltype):
+                continue
+            try:
+                from lxml import etree
+
+                root = etree.fromstring(rel.target_part.blob, parser=etree.XMLParser(
+                    resolve_entities=False, no_network=True, huge_tree=False))
+            except Exception:
+                continue
+            for note in root.findall(_w(source)):
+                if note.get(_w("type")) in (None, "normal"):
+                    found.append((source, rel.target_part, note))
+    return found
+
+
+def _unique_roots(roots: List[Any]) -> List[Any]:
+    """The header (or footer) parts with different words: a repeated one is read once."""
+    out, seen = [], set()
+    for root in roots:
+        key = tuple(_WORDS.findall(_raw_text(root)))
+        if key and key not in seen:
+            seen.add(key)
+            out.append(root)
+    return out
+
+
+def _raw_text(root: Any) -> str:
+    """Every piece of text in ``root`` as Word stores it, read independently of the line reader:
+    all w:t and special characters, minus deleted and moved-away text, field codes and the
+    fallback copies of drawings; paragraphs and line breaks separate words."""
+    out: List[str] = []
+
+    def walk(node: Any) -> None:
+        for child in node:
+            tag = child.tag
+            if not isinstance(tag, str) or tag in _SKIP_TEXT:
+                continue
+            if tag == _TR and _deleted_row(child):
+                continue
+            if tag == _T:
+                out.append(child.text or "")
+                continue
+            if tag in (_BR, _CR):
+                out.append("\n")
+                continue
+            special = _special_text(tag, child)
+            if special is not None:
+                out.append(special)
+                continue
+            if tag == _P:
+                out.append("\n")
+                walk(child)
+                out.append("\n")
+                continue
+            walk(child)
+
+    walk(root)
+    return "".join(out)
+
+
+def source_check(roots: List[Any], lines: List[Dict[str, Any]], link_words: List[str]) -> Dict[str, Any]:
+    """The words of the file (read straight from its XML) against the words of the lines read
+    from it (minus the link addresses the reader wrote in). A difference is shown to the user."""
+    from collections import Counter
+
+    source = Counter()
+    for root in roots:
+        source.update(_WORDS.findall(_raw_text(root)))
+    read = Counter(w for line in lines for w in _WORDS.findall(line["text"]))
+    read.subtract(Counter(link_words))
+    missing = sorted((source - read).elements())
+    extra = sorted((+read - source).elements())
+    return {"kind": "docx", "ok": not missing and not extra, "missing": missing[:60], "extra": extra[:60],
+            "missing_count": len(missing), "extra_count": len(extra)}
 
 
 def _drop_repeats(lines: _Lines, start: int, seen: set) -> None:
@@ -626,9 +837,27 @@ def _docx_photo(document: Any, headers: List[Any]) -> Optional[Dict[str, Any]]:
 _GAP = re.compile(r" {4,}")  # in layout text, a run of spaces this long separates columns
 
 
-def _pdf(data: bytes) -> Dict[str, Any]:
+PDF_SECONDS = 60.0  # reading a PDF stops after this long (checked between pages and text pieces)
+
+
+class _Clock:
+    """Stops a long read: the deadline passed, or the person cancelled (``stop()`` true)."""
+
+    def __init__(self, seconds: float, stop: Optional[Any] = None) -> None:
+        self.end = time.monotonic() + seconds
+        self.stop = stop
+
+    def check(self) -> None:
+        if self.stop is not None and self.stop():
+            raise ImportError("import_cancelled", "The import was cancelled.")
+        if time.monotonic() > self.end:
+            raise ImportError("import_timeout", "Reading this PDF took too long; it was stopped.")
+
+
+def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) -> Dict[str, Any]:
     from pypdf import PdfReader
 
+    clock = _Clock(seconds, stop)
     reader = PdfReader(io.BytesIO(data), strict=False)
     if reader.is_encrypted:
         try:
@@ -640,28 +869,78 @@ def _pdf(data: bytes) -> Dict[str, Any]:
     count = len(reader.pages)
     if count > MAX_PAGES:
         raise ImportError("import_too_long", "This PDF has %d pages; at most %d can be imported." % (count, MAX_PAGES))
-    lines = _Lines()
+    pages: List[List[Tuple[str, int, Optional[float], bool]]] = []  # per page: (text, column, size, bold)
     letters = 0
-    for number, page in enumerate(reader.pages, start=1):
-        pieces = _pdf_pieces(page)
+    two_columns = 0
+    for page in reader.pages:
+        clock.check()
+        pieces = _pdf_pieces(page, clock)
+        clock.check()
         try:
             text = page.extract_text(extraction_mode="layout", layout_mode_space_vertically=False)
+        except ImportError:
+            raise
         except Exception:
             text = page.extract_text() or ""
-        for row in _reading_order(text or ""):
+        rows, split = _reading_order(text or "")
+        two_columns += 1 if split else 0
+        out = []
+        for row, column in rows:
             letters += sum(1 for c in row if c.isalnum())
             size, bold = _style_of(row, pieces)
-            lines.add(row, page=number, size=size, bold=bold, source="body")
+            out.append((row, column, size, bold))
+        pages.append(out)
     if letters < MIN_TEXT:
         raise ImportError("import_no_text", NO_TEXT)
-    return {"file_type": "pdf", "pages": count, "lines": lines.items, "photo": None}
+    repeated = _repeated_rows(pages)
+    lines = _Lines()
+    for number, rows in enumerate(pages, start=1):
+        for i, (row, column, size, bold) in enumerate(rows):
+            if (number - 1, i) in repeated:
+                continue
+            lines.add(row, page=number, size=size, bold=bold, source="body", column=column)
+    warnings = []
+    if two_columns:
+        warnings.append({"code": "columns", "count": two_columns})
+    if repeated:
+        warnings.append({"code": "repeated_lines", "count": len(repeated)})
+    return {"file_type": "pdf", "pages": count, "lines": lines.items, "photo": None, "warnings": warnings,
+            "source_check": {"kind": "pdf", "ok": None}}
 
 
-def _pdf_pieces(page: Any) -> List[List[Any]]:
+_EDGE_ROWS = 2  # a page header or footer is among the first or last rows of a page
+
+
+def _repeated_rows(pages: List[List[Tuple[str, int, Optional[float], bool]]]) -> set:
+    """(page index, row index) of the copies of a page header or footer: a row at the top or the
+    bottom of the page, the same on most pages (numbers aside: "Page 2 / 3"). The first copy is
+    kept; the others are left out and counted."""
+    if len(pages) < 3:
+        return set()
+    seen: Dict[Tuple[str, str], List[Tuple[int, int]]] = {}
+    for p, rows in enumerate(pages):
+        edge = list(range(min(_EDGE_ROWS, len(rows)))) + list(range(max(0, len(rows) - _EDGE_ROWS), len(rows)))
+        for i in sorted(set(edge)):
+            place = "top" if i < _EDGE_ROWS else "bottom"
+            text = rows[i][0].strip().lower()
+            key = (place, re.sub(r"\d+", "#", text) if len(text) <= 40 else text)  # "page 2 / 3"
+            if key[1]:
+                seen.setdefault(key, []).append((p, i))
+    out = set()
+    for spots in seen.values():
+        pages_with = {p for p, _ in spots}
+        if len(pages_with) >= max(3, int(len(pages) * 0.6 + 0.5)):
+            out.update(spots[1:])
+    return out
+
+
+def _pdf_pieces(page: Any, clock: Optional[_Clock] = None) -> List[List[Any]]:
     """[text, size in points, bold, used] for each piece of text the page draws."""
     found: List[List[Any]] = []
 
     def visit(text: str, cm: Any, tm: Any, font: Any, size: Any) -> None:
+        if clock is not None and len(found) % 200 == 0:
+            clock.check()
         try:
             scale = abs(float(tm[3])) * abs(float(cm[3])) or 1.0
             points = round(float(size) * scale, 1)
@@ -674,6 +953,8 @@ def _pdf_pieces(page: Any) -> List[List[Any]]:
 
     try:
         page.extract_text(visitor_text=visit)
+    except ImportError:
+        raise
     except Exception:
         return []
     return found
@@ -699,14 +980,14 @@ def _style_of(row: str, pieces: List[List[Any]]) -> Tuple[Optional[float], bool]
 _DATE_CELL = re.compile(r"(?:19|20)\d\d|\b(?:present|today|now|aujourd|actuel|en cours)", re.IGNORECASE)
 
 
-def _reading_order(text: str) -> List[str]:
+def _reading_order(text: str) -> Tuple[List[Tuple[str, int]], bool]:
     """Layout text (columns kept as spaces) to lines in reading order: a page in two columns
     (a gutter at the same place on most of its lines) gives its left column, then its right.
     Cells on one line of one column are kept apart by a tab ("Title<tab>2019 - 2021")."""
     rows = [r.rstrip() for r in text.split("\n")]
     rows = [r for r in rows if r.strip()]
     if not rows:
-        return []
+        return [], False
     cells = []  # per row: [(start column, text)]
     for row in rows:
         parts, pos = [], 0
@@ -718,16 +999,16 @@ def _reading_order(text: str) -> List[str]:
         cells.append(parts)
     gutter = _gutter(cells)
     if gutter is None:
-        return ["\t".join(p for _, p in parts) for parts in cells]
+        return [("\t".join(p for _, p in parts), 0) for parts in cells], False
     left, right = [], []
     for parts in cells:
         lpart = [p for at, p in parts if at < gutter]
         rpart = [p for at, p in parts if at >= gutter]
         if lpart:
-            left.append("\t".join(lpart))
+            left.append(("\t".join(lpart), 1))
         if rpart:
-            right.append("\t".join(rpart))
-    return left + right
+            right.append(("\t".join(rpart), 2))
+    return left + right, True
 
 
 def _gutter(cells: List[List[Tuple[int, str]]]) -> Optional[int]:
@@ -762,7 +1043,7 @@ def _gutter(cells: List[List[Tuple[int, str]]]) -> Optional[int]:
 _PREVIEW_NAMES = ("quicklook/preview.pdf", "preview.pdf")
 
 
-def _pages(path: Path) -> Dict[str, Any]:
+def _pages(path: Path, stop: Optional[Any] = None) -> Dict[str, Any]:
     if not zipfile.is_zipfile(str(path)):
         raise ImportError("import_pages_export", PAGES_EXPORT_STEPS)
     archive = _open_zip(path)
@@ -781,6 +1062,6 @@ def _pages(path: Path) -> Dict[str, Any]:
         data = _read_member(archive, wanted, MAX_FILE_BYTES)
     finally:
         archive.close()
-    result = _pdf(data)
+    result = _pdf(data, stop)
     result["file_type"] = "pages"
     return result

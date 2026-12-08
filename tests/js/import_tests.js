@@ -246,4 +246,125 @@ test('"From a file…" offers the kept files of that kind', async () => {
   leaveImport();
 });
 
+// ---------- Fix round 1 ----------
+
+test('"Move to…" offers every part of a résumé and of a letter', () => {
+  const resume = { kind: 'resume', outline: { sections: [{ type: 'experience', title: 'EXPERIENCE', entries: ['Analyst, Acme'] }, { type: 'custom', title: '', entries: [] }] } };
+  const targets = logic.moveTargets(resume, t);
+  const tos = targets.map((x) => x.target.to);
+  for (const to of ['name', 'headline', 'contacts', 'summary', 'skills', 'section_title', 'new_entry', 'entry_field', 'entry_text', 'bullet', 'tags', 'new_section', 'to_sort']) {
+    assert(tos.includes(to), to);
+  }
+  assert(targets.some((x) => x.label === 'EXPERIENCE, Analyst, Acme: organisation'), 'labelled by section and entry');
+  assert(targets.some((x) => x.group === t('import.move.untitled_section', { n: 2 })), 'an untitled section is numbered');
+  for (const x of targets) assert(!x.label.includes('{'), x.label);
+  const letter = logic.moveTargets({ kind: 'letter', outline: { paragraphs: ['I am writing', 'Thank you'] } }, t);
+  assertEqual(letter.filter((x) => x.target.to === 'paragraph').map((x) => x.target.paragraph), [0, 1]);
+  for (const to of ['sender', 'recipient', 'place_date', 'subject', 'greeting', 'new_paragraph', 'closing', 'signature', 'to_sort']) {
+    assert(letter.some((x) => x.target.to === to), to);
+  }
+});
+
+test('reading notices, differences and line sources', () => {
+  const notes = logic.readingNotices({ warnings: [{ code: 'notes', count: 2 }, { code: '<b>', count: 1 }], hyphen_joins: 3, dropped_imports: ['old.docx'] });
+  assertEqual(notes.map((n) => n.key), ['import.warn.notes', 'import.hyphen_joins', 'import.dropped_imports']);
+  for (const code of ['alt_chunk', 'embedded_object', 'chart', 'diagram', 'symbols', 'links_as_text', 'notes', 'columns', 'repeated_lines']) {
+    assert(t(`import.warn.${code}`, { count: 1 }) !== `import.warn.${code}`, code);
+  }
+  assertEqual(logic.differenceParts({ document: { missing: ['Verlaine'], extra: [] }, file: { missing: ['Footnote', 'words'], extra: [] } }),
+    [{ key: 'import.save_anyway.missing', words: 'Verlaine' }, { key: 'import.save_anyway.unread', words: 'Footnote words' }]);
+  assertEqual(logic.differenceParts({}), []);
+  assertEqual(logic.sourceKey({ source: 'footnote' }), 'import.source.footnote');
+  assertEqual(logic.sourceKey({ source: 'body' }), null);
+});
+
+test('imported literal text reads back through the renderer exactly, or is reported', async () => {
+  const { toNodes } = await import('/js/doc/inline.js');
+  const shown = (text) => {
+    const box = document.createElement('div');
+    for (const node of toNodes(text)) box.appendChild(node);
+    return box.textContent;
+  };
+  // What the Word reader keeps as written (a line holding "*", "[" or "]": no markers added).
+  const kept = ['Rated 5* hotel * best * service', 'Notes [draft] see [x](javascript:alert(1))', 'My [best] site', 'Rating ****', '5 * 3 = 15'];
+  for (const text of kept) assertEqual(shown(text), text);
+  const lines = [...kept, 'a *word* in stars', '[label](https://example.com)'].map((text, i) => ({ n: i + 1, text, literal: true }));
+  assertEqual(logic.literalProblems(lines, shown), [6, 7]);
+  assertEqual(logic.literalProblems([{ n: 1, text: 'a *b* c', literal: false }], shown), []);
+});
+
+test('a line moves to another part, and the move can be undone', async () => {
+  await newProfile();
+  const row = await keptFile('cv.docx');
+  open({ fileId: row.id });
+  await until(() => view.querySelector('.import-move'), 'the Move to… buttons');
+  const button = view.querySelectorAll('.import-move')[1];
+  assertEqual(button.getAttribute('aria-label'), t('import.move.button_line', { n: 2 }));
+  button.click();
+  const dialog = await until(() => document.querySelector('.ed-dialog'), 'the move dialog');
+  const select = dialog.querySelector('select');
+  assertEqual(document.activeElement, select, 'the keyboard starts on the list');
+  const toSort = Array.from(select.options).find((o) => o.textContent === t('import.move.to.to_sort'));
+  select.value = toSort.value;
+  Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === t('import.move.ok')).click();
+  await until(() => view.querySelector('.import-move-notice'), 'the undo notice');
+  assert(view.querySelector('.import-line[data-n="2"]').classList.contains('is-to-sort'), 'line 2 is to sort');
+  view.querySelector('.import-move-notice button').click();
+  await until(() => !view.querySelector('.import-move-notice'), 'the move undone');
+  assert(!view.querySelector('.import-line[data-n="2"]').classList.contains('is-to-sort'), 'line 2 is back');
+  leaveImport();
+});
+
+test('saving while the words differ asks a second time and lists what differs', async () => {
+  await newProfile();
+  const row = await keptFile('cv-differs.docx');
+  const { went } = open({ fileId: row.id });
+  await until(() => view.querySelector('.import-footer'), 'the review');
+  view.querySelector('.import-footer .btn-primary').click();
+  let dialog = await until(() => document.querySelector('.ed-dialog'), 'the second question');
+  assert(dialog.textContent.includes(t('import.save_anyway.missing', { words: 'Verlaine' })), 'the differences are listed');
+  Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === t('import.save_anyway.back')).click();
+  await sleep(50);
+  assertEqual(went, []);
+  view.querySelector('.import-footer .btn-primary').click();
+  dialog = await until(() => document.querySelector('.ed-dialog'), 'the question again');
+  Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === t('import.save_anyway.save')).click();
+  await until(() => went.length, 'the editor');
+  assertEqual(went[0][0], 'resume_editor');
+});
+
+test('quitting with an import not saved asks first', async () => {
+  await newProfile();
+  const row = await keptFile('cv.docx');
+  open({ fileId: row.id });
+  await until(() => view.querySelector('.import-footer'), 'the review');
+  assertEqual(window.__tailoredConfirmQuit(), true);
+  const dialog = await until(() => document.querySelector('.ed-dialog'), 'the quit question');
+  assert(dialog.textContent.includes(t('import.quit.lead')));
+  Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === t('import.quit.stay')).click();
+  await sleep(50);
+  assertEqual((await call('imports_open')).length, 1, 'still open');
+  leaveImport();
+});
+
+test('reading shows a Cancel button, and the review states what the reading found', async () => {
+  await newProfile();
+  const row = await keptFile('scan.pdf');
+  const { went } = open({ fileId: row.id });
+  const cancel = await until(() => view.querySelector('.import-progress + .import-actions .btn'), 'the Cancel button');
+  assertEqual(cancel.textContent, t('import.progress.cancel'));
+  cancel.click();
+  await until(() => went.length, 'home');
+  assertEqual(went[0][0], 'home');
+  assertEqual(await call('imports_open'), []);
+
+  open({ fileId: (await keptFile('cv2.pdf')).id });
+  await until(() => view.querySelector('.import-honest'), 'the PDF note');
+  assertEqual(view.querySelector('.import-honest').textContent, t('import.pdf.honest'));
+  leaveImport();
+  open({ fileId: (await keptFile('cv3.docx')).id });
+  await until(() => view.querySelector('.import-source-ok'), 'the Word check');
+  leaveImport();
+});
+
 run();

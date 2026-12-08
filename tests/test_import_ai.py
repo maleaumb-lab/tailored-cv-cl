@@ -144,3 +144,40 @@ def test_layout_keeps_only_what_the_app_can_draw(cv):
     assert set(result["ai"]["dropped_fonts"]) >= {"headline.family", "contacts.size", "made_up"}
     value, errors = copy_paste.parse_answer(registry.get(A.LAYOUT_TASK), json.dumps(answer))
     assert errors and value is None  # the schema itself already refuses a family outside the list
+
+
+# ---------------------------------------------------------------------------
+# Fix round 1: every line is searched for contact details, and the exact payload is checked
+
+SECRETS = ("camille.durand@example.com", "+33 6 12 34 56 78", "6 12 34 56 78", "linkedin.com/in/camille-durand-123",
+           "github.com/cdurand42", "06 98 76 54 32", "cdurand.example.org", "rue des Lilas", "75011", "Chemin du Moulin",
+           "69002", "cdurand.dev", "camille-durand.fr")
+
+
+@pytest.mark.parametrize("kind", ["resume", "letter"])
+def test_the_exact_payload_withholds_every_contact_detail(tmp_path, kind):
+    extracted = X.extract(F.contacts_docx(tmp_path / "c.docx"))
+    local = P.parse(extracted["lines"], kind, "en")
+    payload, mapping = A.build_payload(extracted, local, kind, "en")
+    sent = json.dumps(payload, ensure_ascii=False)
+    for secret in SECRETS:
+        assert secret not in sent, secret
+    rows = payload["lines"].split("\n")
+    assert rows[0] == "1| [11pt] Camille Durand"
+    assert rows[1] == "2| [11pt] Data Analyst"
+    assert rows[2] == "3| [11pt] [EMAIL] | [PHONE]"
+    assert rows[6] == "7| [11pt] Analyst, Acme\t2019 - 2021"  # a date range is no phone
+    assert "Node.js" in rows[10] and "ASP.NET" in rows[10]  # not web addresses
+    assert "Personal address for mail: [ADDRESS" in rows[9]
+    # The mapping lists exactly the placeholders sent, and each stands for text of the file.
+    file_text = "\n".join(line["text"] for line in extracted["lines"])
+    assert mapping and all(p in payload["lines"] for p in mapping)
+    assert all(original in file_text for original in mapping.values())
+    # Nothing is restored in the document: it is built from the file's own lines.
+    assert "[EMAIL]" not in json.dumps(local["content"])
+
+
+def test_the_withheld_summary_lists_each_placeholder():
+    summary = A.withheld_summary({"[PHONE]": "06 12 34 56 78", "[EMAIL]": "a@example.com"})
+    assert summary == [{"placeholder": "[EMAIL]", "original": "a@example.com"},
+                       {"placeholder": "[PHONE]", "original": "06 12 34 56 78"}]

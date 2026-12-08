@@ -167,8 +167,10 @@ export function openAiPanel({ task, payload, onResult, prepare, sizeHint }) {
       h(
         'li',
         { class: 'sent-item' },
-        h('span', { class: 'sent-label', text: t(item.label_key) }),
-        item.chars === null ? null : h('span', { class: 'sent-size', text: charCount(Number(item.chars) || 0) })
+        h('span', { class: 'sent-label', text: t(item.label_key, item.vars) }),
+        item.chars === null ? null : h('span', { class: 'sent-size', text: charCount(Number(item.chars) || 0) }),
+        // An item may carry the exact text it stands for (the import's lines, as sent).
+        item.text ? h('details', { class: 'sent-exact' }, h('summary', { text: t('ai.sent.show_exact') }), h('pre', { class: 'sent-exact-text', text: String(item.text) })) : null
       )
     );
     items.push(h('li', { class: 'sent-item is-quiet' }, h('span', { class: 'sent-label', text: t('ai.sent.instructions') })));

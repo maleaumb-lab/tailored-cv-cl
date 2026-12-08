@@ -1,7 +1,8 @@
 // The browser mock for "Import a file" (bridge.js installs it). Same envelopes and error codes as
 // api.py; nothing persisted. Whatever the file, the mock "reads" the same invented résumé (or
 // letter) of Camille Durand. Options: ?import=fail (the file has no text), ?import=pages (a Pages
-// file without its preview), ?import=sort (three lines left "To sort").
+// file without its preview), ?import=sort (three lines left "To sort"), ?import=check (the words
+// differ: saving needs the second confirmation; so does a file whose name holds "differs").
 
 const RESUME_LINES = [
   ['Camille Durand', 'header.name'],
@@ -94,6 +95,10 @@ export function installImportMock(api, env) {
   db.importTasks = {};
   const option = params.get('import') || '';
 
+  function differs(item) {
+    return option === 'check' || String(item.file_name).includes('differs');
+  }
+
   function own(id) {
     const item = db.imports[id];
     return item && item.profile_id === db.active ? item : null;
@@ -102,7 +107,15 @@ export function installImportMock(api, env) {
   function lines(item) {
     const keep = option === 'sort' || item.kind === 'letter' ? null : 11; // without ?import=sort: no leftovers
     const source = item.kind === 'letter' ? LETTER_LINES : RESUME_LINES.slice(0, keep || RESUME_LINES.length);
-    return source.map(([text, path], i) => ({ n: i + 1, page: 1, text, paths: path ? [path] : [], to_sort: !path }));
+    const shown = source.map(([text, path], i) => ({ n: i + 1, page: 1, text, source: 'body', literal: false, paths: path ? [path] : [], to_sort: !path }));
+    // A move: the mock only follows "To sort" (the real app builds the document again).
+    for (const move of item.moves || []) {
+      const line = shown.find((l) => l.n === move.n);
+      if (!line) continue;
+      if (move.target.to === 'to_sort') Object.assign(line, { paths: [], to_sort: true });
+      else Object.assign(line, { to_sort: false, paths: line.paths.length ? line.paths : ['sections.s3.entries.e3.tags'] });
+    }
+    return shown;
   }
 
   function view(item) {
@@ -116,7 +129,15 @@ export function installImportMock(api, env) {
       title: item.file_name.replace(/\.[^.]+$/, ''), kind: item.kind, zone_kind: item.zone_kind, guessed_kind: item.zone_kind,
       language: item.language, template: item.template, content, lines: shown, to_sort: toSort.length,
       to_sort_lines: shown.filter((l) => l.to_sort).map((l) => l.n), dropped_words: [], notes: [],
-      check: { ok: true, missing: [], extra: [] }, photo_url: null, use_photo: true,
+      check: differs(item) ? { ok: false, missing: ['Verlaine'], extra: [] } : { ok: true, missing: [], extra: [] },
+      source_check: item.file_type === 'docx' ? { kind: 'docx', ok: true, missing: [], extra: [], missing_count: 0, extra_count: 0 } : { kind: item.file_type, ok: null },
+      warnings: [], hyphen_joins: 0, dropped_imports: [], can_undo_move: (item.moves || []).length > 0,
+      outline: item.kind === 'letter' ? { kind: 'letter', paragraphs: [LETTER_LINES[6][0].slice(0, 60), LETTER_LINES[7][0].slice(0, 60)] }
+        : { kind: 'resume', sections: [
+          { type: 'experience', title: 'EXPÉRIENCE', entries: ['Responsable export · Maison Verlaine · depuis 09/2020'] },
+          { type: 'education', title: 'FORMATION', entries: ['Master Commerce international'] },
+          { type: 'skills', title: 'COMPÉTENCES', entries: ['Négociation, Salesforce, Prévisions'] }] },
+      photo_url: null, use_photo: true,
       layout_warning: item.file_type !== 'docx', ai: item.ai ? item.ai.report : null,
     });
   }
@@ -255,10 +276,31 @@ export function installImportMock(api, env) {
     item.ai = null;
     return ok(view(item));
   };
-  api.import_confirm = (id, title) => {
+  api.import_move = (id, line, target) => {
+    if (needProfile()) return needProfile();
+    const item = own(id);
+    if (!item) return fail('not_found');
+    if (!item.ready) return fail('not_pending');
+    if (!Number.isInteger(line) || !lines(item).some((l) => l.n === line)) return fail('bad_request');
+    if (!target || typeof target.to !== 'string') return fail('bad_request');
+    item.moves = [...(item.moves || []), { n: line, target: copy(target) }];
+    return ok(view(item));
+  };
+  api.import_move_undo = (id) => {
+    if (needProfile()) return needProfile();
+    const item = own(id);
+    if (!item) return fail('not_found');
+    if (!(item.moves || []).length) return fail('not_pending');
+    item.moves = item.moves.slice(0, -1);
+    return ok(view(item));
+  };
+  api.import_confirm = (id, title, saveAnyway) => {
     if (needProfile()) return needProfile();
     const item = own(id);
     if (!item || !item.ready) return fail(item ? 'not_pending' : 'not_found');
+    if (differs(item) && saveAnyway !== true) {
+      return fail('check_failed', 'The words of the document differ from the file\'s', { document: { missing: ['Verlaine'], extra: [] } });
+    }
     const shown = view(item);
     const name = typeof title === 'string' && title.trim() ? title.trim() : shown.title;
     const doc = addDocument(db.active, item.kind, name, item.language, shown.content, item.template);

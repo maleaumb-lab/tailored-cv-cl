@@ -249,3 +249,130 @@ def test_connected_layout_asks_for_the_strongest_model_and_falls_back(api, tmp_p
     after = ok(api.import_ai_apply(import_id, request["proposal_id"]))
     assert after["ai"]["model"] == "default" and after["template"] == "modern"
     assert service.MODELS["import_layout"] == "opus"
+
+
+# ---------- Fix round 1 ----------
+
+
+def test_new_codes_are_registered():
+    for code in ("import_cancelled", "import_timeout", "check_failed"):
+        assert code in api_module.ERROR_CODES
+
+
+def test_confirm_refuses_while_the_words_differ_unless_saved_anyway(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.resume_en_docx(tmp_path / "cv.docx"))
+    item = api._imports.get(api._profile_id(), import_id)
+    item.result = dict(item.result, check={"ok": False, "missing": ["Harbourline"], "extra": []})
+    error = err(api.import_confirm(import_id, "CV"))
+    assert error["code"] == "check_failed"
+    assert error["data"] == {"document": {"missing": ["Harbourline"], "extra": []}}
+    assert err(api.import_confirm(import_id, "CV", "yes"))["code"] == "check_failed"  # only True counts
+    created = ok(api.import_confirm(import_id, "CV", True))
+    assert created["title"] == "CV"
+
+
+def test_confirm_refuses_while_words_of_the_file_were_not_read(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.resume_en_docx(tmp_path / "cv.docx"))
+    item = api._imports.get(api._profile_id(), import_id)
+    item.extracted = dict(item.extracted, source_check={"kind": "docx", "ok": False, "missing": ["Footnote"], "extra": []})
+    error = err(api.import_confirm(import_id))
+    assert error["code"] == "check_failed" and error["data"] == {"file": {"missing": ["Footnote"], "extra": []}}
+    assert ok(api.import_confirm(import_id, None, True))["kind"] == "resume"
+
+
+def test_review_shows_the_reading_and_the_cross_check(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.notes_docx(tmp_path / "n.docx"))
+    view = ok(api.import_get(import_id))
+    assert view["source_check"]["ok"] is True
+    assert {w["code"] for w in view["warnings"]} == {"alt_chunk", "embedded_object", "notes"}
+    notes = [line for line in view["lines"] if line["source"] in ("footnote", "endnote")]
+    assert len(notes) == 2 and all(line["to_sort"] for line in notes)
+    assert view["outline"]["kind"] == "resume" and view["can_undo_move"] is False
+
+
+def test_move_a_line_then_undo(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.resume_en_docx(tmp_path / "cv.docx"))
+    view = ok(api.import_get(import_id))
+    name_line = next(line for line in view["lines"] if line["paths"] == ["header.name"])
+    moved = ok(api.import_move(import_id, name_line["n"], {"to": "to_sort"}))
+    assert moved["content"]["header"]["name"] == ""
+    assert name_line["n"] in moved["to_sort_lines"] and moved["check"]["ok"] and moved["can_undo_move"]
+    back = ok(api.import_move(import_id, name_line["n"], {"to": "name"}))
+    assert back["content"]["header"]["name"] == name_line["text"] and back["check"]["ok"]
+    # into an entry of the first section, as a bullet
+    line = moved["lines"][1]
+    into = ok(api.import_move(import_id, line["n"], {"to": "bullet", "section": 0, "entry": 0}))
+    assert into["check"]["ok"]
+    assert any(p.endswith(".text") and ".bullets." in p for p in next(l for l in into["lines"] if l["n"] == line["n"])["paths"])
+    ok(api.import_move_undo(import_id))
+    ok(api.import_move_undo(import_id))
+    first = ok(api.import_move_undo(import_id))
+    assert first["content"]["header"]["name"] == name_line["text"] and not first["can_undo_move"]
+    assert err(api.import_move_undo(import_id))["code"] == "not_pending"
+    assert err(api.import_move(import_id, 9999, {"to": "name"}))["code"] == "bad_request"
+    assert err(api.import_move(import_id, 1, {"to": "nowhere"}))["code"] == "bad_request"
+    assert err(api.import_move(import_id, 1, {"to": "bullet", "section": 99, "entry": 0}))["code"] == "bad_request"
+
+
+def test_move_in_a_letter(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.letter_en_docx(tmp_path / "l.docx"), kind="letter")
+    view = ok(api.import_get(import_id))
+    assert view["kind"] == "letter" and view["outline"]["paragraphs"]
+    greeting = next(line for line in view["lines"] if line["paths"] == ["greeting"])
+    moved = ok(api.import_move(import_id, greeting["n"], {"to": "new_paragraph"}))
+    assert moved["content"]["greeting"] == "" and moved["check"]["ok"]
+    assert any(p["text"] == greeting["text"] for p in moved["content"]["paragraphs"])
+
+
+def test_the_import_shown_is_never_dropped_and_a_dropped_one_is_told(api, tmp_path):
+    open_new(api)
+    _, shown = started(api, F.resume_en_docx(tmp_path / "cv.docx"))
+    ok(api.import_get(shown))  # on the review screen
+    others = [started(api, F.resume_en_docx(tmp_path / ("cv%d.docx" % i)))[1] for i in range(6)]
+    assert ok(api.import_get(shown))["ready"]
+    views = [api.import_get(i) for i in others]  # each read once: the notice is given once
+    assert any(not v["ok"] for v in views), "an older import made room"
+    told = [v["data"]["dropped_imports"] for v in views if v["ok"]]
+    assert any(told)
+
+
+def test_the_untitled_fallback_is_in_the_documents_language():
+    from tailored import imports
+
+    assert imports.title_from_name("", "fr") == "Document importé"
+    assert imports.title_from_name("___.docx", "en") == "Imported document"
+
+
+def test_prepare_lists_what_is_withheld_and_the_exact_lines(api, tmp_path):
+    open_new(api)
+    _, import_id = started(api, F.contacts_docx(tmp_path / "c.docx"))
+    request = ok(api.import_ai_prepare(import_id))
+    assert "camille.durand@example.com" not in request["prompt"] and "75011" not in request["prompt"]
+    exact = next(s for s in request["sent"] if s.get("text"))
+    assert exact["text"] in request["prompt"]
+    listed = next(s for s in request["sent"] if s["label_key"] == "import.sent.withheld_list")
+    assert "[EMAIL] camille.durand@example.com" in listed["vars"]["list"]
+    assert {w["placeholder"] for w in request["withheld"]} >= {"[EMAIL]", "[PHONE]"}
+
+
+def test_discarding_while_reading_cancels_the_task(api, tmp_path, monkeypatch):
+    from tailored import import_extract
+
+    open_new(api)
+    row = add_file(api, F.long_pdf(tmp_path / "l.pdf", 5))
+    real = import_extract._Clock.check
+
+    def slow(self):
+        time.sleep(0.05)
+        real(self)
+
+    monkeypatch.setattr(import_extract._Clock, "check", slow)
+    begun = ok(api.import_start(row["id"]))
+    ok(api.import_discard(begun["import_id"]))
+    view = wait(api, begun["task_id"])
+    assert view["status"] == "failed" and view["error"] == "import_cancelled"
