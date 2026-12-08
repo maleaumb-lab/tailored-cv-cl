@@ -180,6 +180,12 @@
   white-space: nowrap;
 }
 
+/* A template may let the two dates go on two lines (white-space: normal), never one date
+   (the sheet's word-break would cut "Aujourd'hui" or "2025" anywhere in a narrow column). */
+.doc-date {
+  white-space: nowrap;
+}
+
 .doc-entry-title {
   font-family: var(--doc-font-entry-title, var(--doc-sans));
   font-size: var(--doc-size-entry-title, 10pt);
@@ -1126,6 +1132,8 @@
 }
 
 .doc-tpl-ledger .doc-section-title {
+  -webkit-hyphens: auto;
+  hyphens: auto;
   color: var(--doc-accent);
   font: var(--doc-weight-section-title, 700) var(--doc-size-section-title, 9pt)/1.3 var(--doc-font-section-title, var(--doc-sans));
   letter-spacing: 0.07em;

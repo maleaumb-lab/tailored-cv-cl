@@ -577,6 +577,42 @@ for (const { key } of templates.list()) {
   });
 }
 
+// ---------- narrow columns: dates and ledger labels ----------
+
+for (const { key } of templates.list()) {
+  test(`render ${key}: a date never breaks inside itself, beside a long heading`, () => {
+    const content = copy(sample);
+    content.language = 'fr';
+    const e = content.sections[1].entries[0];
+    e.title = 'Regional Associate, Western Europe Inventco · Construction-tech (SaaS)';
+    e.organisation = 'Lyon, France & Geneva, Switzerland';
+    e.start = 'Déc. 2023';
+    e.end = 'Oct. 2025';
+    e.place = '';
+    const stage = document.getElementById('stage');
+    stage.textContent = '';
+    const sheet = render.renderDocument(content, key, { editable: false, showHidden: false });
+    stage.appendChild(sheet);
+    for (const date of sheet.querySelectorAll('[data-id="e2"] .doc-date')) {
+      const lh = parseFloat(getComputedStyle(date).lineHeight) || parseFloat(getComputedStyle(date).fontSize) * 1.4;
+      assert(date.getClientRects().length === 1 && date.getBoundingClientRect().height < lh * 1.5, `${key}: "${date.textContent}" is on one line`);
+    }
+    stage.textContent = '';
+  });
+}
+
+test('render ledger: a section title too long for the label column is hyphenated, not cut anywhere', () => {
+  const content = copy(sample);
+  content.language = 'fr';
+  content.sections[1].title = 'Responsabilités associatives';
+  const sheet = render.renderDocument(content, 'ledger', { editable: false, showHidden: false });
+  document.getElementById('stage').appendChild(sheet);
+  const title = sheet.querySelector('[data-path="sections.s2.title"]');
+  const style = getComputedStyle(title);
+  assertEqual(style.hyphens || style.webkitHyphens, 'auto');
+  document.getElementById('stage').textContent = '';
+});
+
 // ---------- page layout on screen ----------
 
 // The blocks that never break (.doc-keep not inside another one), in document order.
