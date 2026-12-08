@@ -431,6 +431,51 @@ def test_repeated_inline_images_still_count_toward_the_overall_stream_cap(tmp_pa
     assert exc.value.code == "import_too_long"
 
 
+@pytest.mark.parametrize("bait", [
+    b"BT (BI /X) Tj ET\n",
+    b"q\nBI /W 4 /H 4 /CS /G /BPC 8 ID\n" + b"x" * 16 + b"\nEI\nQ\n",
+    b"BT (\nBI /W 2000 /H 3000 /CS /G /BPC 8 ID\n",
+])
+def test_oversize_drawing_with_inline_image_tokens_never_reaches_pypdf(tmp_path, monkeypatch, bait):
+    from pypdf.generic import ContentStream
+
+    content = F._SOME_TEXT + bait + b"0 0 m 1 1 l S\n" * 580000
+    if bait.startswith(b"BT (\n"):
+        end = len(F._SOME_TEXT) + len(bait) + 6000000
+        content = content[:end] + b"\nEI\n" + content[end:] + b") Tj ET\n"
+    path = F.raw_page_pdf(tmp_path / "drawing.pdf", content)
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("oversize drawing reached pypdf's content parser")
+
+    monkeypatch.setattr(ContentStream, "_parse_content_stream", unexpected_parse)
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path, stop=lambda: False)
+
+
+def test_a_large_inline_image_with_unknown_encoding_counts_as_drawing(tmp_path):
+    drawing = b"0 0 m 1 1 l S\n" * 65000
+    image = b"q\nBI /CS /G /BPC 8 /F /Foo ID\n" + b"x" * (7 * 1024 * 1024) + b"\nEI\nQ\n"
+    path = F.raw_page_pdf(tmp_path / "image.pdf", F._SOME_TEXT + drawing + image)
+    with pytest.raises(X.ImportError, match="too much drawing"):
+        X.extract(path)
+
+
+def test_pdf_can_cancel_before_parsing_inline_images(tmp_path, monkeypatch):
+    from pypdf.generic import ContentStream
+
+    path = F.raw_page_pdf(tmp_path / "image.pdf", F._SOME_TEXT + _inline_image())
+    checks = iter([False, False, True])
+
+    def unexpected_parse(*args, **kwargs):
+        pytest.fail("cancel was checked after starting the content parser")
+
+    monkeypatch.setattr(ContentStream, "_parse_content_stream", unexpected_parse)
+    with pytest.raises(X.ImportError) as exc:
+        X.extract(path, stop=lambda: next(checks, True))
+    assert exc.value.code == "import_cancelled"
+
+
 def test_a_page_just_under_the_content_cap_stops_about_on_time(tmp_path):
     import time
 

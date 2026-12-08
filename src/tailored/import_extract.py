@@ -902,9 +902,17 @@ MAX_TEXT_OPS = 15000
 # each time they are drawn against both limits.
 MAX_PAGE_CONTENT = 1024 * 1024
 MAX_PAGE_STREAM_BYTES = 8 * 1024 * 1024
+MAX_PAGE_INLINE_BYTES = 6 * 1024 * 1024
 _TEXT_OP = re.compile(rb"(?<![A-Za-z])T[Jj](?![A-Za-z])")
 _DO_OP = re.compile(rb"/([^\s/\[\]()<>{}%]+)\s*Do(?![A-Za-z])")
-_INLINE_IMAGE = re.compile(rb"(?<![A-Za-z0-9/])BI[\x00\t\n\f\r ]*(?=[/%])")
+_PDF_SPACE = rb"[\x00\t\n\f\r ]"
+_INLINE_TOKEN = re.compile(rb"BI|\(|%[^\r\n]*")
+_STRING_TOKEN = re.compile(rb"[()\\]")
+_INLINE_SPACE = re.compile(_PDF_SPACE + rb"+")
+_INLINE_SETTING = re.compile(
+    rb"(/\w+)" + _PDF_SPACE + rb"+(/[A-Za-z][A-Za-z0-9]*|[0-9]{1,8})" + _PDF_SPACE + rb"+"
+)
+_INLINE_END = re.compile(_PDF_SPACE + rb"*EI(?=" + _PDF_SPACE + rb"|$)")
 _FORM_DEPTH = 8
 _CHECK_ROWS = 200  # the clock is asked again after this many rows of one page
 
@@ -944,10 +952,11 @@ def _pdf(data: bytes, stop: Optional[Any] = None, seconds: float = PDF_SECONDS) 
     two_columns = 0
     for page in reader.pages:
         clock.check()
-        size, ops, stream_bytes = _page_cost(page)
+        size, ops, stream_bytes = _page_cost(page, clock)
         if ops > MAX_TEXT_OPS:
             raise ImportError("import_too_long", "A page of this PDF draws its text in too many pieces to be read.")
-        if size > MAX_PAGE_CONTENT or stream_bytes > MAX_PAGE_STREAM_BYTES:
+        if (size > MAX_PAGE_CONTENT or stream_bytes > MAX_PAGE_STREAM_BYTES
+                or stream_bytes - size > MAX_PAGE_INLINE_BYTES):
             raise ImportError("import_too_long", "A page of this PDF holds too much drawing to be read.")
         clock.check()
         pieces = _pdf_pieces(page, clock)
@@ -1055,11 +1064,69 @@ def _text_ops(page: Any) -> int:
     return _page_cost(page)[1]
 
 
-def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[str]]]:
-    """Use pypdf's parser to distinguish inline image samples from the surrounding operators."""
-    if not _INLINE_IMAGE.search(data):
-        return None
+def _raw_inline_length(settings: Dict[str, Any]) -> int:
+    """Derive a sample length only for a simple raw image with explicit dimensions."""
+    if "/F" in settings or "/Filter" in settings:
+        return 0
+    width, height = settings.get("/W"), settings.get("/H")
+    if not isinstance(width, int) or not isinstance(height, int) or min(width, height) <= 0:
+        return 0
+    color = settings.get("/CS")
+    if color in ("/RGB", "/DeviceRGB"):
+        bits = 24
+    elif color in ("/CMYK", "/DeviceCMYK"):
+        bits = 32
+    else:
+        bits = settings.get("/BPC", 8 if color in ("/I", "/G", "/Indexed", "/DeviceGray") else 0)
+    if not isinstance(bits, int) or bits not in (1, 2, 4, 8, 16, 24, 32):
+        return 0
+    return ((width * bits + 7) // 8) * height
 
+
+def _estimated_inline_bytes(data: bytes) -> int:
+    """Count bounded BI…ID…EI blocks before asking pypdf to parse the operators."""
+    if b"BI" not in data:
+        return 0
+    pos, total, depth = 0, 0, 0
+    while True:
+        match = (_STRING_TOKEN if depth else _INLINE_TOKEN).search(data, pos)
+        if match is None:
+            return total
+        token = match[0]
+        pos = match.end()
+        if token == b"(":
+            depth += 1
+        elif token == b")":
+            depth -= 1
+        elif token == b"\\":
+            pos += 1
+        elif token == b"BI" and (match.start() == 0 or data[match.start() - 1] in b"\0\t\n\f\r ])>"):
+            header_end = min(pos + 4096, len(data))
+            space = _INLINE_SPACE.match(data, pos, header_end)
+            if space is None:
+                continue
+            start = space.end()
+            settings: Dict[str, Any] = {}
+            while True:
+                field = _INLINE_SETTING.match(data, start, header_end)
+                if field is None:
+                    break
+                key, value = field.groups()
+                settings[key.decode("ascii")] = int(value) if value.isdigit() else value.decode("ascii")
+                start = field.end()
+            if data[start:start + 2] != b"ID" or data[start + 2:start + 3] not in (
+                    b"\0", b"\t", b"\n", b"\f", b"\r", b" "):
+                continue
+            size = _raw_inline_length(settings)
+            end = start + 3 + size
+            marker = _INLINE_END.match(data, end) if size else None
+            if marker:
+                total += size
+                pos = marker.end()
+
+
+def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[str]]]:
+    """Check the estimated sample sizes using pypdf's actual content parser."""
     from pypdf.generic import ContentStream, DecodedStreamObject
 
     stream = DecodedStreamObject()
@@ -1073,7 +1140,9 @@ def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[s
     size, ops, draws = len(data), 0, []
     for operands, operator in operations:
         if operator == b"INLINE IMAGE":
-            size -= len(operands["data"])
+            samples = len(operands["data"])
+            if samples == _raw_inline_length(operands["settings"]):
+                size -= samples
         elif operator in (b"Tj", b"TJ"):
             ops += 1
         elif operator == b"Do" and operands:
@@ -1081,7 +1150,7 @@ def _inline_image_cost(data: bytes, pdf: Any) -> Optional[Tuple[int, int, List[s
     return size, ops, draws
 
 
-def _page_cost(page: Any) -> Tuple[int, int, int]:
+def _page_cost(page: Any, clock: Optional[_Clock] = None) -> Tuple[int, int, int]:
     """(drawing bytes, text operators, total unpacked bytes) for a page and its drawn forms."""
     memo: Dict[Any, Tuple[int, int, int]] = {}
 
@@ -1089,7 +1158,12 @@ def _page_cost(page: Any) -> Tuple[int, int, int]:
         raw = len(data)
         if raw > MAX_PAGE_STREAM_BYTES:
             return raw, 0, raw
-        inline = _inline_image_cost(data, page.pdf)
+        samples = _estimated_inline_bytes(data)
+        if raw - samples > MAX_PAGE_CONTENT or samples > MAX_PAGE_INLINE_BYTES:
+            return raw, 0, raw
+        if clock is not None:
+            clock.check()
+        inline = _inline_image_cost(data, page.pdf) if samples else None
         if inline is None:
             size, ops = raw, len(_TEXT_OP.findall(data))
             draws = ("/" + m.group(1).decode("latin-1") for m in _DO_OP.finditer(data))
@@ -1104,7 +1178,8 @@ def _page_cost(page: Any) -> Tuple[int, int, int]:
         except Exception:
             xobjects = {}
         for name in draws:
-            if size > MAX_PAGE_CONTENT or ops > MAX_TEXT_OPS or raw > MAX_PAGE_STREAM_BYTES:
+            if (size > MAX_PAGE_CONTENT or ops > MAX_TEXT_OPS or raw > MAX_PAGE_STREAM_BYTES
+                    or raw - size > MAX_PAGE_INLINE_BYTES):
                 break
             if name not in forms:
                 forms[name] = (0, 0, 0)
@@ -1116,7 +1191,7 @@ def _page_cost(page: Any) -> Tuple[int, int, int]:
                         if key not in memo:
                             memo[key] = cost(form.get_data(), form.get("/Resources"), depth + 1, inside + (key,))
                         forms[name] = memo[key]
-                except MemoryError:
+                except (ImportError, MemoryError):
                     raise
                 except Exception:
                     pass
