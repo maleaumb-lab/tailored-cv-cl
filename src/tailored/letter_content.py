@@ -70,7 +70,8 @@ OLD_SENDER_PART = "sender"  # one part for both lines, before they were split
 
 def _split_old_sender_part(style: Any) -> Any:
     """A style saved when one "sender" part set the title line and the contacts together: its
-    setting goes to both new parts (unless they are set), and repair drops what does not fit."""
+    setting goes to both new parts (unless they hold a usable setting of their own), and repair
+    drops what does not fit."""
     if not isinstance(style, dict) or not isinstance(style.get("fonts"), dict):
         return style
     fonts = dict(style["fonts"])
@@ -79,13 +80,22 @@ def _split_old_sender_part(style: Any) -> Any:
     old = fonts.pop(OLD_SENDER_PART)
     if isinstance(old, dict):
         for part in ("sender_title", "sender_contacts"):
-            fonts.setdefault(part, dict(old))
+            if not _usable_font(part, fonts.get(part)):
+                fonts[part] = dict(old)
     out = dict(style)
     out["fonts"] = fonts
     return out
 
 
-STARTER_PATH =Path(__file__).resolve().parent / "ui" / "fixtures" / "letter_starter.json"
+def _usable_font(part: str, setting: Any) -> bool:
+    """Whether a part's setting keeps at least one field once repair drops the unusable ones."""
+    if not isinstance(setting, dict):
+        return False
+    bad = {key for key, _ in base._font_problems(part, setting, FONT_PARTS)}
+    return any(key not in bad for key in setting)
+
+
+STARTER_PATH = Path(__file__).resolve().parent / "ui" / "fixtures" / "letter_starter.json"
 
 
 # ---------------------------------------------------------------------------

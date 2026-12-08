@@ -289,6 +289,11 @@ def test_a_letter_saved_with_the_old_single_sender_part_opens_with_it_split():
     letter["style"]["fonts"]["sender_title"] = {"size": 9}
     fixed, _ = letter_content.repair(clone(letter))
     assert fixed["style"]["fonts"]["sender_title"] == {"size": 9}
+    # a new part that holds nothing usable does not hide the old setting
+    for unusable in ({"size": 99}, {}, "nonsense", {"weight": 123, "family": "nope"}):
+        letter["style"]["fonts"]["sender_title"] = unusable
+        fixed, _ = letter_content.repair(clone(letter))
+        assert fixed["style"]["fonts"]["sender_title"] == {"family": "georgia", "size": 12, "weight": 700}, unusable
     # and the stored document opens (repaired) through documents.get
     letter["style"] = {"fonts": {"sender": "nonsense"}}
     fixed, _ = letter_content.repair(clone(letter))

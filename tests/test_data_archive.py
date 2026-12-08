@@ -454,3 +454,30 @@ def test_a_damaged_letter_is_repaired_and_a_bad_one_skipped_as_a_letter(conn, tm
     [letter] = documents.list_all(conn, pid, "letter")
     assert (letter["title"], letter["language"]) == ("Damaged", "fr")
     assert documents.list_all(conn, pid, "resume") == []
+
+
+def test_a_corrupt_letter_is_a_bad_letter_and_deep_nesting_is_skipped(conn, tmp_path):
+    pid = _profile(conn)
+    deep = "[" * 100000 + "]" * 100000  # json.loads raises RecursionError on this
+    archive = _zip(tmp_path / "x.zip", [
+        ("letters/Broken.json", b"{not json"),
+        ("letters/Deep.json", deep.encode("utf-8")),
+        ("documents/Deep.json", deep.encode("utf-8")),
+        ("documents/good.json", json.dumps(sample()).encode("utf-8")),
+    ])
+    result = data_archive.import_zip(conn, pid, archive)
+    assert result["documents_added"] == 1
+    assert {(w["code"], w["name"]) for w in result["warnings"]} == {
+        ("bad_letter", "letters/Broken.json"), ("bad_letter", "letters/Deep.json"),
+        ("bad_document", "documents/Deep.json"),
+    }
+
+
+def test_a_deeply_nested_manifest_is_refused_not_a_crash(conn, tmp_path):
+    pid = _profile(conn)
+    path = tmp_path / "deep.zip"
+    with zipfile.ZipFile(str(path), "w") as zf:
+        zf.writestr("manifest.json", "[" * 100000 + "]" * 100000)
+    with pytest.raises(ArchiveError) as caught:
+        data_archive.import_zip(conn, pid, path)
+    assert caught.value.code == "not_our_archive"

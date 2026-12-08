@@ -185,7 +185,7 @@ def _manifest(zf: zipfile.ZipFile, info: Optional[zipfile.ZipInfo]) -> Dict[str,
     data = _read(zf, info)
     try:
         value = json.loads(data.decode("utf-8-sig")) if data is not None else None
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):  # RecursionError: nested too deep
         raise refused
     if (
         not isinstance(value, dict)
@@ -304,8 +304,8 @@ def import_zip(conn, profile_id: str, zip_path: Path) -> Dict[str, Any]:
             else:
                 try:
                     doc_items.append((name[len(prefix):], stem, json.loads(data.decode("utf-8-sig")), kind))
-                except (UnicodeDecodeError, ValueError):
-                    warnings.append({"code": "bad_document", "name": name})
+                except (UnicodeDecodeError, ValueError, RecursionError):  # RecursionError: nested too deep
+                    warnings.append({"code": "bad_letter" if kind == "letter" else "bad_document", "name": name})
 
     result = {
         "notes_added": 0, "notes_skipped": 0, "documents_added": 0, "documents_skipped": 0,
