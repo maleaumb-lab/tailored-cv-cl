@@ -25,11 +25,12 @@ import re
 import sqlite3
 import unicodedata
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from . import content as content_model
 from . import db, documents, job_ads, notes
+from .ai import proposals
 from .documents import DocumentError
 from .job_ads import JobAdError
 from . import applications  # Analytics: a finished tailoring makes the job ad's application
@@ -142,6 +143,16 @@ def _link_pattern(bare: str) -> "re.Pattern[str]":
     )
 
 
+_ADDRESS_SPLIT = re.compile(r"[,;\n]+")
+_HOUSE_NUMBER = re.compile(r"^\d+\s*(?:bis|ter|[a-z])?\b[\s,]*", re.IGNORECASE)
+
+
+def _address_pattern(text: str) -> "re.Pattern[str]":
+    """The address part in any case, its words separated by any spaces or commas."""
+    words = [re.escape(word) for word in re.split(r"[\s,]+", text.strip()) if word]
+    return re.compile(r"(?<!\w)%s(?!\w)" % r"[\s,]+".join(words), re.IGNORECASE)
+
+
 def _email_pattern(address: str) -> "re.Pattern[str]":
     return re.compile(r"(?<![\w.%%+-])%s(?!\.?[A-Za-z0-9-])" % re.escape(address), re.IGNORECASE)
 
@@ -178,22 +189,28 @@ class _Withholder:
     The header's contacts also give detectors: every way of writing the same email, phone or
     link that appears in a text is registered as it is written, so it is restored exactly."""
 
-    def __init__(self) -> None:
+    def __init__(self, taken: Sequence[str] = ()) -> None:
         self.mapping: Dict[str, str] = {}  # placeholder -> original
         self._by_original: Dict[str, str] = {}
         self._counts: Dict[str, int] = {}
         self._detectors: List[Tuple["re.Pattern[str]", str]] = []
+        # Bracketed words the user (or the ad) wrote that look like placeholders ("[link]"):
+        # never used as a placeholder, so they stay as they are written.
+        self._taken = {t.upper() for t in taken}
 
     def register(self, original: str, kind: str) -> None:
         original = original.strip()
         if len(original) < 5 or original in self._by_original:
             return
-        n = self._counts.get(kind, 0) + 1
-        self._counts[kind] = n
-        if kind == "LINK":
-            placeholder = "[LINK %d]" % n
-        else:
-            placeholder = "[%s]" % kind if n == 1 else "[%s %d]" % (kind, n)
+        while True:
+            n = self._counts.get(kind, 0) + 1
+            self._counts[kind] = n
+            if kind == "LINK":
+                placeholder = "[LINK %d]" % n
+            else:
+                placeholder = "[%s]" % kind if n == 1 else "[%s %d]" % (kind, n)
+            if placeholder.upper() not in self._taken:
+                break
         self.mapping[placeholder] = original
         self._by_original[original] = placeholder
 
@@ -222,9 +239,33 @@ class _Withholder:
             return {k: self.apply_deep(v) for k, v in value.items()}
         return value
 
+    def _add_address(self, label: str) -> None:
+        """The location contact. A city ("Lyon, France") is sent: it is no more than the
+        résumé's place fields say. One with a number (a street address or a postcode: "12 rue
+        des Lilas, 75011 Paris") is withheld whole, and so is each of its parts that holds a
+        number ("12 rue des Lilas", "75011 Paris") and its street without the number ("rue des
+        Lilas"), however they are spaced or capitalised in the text."""
+        label = label.strip()
+        parts = [p.strip() for p in _ADDRESS_SPLIT.split(label) if p.strip()]
+        if not any(c.isdigit() for c in label):
+            return
+        self.register(label, "ADDRESS")
+        self._detectors.append((_address_pattern(label), "ADDRESS"))
+        for part in parts:
+            if not any(c.isdigit() for c in part):
+                continue
+            pieces = [part]
+            street = _HOUSE_NUMBER.sub("", part).strip()
+            if street != part and len(street.split()) >= 2 and not any(c.isdigit() for c in street):
+                pieces.append(street)
+            for piece in pieces:
+                if len(piece) >= 5:
+                    self.register(piece, "ADDRESS")
+                    self._detectors.append((_address_pattern(piece), "ADDRESS"))
+
     @classmethod
-    def for_content(cls, content: Dict[str, Any]) -> "_Withholder":
-        w = cls()
+    def for_content(cls, content: Dict[str, Any], taken: Sequence[str] = ()) -> "_Withholder":
+        w = cls(taken)
         for contact in content.get("header", {}).get("contacts", []):
             kind = contact.get("type")
             label = str(contact.get("label") or "")
@@ -240,8 +281,7 @@ class _Withholder:
                         w.register(value, "PHONE")
                         w._detectors.extend((p, "PHONE") for p in _phone_patterns(value))
             elif kind == "city":
-                if any(c.isdigit() for c in label):  # a street address or a postcode, not a city
-                    w.register(label, "ADDRESS")
+                w._add_address(label)
             else:
                 for value in (url, _SCHEME_RE.sub("", url), label):
                     if any(mark in value for mark in "./@"):
@@ -266,11 +306,20 @@ def _strings(value: Any) -> Iterator[str]:
             yield from _strings(item)
 
 
+def placeholder_literals(texts: Iterable[str]) -> List[str]:
+    """What looks like a placeholder ("[link]", "[EMAIL]") in text written by the user or the
+    ad, as it is written."""
+    found = set()
+    for text in texts:
+        found.update(m.group(0) for m in _PLACEHOLDER_LIKE.finditer(text))
+    return sorted(found)
+
+
 def withhold_contacts(content: Dict[str, Any]) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """A copy of ``content`` with every contact detail (in the header and wherever the same
     string appears in the text, plus any other email address or phone number) replaced by a
     placeholder such as [EMAIL], [PHONE] or [LINK 1]; and the mapping placeholder -> original."""
-    w = _Withholder.for_content(content)
+    w = _Withholder.for_content(content, placeholder_literals(_strings(content)))
     return w.apply_deep(copy.deepcopy(content)), dict(w.mapping)
 
 
@@ -278,7 +327,9 @@ def _path(parent: str, key: Any) -> str:
     return "%s.%s" % (parent, key) if parent else str(key)
 
 
-def restore_contacts(value: Any, mapping: Dict[str, str]) -> Tuple[Any, List[Dict[str, str]]]:
+def restore_contacts(
+    value: Any, mapping: Dict[str, str], literals: Sequence[str] = ()
+) -> Tuple[Any, List[Dict[str, str]]]:
     """Put the originals back for the placeholders in ``value`` (any nesting of strings).
 
     A placeholder the AI changed in an obvious way ("[E-MAIL]", "[ email ]", "[LINK1]") is
@@ -286,9 +337,12 @@ def restore_contacts(value: Any, mapping: Dict[str, str]) -> Tuple[Any, List[Dic
     ``altered`` lists what looks like a placeholder but cannot be matched to one ("[LINK 9]",
     "[LINK]" when two links were sent): it is left as it is and reported, never guessed.
     Paths use ids where a list holds objects with ids (``sections.s2.entries.e2.text``).
+    ``literals``: what the user or the ad wrote that looks like a placeholder ("[link]"); it
+    is no placeholder (none was ever named so), so it stays exactly as written, unreported.
     """
     altered: List[Dict[str, str]] = []
     order = sorted(mapping, key=len, reverse=True)
+    own = set(literals) - set(mapping)
 
     def known(match: "re.Match[str]") -> Optional[str]:
         kind = _PLACEHOLDER_KINDS.get(match.group(1).upper())
@@ -311,6 +365,8 @@ def restore_contacts(value: Any, mapping: Dict[str, str]) -> Tuple[Any, List[Dic
                     item = item.replace(placeholder, mapping[placeholder])
 
             def fix(match: "re.Match[str]") -> str:
+                if match.group(0) in own:
+                    return match.group(0)
                 placeholder = known(match)
                 if placeholder is not None:
                     return mapping[placeholder]
@@ -391,7 +447,10 @@ def build_request(
 ) -> Tuple[Dict[str, Any], Dict[str, str]]:
     """(payload, mapping): the payload for ``tailor_resume`` with every contact detail of the
     résumé, the typed fields and the notes withheld, and the placeholders to restore."""
-    w = _Withholder.for_content(base_content)
+    typed = [str(ad_text)] + [str(t) for t in notes_texts]
+    typed += [_input_text((inputs or {}).get(key)) for key in ("emphasis", "angle", "notes")]
+    taken = placeholder_literals(list(_strings(base_content)) + typed)
+    w = _Withholder.for_content(base_content, taken)
     without = w.apply_deep(copy.deepcopy(base_content))
     payload: Dict[str, Any] = {
         "language": base_content["language"],
@@ -463,11 +522,18 @@ def _clip(text: str, limit: int) -> str:
     return text.strip()
 
 
+def sent_literals(payload: Any, mapping: Dict[str, str]) -> List[str]:
+    """What looks like a placeholder in the request sent but is not one: the user's or the
+    ad's own words (placeholders are never named like them)."""
+    return [x for x in placeholder_literals(_strings(payload)) if x not in mapping]
+
+
 def apply_answer(
-    base_content: Dict[str, Any], answer: Any, mapping: Dict[str, str]
+    base_content: Dict[str, Any], answer: Any, mapping: Dict[str, str], literals: Sequence[str] = ()
 ) -> Dict[str, Any]:
     """The tailored content built from the base and the answer, and what was done to make it
-    valid. Raises TailoringError("bad_answer") when the answer cannot be used at all."""
+    valid. Raises TailoringError("bad_answer") when the answer cannot be used at all.
+    ``literals``: see ``restore_contacts`` (``sent_literals`` of the request)."""
     if not isinstance(answer, dict) or not isinstance(answer.get("resume"), dict):
         raise TailoringError("bad_answer", 'The answer has no "resume" object.')
     resume = answer["resume"]
@@ -593,7 +659,7 @@ def apply_answer(
         "header": header,
         "sections": out_sections,
     }
-    tailored, placeholders = restore_contacts(tailored, mapping)
+    tailored, placeholders = restore_contacts(tailored, mapping, literals)
     try:  # the plan's order: repair, then validate; what repair changed is reported
         tailored, repair_notes = content_model.repair(tailored)
     except content_model.ContentError as exc:
@@ -1235,25 +1301,62 @@ def set_proposal(conn: sqlite3.Connection, profile_id: str, tailoring_id: str, p
 
 
 def reject_pending(conn: sqlite3.Connection, profile_id: str, proposal_id: Any) -> None:
-    """A request that will not be used any more is decided "rejected" (if still pending)."""
-    if not isinstance(proposal_id, str):
-        return
-    with db.LOCK:
-        conn.execute(
-            "UPDATE proposals SET status = 'rejected', decided_at = ? "
-            "WHERE id = ? AND profile_id = ? AND status = 'pending'",
-            (_now(), proposal_id, profile_id),
-        )
+    """A request that will not be used any more is decided "rejected" (if still pending) and
+    its request is not kept (its answer stays for the correction request)."""
+    proposals.reject_pending(conn, profile_id, proposal_id)
 
 
-def reject_pending_of_ad(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) -> None:
-    """Before an ad goes: the pending requests of its tailorings are rejected."""
+def forget_proposals_of_ad(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) -> None:
+    """Before an ad goes: the requests of its tailorings, and their answers, are not kept."""
     with db.LOCK:
         rows = conn.execute(
             "SELECT proposal_id FROM tailorings WHERE profile_id = ? AND job_ad_id = ?", (profile_id, job_ad_id)
         ).fetchall()
-    for row in rows:
-        reject_pending(conn, profile_id, row["proposal_id"])
+        for row in rows:
+            proposals.forget(conn, profile_id, row["proposal_id"])
+
+
+def removal_counts(conn: sqlite3.Connection, profile_id: str, job_ad_id: Any) -> Dict[str, int]:
+    """What removing a job ad takes with it: its finished tailorings (with their facts to
+    check) and its unfinished ones. The résumés they made stay."""
+    with db.LOCK:
+        rows = conn.execute(
+            "SELECT status, checks_json FROM tailorings WHERE profile_id = ? AND job_ad_id = ?",
+            (profile_id, job_ad_id),
+        ).fetchall()
+    done = [r for r in rows if r["status"] == "done"]
+    checks = 0
+    for row in done:
+        items = _loads(row["checks_json"], [])
+        checks += len(items) if isinstance(items, list) else 0
+    return {"finished": len(done), "checks": checks, "unfinished": len(rows) - len(done)}
+
+
+# An unfinished tailoring left alone this long loses its snapshot of the résumé at start-up.
+STALE_DAYS = proposals.STALE_DAYS
+
+
+def clear_stale(conn: sqlite3.Connection, days: int = STALE_DAYS) -> int:
+    """Start-up clean-up, every profile: an unfinished tailoring not touched for ``days`` keeps
+    the user's choices but not its request (snapshot of the résumé, contacts, notes): it is a
+    draft again and its request is no longer pending. Then ``proposals.clear_stale``. Returns
+    how many tailorings were cleared."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="microseconds")
+    with db.LOCK:
+        rows = conn.execute(
+            "SELECT id, profile_id, proposal_id FROM tailorings WHERE status IN ('draft','waiting','failed') "
+            "AND updated_at < ? AND (request_json IS NOT NULL OR proposal_id IS NOT NULL)",
+            (cutoff,),
+        ).fetchall()
+        for row in rows:
+            proposals.forget(conn, row["profile_id"], row["proposal_id"])
+            conn.execute(
+                "UPDATE tailorings SET request_json = NULL, proposal_id = NULL, error = NULL, status = 'draft' "
+                "WHERE id = ? AND profile_id = ?",
+                (row["id"], row["profile_id"]),
+            )
+        proposals.clear_stale(conn, days)
+    return len(rows)
 
 
 def _trimmed(stored: Dict[str, Any]) -> Dict[str, Any]:
@@ -1304,13 +1407,13 @@ def _text_at(content: Dict[str, Any], path: str) -> str:
     return node if isinstance(node, str) else ""
 
 
-def _lines(value: Any, limit: int, mapping: Dict[str, str]) -> List[str]:
+def _lines(value: Any, limit: int, mapping: Dict[str, str], literals: Sequence[str] = ()) -> List[str]:
     if not isinstance(value, list):
         return []
     out = []
     for item in value:
         if isinstance(item, str) and item.strip():
-            restored, _ = restore_contacts(" ".join(item.split()), mapping)
+            restored, _ = restore_contacts(" ".join(item.split()), mapping, literals)
             if len(restored) > MAX_LINE:  # cut at a word, and say so
                 restored = restored[: MAX_LINE - 1].rsplit(" ", 1)[0].rstrip(",;:") + "…"
             out.append(restored)
@@ -1353,8 +1456,9 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
         stored = _loads(row["request_json"], None)
         if stored is None:
             raise TailoringError("not_pending", "The request was not made yet")
+        literals = sent_literals(stored.get("payload"), stored["mapping"])
         try:
-            result = apply_answer(stored["base"], answer, stored["mapping"])
+            result = apply_answer(stored["base"], answer, stored["mapping"], literals)
         except TailoringError as exc:
             conn.execute(
                 "UPDATE tailorings SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND profile_id = ?",
@@ -1371,8 +1475,8 @@ def complete(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any, answe
             item["where"] = where(tailored, item["path"])
         for item in result["removed"]:
             item["where"] = where(stored["base"], item["path"])
-        gaps = _lines(answer.get("gaps"), MAX_GAPS, stored["mapping"])
-        changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"])
+        gaps = _lines(answer.get("gaps"), MAX_GAPS, stored["mapping"], literals)
+        changes = _lines(answer.get("changes"), MAX_CHANGES, stored["mapping"], literals)
         try:
             ad = job_ads.get(conn, profile_id, row["job_ad_id"])
         except JobAdError:
@@ -1441,5 +1545,6 @@ def for_document(conn: sqlite3.Connection, profile_id: str, document_id: Any) ->
 
 def discard(conn: sqlite3.Connection, profile_id: str, tailoring_id: Any) -> None:
     with db.LOCK:
-        _fetch(conn, profile_id, tailoring_id)
+        row = _fetch(conn, profile_id, tailoring_id)
+        proposals.forget(conn, profile_id, row["proposal_id"])  # its request goes with it
         conn.execute("DELETE FROM tailorings WHERE id = ? AND profile_id = ?", (tailoring_id, profile_id))

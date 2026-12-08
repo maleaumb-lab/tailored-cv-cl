@@ -7,6 +7,7 @@
 
 import { call } from '../bridge.js';
 import { h, icon } from '../dom.js';
+import { openDialog } from '../editor/dialogs.js';
 import { errorText, language, t } from '../i18n.js';
 import { adErrorKey, adTitle, LIMITS, precheckFile } from './tailor_logic.js';
 
@@ -200,8 +201,46 @@ function dayText(iso) {
   }
 }
 
-// ads: job_ads_list rows; remove(id) -> Promise. Returns the block, or null when there is none.
-export function jobAdsList(ads, { remove }) {
+// The lines of the question asked before an ad is removed, from job_ad_removal's counts
+// {finished, checks, unfinished}: { lead, items: [text], keep }.
+export function removalText(name, counts) {
+  const c = counts || {};
+  const plural = (key, n) => t(`tailor.ads.confirm_${key}_${n === 1 ? 'one' : 'many'}`, { count: n });
+  const items = [];
+  if (c.finished > 0) items.push(plural('finished', c.finished));
+  if (c.checks > 0) items.push(plural('checks', c.checks));
+  if (c.unfinished > 0) items.push(plural('unfinished', c.unfinished));
+  return {
+    lead: t(items.length ? 'tailor.ads.confirm_lead' : 'tailor.ads.confirm_lead_alone', { name }),
+    items,
+    keep: c.finished > 0 ? t('tailor.ads.confirm_keep') : '',
+  };
+}
+
+// Asks before removing an ad, saying what goes with it. Resolves true to remove.
+export async function confirmAdRemoval(ad, name) {
+  const counts = await call('job_ad_removal', ad.id);
+  const text = removalText(name, counts);
+  const body = [];
+  if (text.items.length) body.push(h('ul', { class: 'tailor-remove-list' }, ...text.items.map((item) => h('li', { text: item }))));
+  if (text.keep) body.push(h('p', { class: 'dialog-lead', text: text.keep }));
+  const value = await openDialog({
+    title: t('tailor.ads.confirm_title'),
+    lead: text.lead,
+    body,
+    actions: [
+      { label: t('editor.cancel'), value: false, kind: 'quiet' },
+      { label: t('tailor.ads.confirm'), value: true, kind: 'danger' },
+    ],
+    dismiss: false,
+    focus: 0,
+  });
+  return value === true;
+}
+
+// ads: job_ads_list rows; remove(id) -> Promise; confirm(ad, name) -> Promise<boolean>, asked
+// first (the card asks with confirmAdRemoval). Returns the block, or null when there is none.
+export function jobAdsList(ads, { remove, confirm }) {
   if (!Array.isArray(ads) || !ads.length) return null;
   const summaryText = h('summary', { text: t('tailor.ads.title', { count: ads.length }) });
   const list = h('ul', { class: 'tailor-open-list tailor-ad-list' });
@@ -221,6 +260,10 @@ export function jobAdsList(ads, { remove }) {
       button.disabled = true;
       error.textContent = '';
       try {
+        if (confirm && !(await confirm(ad, name))) {
+          button.disabled = false;
+          return;
+        }
         await remove(ad.id);
       } catch (exc) {
         if (!exc || exc.code !== 'not_found') {
@@ -300,6 +343,7 @@ export function jobAdCard(ctx) {
       parts.push(block);
     }
     const ads = jobAdsList(jobAds, {
+      confirm: confirmAdRemoval,
       remove: async (id) => {
         await call('job_ad_delete', id);
         // its tailorings went with it

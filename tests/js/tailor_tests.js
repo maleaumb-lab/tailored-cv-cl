@@ -4,7 +4,7 @@ import { test, assert, assertEqual, run } from './harness.js';
 import * as logic from '/js/tailor/tailor_logic.js';
 import { resultView } from '/js/tailor/tailor.js';
 import { factsNotice } from '/js/tailor/facts_notice.js';
-import { jobAdsList } from '/js/tailor/job_ad_card.js';
+import { jobAdsList, removalText } from '/js/tailor/job_ad_card.js';
 import * as i18n from '/js/i18n.js';
 
 await i18n.load('en');
@@ -230,6 +230,40 @@ test('the saved job ads list removes an ad', async () => {
   assertEqual(block.querySelectorAll('.tailor-ad-row').length, 1);
   block.remove();
   assertEqual(jobAdsList([], { remove: async () => {} }), null);
+});
+
+test('removing a saved job ad asks first and keeps it on Cancel', async () => {
+  const removed = [];
+  const asked = [];
+  let answer = false;
+  const ads = [{ id: 'a1', company: 'Calvane Pumps', role: 'Export Sales Manager', created_at: '2026-12-08T10:00:00' }];
+  const block = jobAdsList(ads, {
+    confirm: async (ad, name) => { asked.push([ad.id, name]); return answer; },
+    remove: async (id) => { removed.push(id); },
+  });
+  document.body.append(block);
+  const button = block.querySelector('.tailor-ad-remove');
+  button.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assertEqual(asked, [['a1', 'Calvane Pumps · Export Sales Manager']]);
+  assertEqual(removed, [], 'Cancel removes nothing');
+  assert(!button.disabled, 'the button works again');
+  answer = true;
+  button.click();
+  await new Promise((r) => setTimeout(r, 0));
+  assertEqual(removed, ['a1']);
+  block.remove();
+});
+
+test('the removal question counts what goes with the ad', () => {
+  const full = removalText('Calvane Pumps', { finished: 2, checks: 1, unfinished: 1 });
+  assertEqual(full.lead, t('tailor.ads.confirm_lead', { name: 'Calvane Pumps' }));
+  assertEqual(full.items, ['2 finished tailorings', 'the note “Facts to check” of the tailored résumés (1 fact)', '1 tailoring in progress']);
+  assertEqual(full.keep, 'The résumés made from it stay.');
+  const alone = removalText('Calvane Pumps', { finished: 0, checks: 0, unfinished: 0 });
+  assertEqual(alone.items, []);
+  assertEqual(alone.keep, '');
+  assert(alone.lead.includes('only the ad is removed'), alone.lead);
 });
 
 run();

@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from . import content as content_model
 from . import db
+from .ai import proposals
 from .content import ContentError
 
 KINDS = ("resume", "letter")
@@ -314,11 +315,16 @@ def delete(conn: sqlite3.Connection, profile_id: str, document_id: str) -> None:
         # Tailor a résumé to a job ad: a tailoring goes with the résumé it made, and an
         # unfinished one with the résumé it starts from (a finished one keeps its result).
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'tailorings'").fetchone():
-            conn.execute(
-                "DELETE FROM tailorings WHERE profile_id = ? AND (result_document_id = ? OR "
-                "(base_document_id = ? AND status IN ('draft', 'waiting', 'failed')))",
-                (profile_id, document_id, document_id),
+            gone = (
+                "profile_id = ? AND (result_document_id = ? OR "
+                "(base_document_id = ? AND status IN ('draft', 'waiting', 'failed')))"
             )
+            # Their AI requests (the résumé, notes and ad text that were sent) do not stay either.
+            for row in conn.execute(
+                "SELECT proposal_id FROM tailorings WHERE " + gone, (profile_id, document_id, document_id)
+            ).fetchall():
+                proposals.forget(conn, profile_id, row["proposal_id"])
+            conn.execute("DELETE FROM tailorings WHERE " + gone, (profile_id, document_id, document_id))
         conn.execute(
             "DELETE FROM document_versions WHERE document_id IN "
             "(SELECT id FROM documents WHERE id = ? AND profile_id = ?)",

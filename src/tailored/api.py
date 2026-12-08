@@ -259,6 +259,10 @@ class Api:
             tailoring.trim_finished(self._conn)
         except Exception:
             log.exception("Trimming finished tailorings failed")
+        try:  # requests kept longer than they can be used: dropped
+            tailoring.clear_stale(self._conn)
+        except Exception:
+            log.exception("Clearing old AI requests failed")
         self._runner = tasks.TaskRunner(self._conn)
         self._active_id: Optional[str] = None
         self._ai_cache: Optional[dict] = None
@@ -1225,8 +1229,17 @@ class Api:
         """Remove an ad and its tailorings; the résumés made from it stay."""
         profile_id = self._profile_id()
         job_ads.get(self._conn, profile_id, job_ad_id)  # not_found for another profile's ad
-        tailoring.reject_pending_of_ad(self._conn, profile_id, job_ad_id)
+        tailoring.forget_proposals_of_ad(self._conn, profile_id, job_ad_id)
         job_ads.delete(self._conn, profile_id, job_ad_id)
+
+    @_endpoint()
+    @_tailor_errors
+    def job_ad_removal(self, job_ad_id: Any) -> Dict[str, int]:
+        """What removing the ad would take with it, for the question asked before:
+        {"finished", "checks", "unfinished"}."""
+        profile_id = self._profile_id()
+        job_ads.get(self._conn, profile_id, job_ad_id)  # not_found for another profile's ad
+        return tailoring.removal_counts(self._conn, profile_id, job_ad_id)
 
     @_endpoint()
     @_tailor_errors

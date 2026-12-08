@@ -147,6 +147,9 @@
   cursor: pointer;
 }
 .tailor-ads > .tailor-hint { margin: 0 0 8px 4px; }
+/* the question before an ad is removed: what goes with it */
+.tailor-remove-list { margin: 0 0 12px; padding-left: 20px; }
+.tailor-remove-list > li { margin: 2px 0; }
 
 /* ---------- the screen ---------- */
 

@@ -382,7 +382,9 @@ def test_preparing_again_rejects_the_older_pending_request(api):
     second = ok(api.tailoring_prepare(record["id"]))
     assert proposals.get(api._conn, first["proposal_id"])["status"] == "rejected"
     assert proposals.get(api._conn, second["proposal_id"])["status"] == "pending"
-    assert err(api.ai_submit_answer(first["proposal_id"], answer_text(payload_of(api, first))))["code"] == "not_pending"
+    # the rejected request is not kept (fix pass B3): the same payload was sent again
+    assert payload_of(api, first) == {}
+    assert err(api.ai_submit_answer(first["proposal_id"], answer_text(payload_of(api, second))))["code"] == "not_pending"
     ok(api.ai_submit_answer(second["proposal_id"], answer_text(payload_of(api, second))))
     assert ok(api.tailoring_complete(record["id"], second["proposal_id"]))["status"] == "done"
 
@@ -402,6 +404,37 @@ def test_job_ad_delete(api):
     other = ok(api.job_ad_add_text(AD))
     ok(api.profile_open(profile["id"]))
     assert err(api.job_ad_delete(other["id"]))["code"] == "not_found"
+
+
+def test_job_ad_removal_counts_what_goes_and_delete_forgets_the_requests(api):
+    profile, base = open_new(api)
+    ad, record, request = flow(api, base)
+    assert ok(api.job_ad_removal(ad["id"])) == {"finished": 0, "checks": 0, "unfinished": 1}
+    ok(api.ai_submit_answer(request["proposal_id"], answer_text(payload_of(api, request))))
+    done = ok(api.tailoring_complete(record["id"], request["proposal_id"]))
+    counts = ok(api.job_ad_removal(ad["id"]))
+    assert counts == {"finished": 1, "checks": len(done["checks"]), "unfinished": 0}
+    ok(api.job_ad_delete(ad["id"]))
+    row = api._conn.execute("SELECT request_json, raw_answer FROM proposals WHERE id = ?",
+                            (request["proposal_id"],)).fetchone()
+    assert (row["request_json"], row["raw_answer"]) == ("{}", None)
+    assert ok(api.document_get(done["result_document_id"]))["category"] == "specific"  # the résumé stays
+    assert err(api.job_ad_removal(ad["id"]))["code"] == "not_found"
+    open_new(api, "Dominique", with_resume=False)
+    other = ok(api.job_ad_add_text(AD))
+    ok(api.profile_open(profile["id"]))
+    assert err(api.job_ad_removal(other["id"]))["code"] == "not_found"
+
+
+def test_the_api_clears_stale_requests_at_start(api, conn):
+    _, base = open_new(api)
+    ad, record, request = flow(api, base)
+    old = "2026-01-01T00:00:00.000000+00:00"
+    conn.execute("UPDATE tailorings SET updated_at = ? WHERE id = ?", (old, record["id"]))
+    Api(conn)
+    row = conn.execute("SELECT status, request_json FROM tailorings WHERE id = ?", (record["id"],)).fetchone()
+    assert (row["status"], row["request_json"]) == ("draft", None)
+    assert proposals.get(conn, request["proposal_id"])["status"] == "rejected"
 
 
 def test_deleting_a_document_through_the_api_removes_its_tailorings(api):

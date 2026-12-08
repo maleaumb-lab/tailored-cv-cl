@@ -292,6 +292,14 @@ export function installTailorMock(api, env) {
       const jobAds = db.jobAds.filter((a) => a.profile_id === db.active).reverse().map((a) => publicAd(a, false));
       return ok({ documents, topics: TOPICS.map((key) => ({ key, blocks: counts[key] || 0 })), open, job_ads: jobAds });
     },
+    job_ad_removal(id) {
+      if (needProfile()) return needProfile();
+      if (!ownAd(id)) return fail('not_found');
+      const mine = db.tailorings.filter((x) => x.job_ad_id === id);
+      const done = mine.filter((x) => x.status === 'done');
+      const checks = done.reduce((n, x) => n + (Array.isArray(x.checks) ? x.checks.length : 0), 0);
+      return ok({ finished: done.length, checks, unfinished: mine.length - done.length });
+    },
     job_ad_delete(id) {
       if (needProfile()) return needProfile();
       const ad = ownAd(id);

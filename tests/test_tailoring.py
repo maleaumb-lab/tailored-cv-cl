@@ -11,7 +11,7 @@ import pytest
 from sample_content import sample
 from tailored import content as content_model
 from tailored import documents, job_ads, notes, profiles, tailoring
-from tailored.ai import prompting, registry
+from tailored.ai import prompting, proposals, registry
 from tailored.tailoring import TailoringError
 
 AD = """Export Sales Manager, Southern Europe
@@ -133,6 +133,49 @@ def test_the_payload_never_holds_a_contact_string():
     prompt = prompting.build_prompt(registry.get("tailor_resume"), payload)
     for value in CONTACT_STRINGS:
         assert value not in prompt, value
+
+
+def test_a_street_address_is_withheld_whole_and_in_parts():
+    base = sample()
+    city = next(c for c in base["header"]["contacts"] if c["type"] == "city")
+    city["label"] = "12 rue des Lilas, 75011 Paris"
+    entry0 = base["sections"][0]["entries"][0]
+    entry0["text"] += " Based at 12 Rue des  Lilas; office near rue des lilas, 75011 Paris."
+    payload, mapping = sent(
+        base,
+        inputs={"emphasis": "I live at 12 rue des Lilas", "angle": "", "notes": ""},
+        notes_texts=["Moved to 12 rue des Lilas, 75011 Paris in 2020."],
+    )
+    flat = json.dumps(payload, ensure_ascii=False).lower()
+    for part in ("rue des lilas", "75011"):
+        assert part not in flat, part
+    assert "[ADDRESS" in json.dumps(payload)
+    restored, altered = tailoring.restore_contacts(json.loads(payload["resume"]), mapping)
+    assert altered == []
+    assert next(e for e in restored["sections"][0]["entries"] if e["id"] == entry0["id"])["text"] == entry0["text"]
+
+
+def test_a_city_without_a_number_is_still_sent():
+    payload, mapping = sent(sample())
+    assert "Lyon, France" in payload["resume"]
+    assert not any(k.startswith("[ADDRESS") for k in mapping)
+
+
+def test_bracketed_words_the_user_wrote_are_never_taken_for_placeholders():
+    base = sample()
+    base["sections"][0]["entries"][0]["text"] += " Portfolio: see [link] below; write to [EMAIL]."
+    payload, mapping = sent(base, inputs={"emphasis": "", "angle": "", "notes": "Mention [Lien 2] too"})
+    assert "[EMAIL]" not in mapping and "[EMAIL 2]" in mapping  # the user's own "[EMAIL]" is not a name
+    literals = tailoring.sent_literals(payload, mapping)
+    assert set(literals) >= {"[link]", "[EMAIL]", "[Lien 2]"}
+    answer = answer_from(payload)
+    answer["gaps"] = ["The ad asks to apply via [link]."]
+    result = tailoring.apply_answer(base, answer, mapping, literals)
+    assert result["content"]["sections"][0]["entries"][0]["text"] == base["sections"][0]["entries"][0]["text"]
+    assert result["placeholders"] == []
+    # without the literals (as before the fix) the user's [link] would be read as a placeholder
+    before = tailoring.apply_answer(base, answer, mapping)
+    assert before["placeholders"] or before["content"] != result["content"]
 
 
 # ---------- the request ----------
@@ -890,3 +933,109 @@ def test_deleting_a_job_ad_removes_its_tailorings_not_the_documents(setup):
     job_ads.delete(conn, pid, ad["id"])
     assert conn.execute("SELECT COUNT(*) FROM tailorings").fetchone()[0] == 0
     assert documents.get(conn, pid, done["result_document_id"])["category"] == "specific"
+
+
+# ---------- fix pass: what is kept of the requests sent ----------
+
+
+def _new_proposal(conn, pid, payload):
+    return proposals.create(conn, pid, tailoring.TASK, "copy_paste", payload)
+
+
+def _proposal_row(conn, proposal_id):
+    return conn.execute(
+        "SELECT status, request_json, raw_answer, parsed_json FROM proposals WHERE id = ?", (proposal_id,)
+    ).fetchone()
+
+
+def test_a_completed_tailoring_keeps_the_users_bracketed_words(setup):
+    conn, pid, base, ad = setup
+    content = documents.get(conn, pid, base["id"])["content"]
+    content["sections"][0]["entries"][0]["text"] += " Portfolio: see [link] below."
+    documents.save(conn, pid, base["id"], content, "modern")
+    record, request = prepared(conn, pid, base, ad)
+    answer = answer_from(request["payload"])
+    answer["gaps"] = ["The ad wants a [link] to a portfolio."]
+    done = tailoring.complete(conn, pid, record["id"], answer)
+    made = documents.get(conn, pid, done["result_document_id"])["content"]
+    assert made["sections"][0]["entries"][0]["text"].endswith("see [link] below.")
+    assert done["gaps"] == ["The ad wants a [link] to a portfolio."]
+    assert [c for c in done["checks"] if c["kind"] == "placeholder"] == []
+
+
+def test_a_decided_proposal_keeps_no_request(setup):
+    conn, pid, base, ad = setup
+    accepted = _new_proposal(conn, pid, {"resume": "Camille Durand ..."})
+    rejected = _new_proposal(conn, pid, {"resume": "Camille Durand ..."})
+    proposals.record_answer(conn, rejected, "bad answer", None)
+    proposals.decide(conn, accepted, "accepted")
+    proposals.decide(conn, rejected, "rejected")
+    for pid_ in (accepted, rejected):
+        assert _proposal_row(conn, pid_)["request_json"] == "{}"
+    assert _proposal_row(conn, rejected)["raw_answer"] == "bad answer"  # quoted in the correction request
+
+
+def test_deleting_the_base_document_forgets_the_pending_request(setup):
+    conn, pid, base, ad = setup
+    record, _ = prepared(conn, pid, base, ad)
+    proposal_id = _new_proposal(conn, pid, {"resume": "Camille Durand ..."})
+    tailoring.set_proposal(conn, pid, record["id"], proposal_id)
+    proposals.record_answer(conn, proposal_id, "answer with the résumé", {"resume": {}})
+    documents.delete(conn, pid, base["id"])
+    row = _proposal_row(conn, proposal_id)
+    assert row["status"] == "rejected"
+    assert (row["request_json"], row["raw_answer"], row["parsed_json"]) == ("{}", None, None)
+
+
+def test_discarding_or_removing_the_ad_forgets_the_request(setup):
+    conn, pid, base, ad = setup
+    record, _ = prepared(conn, pid, base, ad)
+    first = _new_proposal(conn, pid, {"resume": "x"})
+    tailoring.set_proposal(conn, pid, record["id"], first)
+    tailoring.discard(conn, pid, record["id"])
+    assert _proposal_row(conn, first)["request_json"] == "{}"
+    assert _proposal_row(conn, first)["status"] == "rejected"
+    record, _ = prepared(conn, pid, base, ad)
+    second = _new_proposal(conn, pid, {"resume": "x"})
+    tailoring.set_proposal(conn, pid, record["id"], second)
+    tailoring.forget_proposals_of_ad(conn, pid, ad["id"])
+    assert _proposal_row(conn, second)["request_json"] == "{}"
+
+
+def test_removal_counts_say_what_goes_with_an_ad(setup):
+    conn, pid, base, ad = setup
+    assert tailoring.removal_counts(conn, pid, ad["id"]) == {"finished": 0, "checks": 0, "unfinished": 0}
+    record, request = prepared(conn, pid, base, ad)
+    answer = answer_from(request["payload"])
+    bullet(answer["resume"], "b1")["text"] += " Grew sales by 97 %."
+    done = tailoring.complete(conn, pid, record["id"], answer)
+    assert done["checks"]
+    tailoring.start(conn, pid, ad["id"], base["id"], INPUTS)  # a new, unfinished one
+    assert tailoring.removal_counts(conn, pid, ad["id"]) == {
+        "finished": 1, "checks": len(done["checks"]), "unfinished": 1,
+    }
+
+
+def test_stale_requests_are_cleared_at_start(setup):
+    conn, pid, base, ad = setup
+    old = "2026-01-01T00:00:00.000000+00:00"
+    record, _ = prepared(conn, pid, base, ad)
+    proposal_id = _new_proposal(conn, pid, {"resume": "x"})
+    tailoring.set_proposal(conn, pid, record["id"], proposal_id)
+    loose = _new_proposal(conn, pid, {"text": "notes to sort"})
+    fresh = _new_proposal(conn, pid, {"text": "notes to sort"})
+    conn.execute("UPDATE tailorings SET updated_at = ? WHERE id = ?", (old, record["id"]))
+    conn.execute("UPDATE proposals SET created_at = ? WHERE id IN (?, ?)", (old, proposal_id, loose))
+    other_ad = job_ads.add(conn, pid, AD + "\nAnother one.")
+    recent, _ = prepared(conn, pid, base, other_ad)
+    assert tailoring.clear_stale(conn) == 1
+    cleared = tailoring.get(conn, pid, record["id"])
+    assert cleared["status"] == "draft" and cleared["proposal_id"] is None
+    assert cleared["inputs"]["emphasis"] == INPUTS["emphasis"]  # the user's choices stay
+    assert stored_request(conn, record["id"]) is None
+    for gone in (proposal_id, loose):
+        assert _proposal_row(conn, gone)["status"] == "rejected"
+        assert _proposal_row(conn, gone)["request_json"] == "{}"
+    assert _proposal_row(conn, fresh)["status"] == "pending"
+    assert "mapping" in stored_request(conn, recent["id"])
+    assert tailoring.clear_stale(conn) == 0
