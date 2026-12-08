@@ -56,6 +56,25 @@ venv_is_here() {
   grep -qF -- "$real" "$1/bin/activate" 2>/dev/null
 }
 
+# Prints the CFBundleIdentifier of the Info.plist at $1. PlistBuddy, because plutil's raw
+# output needs macOS 12. PlistBuddy offers to create a missing file, so check it is there.
+bundle_id() {
+  [ -f "$1" ] || return 1
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1" 2>/dev/null
+}
+
+# After a failed upgrade: install again, with the environment's python $1, the libraries of
+# the version still in place ($2, its requirements.txt) when they differ from the new ones
+# ($3), so that version keeps running. Output goes to the log $4. Never fails.
+restore_libraries() {
+  [ -f "$2" ] || return 0
+  cmp -s "$2" "$3" && return 0
+  say "Putting back the libraries of the version already installed."
+  "$1" -m pip install --disable-pip-version-check -r "$2" >>"$4" 2>&1 \
+    || say "Could not put back the previous libraries (details: $4)."
+  return 0
+}
+
 # Prints the path of the best usable Python (see PY_PREFERRED), or nothing.
 find_python() {
   generic=$(path_python)
@@ -280,6 +299,7 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
     || say "Could not upgrade pip; trying with the one that came with Python."
   if ! "$VPY" -m pip install --disable-pip-version-check -r "$SRC/requirements.txt" >>"$LOG" 2>&1; then
     tail -n 15 "$LOG" >&2
+    restore_libraries "$VPY" "$RUNTIME/current/requirements.txt" "$SRC/requirements.txt" "$LOG"
     die "the libraries could not be installed (full details: $LOG)"
   fi
 
@@ -291,11 +311,12 @@ print(d["tag_name"])' "$TMP/release.json" 2>/dev/null) || TAG=""
      ! CHECK_OUT=$("$VPY" "$SRC/bootstrap/launch.py" --check-ui "$SRC/src" 2>&1); then
     printf '%s\n' "$CHECK_OUT" >>"$LOG"
     printf '\n%s\n' "$CHECK_OUT" | tail -n 15 >&2
+    restore_libraries "$VPY" "$RUNTIME/current/requirements.txt" "$SRC/requirements.txt" "$LOG"
     cat >&2 <<EOF
 
-Tailored CV + CL's libraries were updated, but they do not load with this Python
-($("$VPY" --version 2>&1)). The program itself was not replaced and the app was
-not rebuilt.
+Tailored CV + CL's new libraries do not load with this Python
+($("$VPY" --version 2>&1)). The program itself was not replaced, the libraries of
+the installed version were put back, and the app was not rebuilt.
 - If that is not Python 3.12, install Python 3.12 from
   $PYTHON_URL
   then run the install line again.
@@ -313,6 +334,8 @@ EOF
   cp "$SRC/bootstrap/launch.py" "$RUNTIME/launch.py.new" || die "cannot write the launcher"
   if ! CHECK_OUT=$(TAILORED_DATA_DIR="$DATA" "$VPY" "$RUNTIME/launch.py.new" --check 2>>"$LOG") ||
      [ "$CHECK_OUT" != "Tailored launcher checks passed" ]; then
+    rm -f "$RUNTIME/launch.py.new"
+    restore_libraries "$VPY" "$RUNTIME/current/requirements.txt" "$SRC/requirements.txt" "$LOG"
     die "the launcher in this download does not start (details: $LOG)"
   fi
   mv "$RUNTIME/launch.py.new" "$RUNTIME/launch.py" || die "cannot write the launcher"
@@ -381,7 +404,7 @@ EOF
   # The previous name of this app: remove that bundle, and only if it really is this app's.
   OLD_APP="$HOME/Applications/$LEGACY_APP_NAME.app"
   if [ -d "$OLD_APP" ] && [ ! -L "$OLD_APP" ] && [ "$OLD_APP" != "$APP" ]; then
-    old_id=$(plutil -extract CFBundleIdentifier raw -o - "$OLD_APP/Contents/Info.plist" 2>/dev/null) || old_id=""
+    old_id=$(bundle_id "$OLD_APP/Contents/Info.plist") || old_id=""
     if [ "$old_id" = "$LEGACY_BUNDLE_ID" ]; then
       rm -rf "$OLD_APP" && say "Removed the old $LEGACY_APP_NAME.app (the previous name of this app)."
     fi
@@ -403,7 +426,7 @@ EOF
   say "(It is in the Applications folder inside your Home folder, not the one in the Finder sidebar."
   say "You can drag it to the Dock to keep it close.)"
   say ""
-  say "Your data stays in $DATA, and the app updates itself each time you open it."
+  say "Your data stays in $DATA, and the app updates itself when a new version is out."
 }
 
 main "$@"
