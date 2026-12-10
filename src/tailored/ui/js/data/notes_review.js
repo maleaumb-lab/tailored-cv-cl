@@ -10,7 +10,7 @@ export const MAX_PIECE = 5000;
 export const MAX_PIECES = 400; // as notes.MAX_PIECES: Confirm all sends at most this many
 export const TOPICS = [
   'identity', 'experience', 'education', 'skills', 'projects', 'achievements',
-  'languages', 'interests', 'motivations', 'stories', 'preferences', 'other',
+  'languages', 'interests', 'motivations', 'stories', 'preferences', 'facts', 'other',
 ];
 
 // The pieces and what the user changed; no DOM, so it can be tested on its own.

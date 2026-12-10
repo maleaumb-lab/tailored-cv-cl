@@ -13,6 +13,12 @@ export const CHOICES = ['resume', 'letter', 'both'];
 export const LENGTHS = { short: 180, standard: 280, long: 380 };
 export const LETTER_LIMITS = { hook: 300, voice: 2 };
 export const LETTER_CHECK_KINDS = ['from_ad', 'other_letter', 'copied', 'recipient', 'recipient_contact', 'language_name', 'link'];
+// The facts to check that are claims about the person: each can get a note (true, not true,
+// partly true) kept in Your Data and sent to the AI next time. A changed placeholder, a
+// recipient line or a removed link is not a claim about the person.
+export const NOTE_KINDS = ['number', 'year', 'name', 'fact', 'language', 'from_ad', 'language_name'];
+export const MAX_NOTE_DETAIL = 4500; // characters typed; the note (with its first line) stays within notes.MAX_PIECE
+export const canAddNote = (check) => Boolean(check && check.text && NOTE_KINDS.includes(check.kind));
 
 const length = (value) => Array.from(String(value || '')).length;
 

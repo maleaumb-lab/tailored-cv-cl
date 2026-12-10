@@ -321,6 +321,32 @@
 .tailor-facts-fact { font-weight: 500; }
 .tailor-facts-snippet { font-size: var(--fs-sm); color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tailor-flash { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 2px; }
+.tailor-facts-item { flex-wrap: wrap; }
+.tailor-facts-actions { display: flex; gap: 6px; flex-shrink: 0; }
+.tailor-facts-item > .fact-note { flex: 1 0 100%; }
+.tailor-facts-list.is-noting { max-height: 420px; }
+
+/* ---------- "Add a note" on a fact to check (result and editor) ---------- */
+
+.tailor-check-actions { margin-top: 6px; }
+.fact-note-form {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.fact-note-form[hidden] { display: none; }
+.fact-note-about { font-weight: 500; color: var(--ink); }
+.fact-note-verdicts { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 0; padding: 0; border: 0; }
+.fact-note-legend { padding: 0; margin-bottom: 4px; font-size: var(--fs-sm); color: var(--ink-2); }
+.fact-note-verdict { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.fact-note-label { display: block; margin-top: 10px; font-weight: 500; }
+.fact-note-hint { margin: 2px 0 6px; font-size: var(--fs-sm); color: var(--ink-2); line-height: 1.45; }
+.fact-note-box { width: 100%; resize: vertical; }
+.fact-note-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.fact-note-done { font-size: var(--fs-sm); color: var(--ink-2); }
+.fact-note-done:empty { display: none; }
 
 @media (max-width: 760px) {
   .tailor-grid, .tailor-inputs { grid-template-columns: 1fr; }

@@ -7,9 +7,9 @@
 
 const TOPICS = [
   'identity', 'experience', 'education', 'skills', 'projects', 'achievements',
-  'languages', 'interests', 'motivations', 'stories', 'preferences', 'other',
+  'languages', 'interests', 'motivations', 'stories', 'preferences', 'facts', 'other',
 ];
-const SOURCES = ['add_info', 'hook', 'angle', 'notes', 'emphasis', 'import', 'manual_edit'];
+const SOURCES = ['add_info', 'hook', 'angle', 'notes', 'emphasis', 'import', 'manual_edit', 'fact_check'];
 const KINDS = [
   'profile_opened', 'document_created', 'document_saved', 'document_exported', 'document_deleted',
   'ai_request', 'notes_added', 'notes_captured', 'data_exported', 'data_imported',
@@ -392,6 +392,26 @@ export function installYourDataMock(api, env) {
       notesOf(db.active)._inbox = inbox.filter((b) => !used.has(b));
       if (pieces.length) log(db.active, 'notes_added', null, { added, skipped, source, topics: Array.from(topics).sort() });
       return ok({ added, skipped });
+    },
+    // A note about a fact to check (notes.fact_note_text): the app's first line, then the details.
+    notes_add_fact(fact, verdict, detail) {
+      if (needProfile()) return needProfile();
+      if (typeof fact !== 'string' || !squash(fact)) return fail('empty_text');
+      const choice = verdict === '' || verdict === null || verdict === undefined ? null : verdict;
+      if (choice !== null && !['true', 'untrue', 'partly'].includes(choice)) return fail('bad_request');
+      const details = typeof detail === 'string' ? detail.trim() : '';
+      if (choice === null && !details) return fail('empty_text');
+      const fr = (db.settings.language || 'en') === 'fr';
+      const labels = fr
+        ? { true: 'Vrai', untrue: 'Faux', partly: 'En partie vrai', none: 'À propos de' }
+        : { true: 'True', untrue: 'Not true', partly: 'Partly true', none: 'About' };
+      const label = labels[choice || 'none'];
+      const line = fr ? `${label} : « ${squash(fact)} »` : `${label}: “${squash(fact)}”`;
+      const text = details ? `${line}\n${details}` : line;
+      if (text.length > MAX_PIECE) return fail('note_too_long');
+      const block = append(db.active, 'facts', text, 'fact_check');
+      log(db.active, 'notes_added', null, { added: block ? 1 : 0, skipped: block ? 0 : 1, source: 'fact_check', topics: block ? ['facts'] : [] });
+      return ok({ added: Boolean(block), topic: 'facts' });
     },
     notes_inbox() {
       if (needProfile()) return needProfile();

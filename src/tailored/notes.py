@@ -35,7 +35,7 @@ TOPICS: Tuple[Tuple[str, str], ...] = tuple(
     (key, "data.topic.%s" % key)
     for key in (
         "identity", "experience", "education", "skills", "projects", "achievements",
-        "languages", "interests", "motivations", "stories", "preferences", "other",
+        "languages", "interests", "motivations", "stories", "preferences", "facts", "other",
     )
 )
 TOPIC_KEYS = tuple(key for key, _ in TOPICS)
@@ -54,11 +54,12 @@ TITLES = {
     "motivations": "Motivations and values",
     "stories": "Stories and hooks",
     "preferences": "Job preferences",
+    "facts": "Facts checked (true or not)",
     "other": "Other",
     INBOX: "Inbox (notes not sorted yet)",
 }
 
-SOURCES = ("add_info", "hook", "angle", "notes", "emphasis", "import", "manual_edit")
+SOURCES = ("add_info", "hook", "angle", "notes", "emphasis", "import", "manual_edit", "fact_check")
 CAPTURE_SOURCES = ("hook", "angle", "notes", "emphasis")
 
 MAX_INPUT = 30000  # characters per Add info, per capture, per inbox round
@@ -393,6 +394,77 @@ def capture(profile_id: str, text: Any, source: str) -> Optional[Dict[str, str]]
     if not clean_text(text):
         return None
     return append(profile_id, INBOX, text, source, limit=MAX_INPUT)
+
+
+# ---------- a note about a fact to check ----------
+# After a tailoring, the user can answer a fact the truth check flagged: it is true, not true or
+# partly true, with their own details. The note goes to the "facts" topic, which every later
+# tailoring sends (tailoring.selected_notes). Its first line is the app's, in the interface
+# language: "<verdict>: “<fact>”"; the user's details follow, as typed (plain text).
+
+FACT_TOPIC = "facts"
+FACT_SOURCE = "fact_check"
+FACT_VERDICTS = ("true", "untrue", "partly")
+MAX_FACT = 300  # characters of the quoted fact
+# None: no verdict chosen, the details say it all.
+FACT_LABELS: Dict[str, Dict[Optional[str], str]] = {
+    "en": {"true": "True", "untrue": "Not true", "partly": "Partly true", None: "About"},
+    "fr": {"true": "Vrai", "untrue": "Faux", "partly": "En partie vrai", None: "À propos de"},
+}
+_FACT_FORMAT = {"en": "%s: “%s”", "fr": "%s : « %s »"}
+_FACT_LINE_RE = re.compile(
+    r"^(%s)\s*:\s*[“«\"]\s*(.+?)\s*[”»\"]\s*$"
+    % "|".join(re.escape(label) for labels in FACT_LABELS.values() for label in labels.values())
+)
+_VERDICT_OF = {label: verdict for labels in FACT_LABELS.values() for verdict, label in labels.items()}
+
+# Told to the AI with the tailoring rules (tailoring.INSTRUCTIONS, letter_tailoring.LETTER_PART).
+FACT_NOTES_RULE = (
+    'A note may also say what is NOT true about the person. A note that answers a fact flagged '
+    'earlier starts with "True:", "Not true:", "Partly true:" or "About:" (in French "Vrai :", '
+    '"Faux :", "En partie vrai :", "À propos de :") and the quoted claim; the lines after it are '
+    "the person's own details. Never write, imply or reword a claim a note says is not true, nor "
+    "the part of a claim a note says is not true: treat it as a limit of the profile (a gap when "
+    "the ad asks for it). The person's details in these notes are facts you may use."
+)
+
+
+def fact_note_text(fact: Any, verdict: Any, detail: Any, language: str = "en") -> str:
+    """The text of a note about a fact to check: the app's first line, then the details.
+    A verdict (``FACT_VERDICTS``) or details are needed; both may be given."""
+    if not isinstance(fact, str):
+        raise NotesError("bad_request", "The fact must be text")
+    quoted = " ".join(clean_text(fact).replace("“", "").replace("”", "").replace("«", "").replace("»", "").split())
+    if not quoted:
+        raise NotesError("empty_text", "The fact is empty")
+    if len(quoted) > MAX_FACT:
+        quoted = quoted[:MAX_FACT].rstrip() + "…"
+    if verdict in ("", None):
+        verdict = None
+    elif verdict not in FACT_VERDICTS:
+        raise NotesError("bad_request", "Unknown verdict")
+    details = "" if detail is None else clean_text(detail)
+    if verdict is None and not details:
+        raise NotesError("empty_text", "The note is empty")
+    language = language if language in FACT_LABELS else "en"
+    line = _FACT_FORMAT[language] % (FACT_LABELS[language][verdict], quoted)
+    return check_piece(line + ("\n" + details if details else ""))
+
+
+def truth_source(text: str) -> str:
+    """What of a note may vouch for a fact the AI writes (the truth check's sources): all of an
+    ordinary note or of a "True" one; only the user's details of a "Partly true" or "About"
+    one (never the quoted claim); nothing of a "Not true" one."""
+    first, _, rest = text.partition("\n")
+    match = _FACT_LINE_RE.match(first.strip())
+    if not match:
+        return text
+    verdict = _VERDICT_OF[match.group(1)]
+    if verdict == "true":
+        return text
+    if verdict == "untrue":
+        return ""
+    return rest.strip()
 
 
 # ---------- cutting into pieces ----------

@@ -42,7 +42,9 @@ from . import letter_content, letter_tailoring  # Write a cover letter for a job
 # with the ad's words for the same fact, gaps and changes are one sentence each.
 # tailor-resume-3 (keyword labels): "stress" lists the labelled points, by group, to keep
 # visible when they are relevant; the answer's schema is unchanged.
-PROMPT_VERSION = "tailor-resume-3"
+# tailor-resume-4 (notes about facts to check): "notes" always holds the "facts" topic first,
+# and rule 6 says a note may state what is NOT true; never write it. Schema unchanged.
+PROMPT_VERSION = "tailor-resume-4"
 # What a stored request was withheld with. 2: the job ad's contact details too. A request
 # stored with an older one is made again rather than sent as it is.
 WITHHOLD_VERSION = 2
@@ -56,6 +58,7 @@ Hard rules (an answer that breaks one cannot be used):
 3. Write in the résumé's language (field "language"), even if the ad is in another language.
 4. Keep the markers **bold**, *italic* and [label](url) well formed. Copy placeholders such as [EMAIL], [PHONE] or [LINK 1] exactly as they are.
 5. "stress" (when given) lists, under the person's own group names, points of this résumé they want to stress. Keep these points visible (do not omit or hide them) when they are relevant to the ad, and keep their wording when you can. They are not new facts and never a reason to invent one.
+6. """ + notes.FACT_NOTES_RULE + """
 
 Good tailoring:
 - Summary: rewrite it as 2 to 3 lines aimed at this role (at most 300 characters), from facts in the material only.
@@ -597,7 +600,8 @@ def source_texts(base_content: Dict[str, Any], notes_texts: Sequence[str]) -> Li
             fields = [entry.get(k, "") for k in ("title", "organisation", "place", "start", "end", "text")]
             out.append(" ".join(f for f in fields + list(entry.get("tags", [])) if f))
             out.extend(b["text"] for b in entry["bullets"])
-    out.extend(str(t) for t in notes_texts)
+    # a note about a fact to check vouches only for what the user says is true (notes.truth_source)
+    out.extend(notes.truth_source(str(t)) for t in notes_texts)
     return [t for t in out if t]
 
 
@@ -891,9 +895,12 @@ def _user_letters(
 
 
 def selected_notes(profile_id: str, topics: Sequence[str]) -> List[str]:
+    """The notes sent: the "facts" topic always and first (the user's answers about facts to
+    check, true or not: the AI must know them, and they are never cut off by MAX_NOTES_CHARS
+    before the others), then the ticked topics."""
     texts: List[str] = []
-    for topic in topics:
-        if topic not in TAILOR_TOPICS:
+    for topic in (notes.FACT_TOPIC,) + tuple(topics):
+        if topic != notes.FACT_TOPIC and topic not in TAILOR_TOPICS:
             continue
         try:
             texts.extend(b["text"] for b in notes.read_topic(profile_id, topic)["blocks"])

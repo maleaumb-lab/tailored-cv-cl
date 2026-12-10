@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from sample_content import sample
-from tailored import applications, documents, job_ads, letter_content, letter_tailoring, profiles, tailoring
+from tailored import applications, documents, job_ads, letter_content, letter_tailoring, notes, profiles, tailoring
 from tailored.doc_templates import TEMPLATES
 from tailored.ai import prompting, registry
 from tailored.tailoring import TailoringError
@@ -117,7 +117,9 @@ def test_resume_choice_sends_exactly_what_it_always_did(conn, setup):
         request = tailoring.prepare(conn, s["pid"], record["id"])
         assert request["task"] == frozen["task"] == "tailor_resume"
         assert record["inputs"] == frozen["stored_inputs"]
-        assert record["prompt_version"] == frozen["prompt_version"]
+        # the payload is unchanged; the instructions gained rule 6 (notes about facts to check)
+        assert frozen["prompt_version"] == "tailor-resume-3"
+        assert record["prompt_version"] == tailoring.PROMPT_VERSION == "tailor-resume-4"
         assert request["payload"] == frozen["payload"]
         tailoring.discard(conn, s["pid"], record["id"])
 
@@ -126,7 +128,7 @@ def test_both_is_the_resume_request_plus_the_letter_fields(conn, setup):
     s = setup
     record, resume_only = start(conn, s, "resume")
     record, both = start(conn, s, "both", voice_ids=[s["voice"]["id"]], hook="I have used your pumps on farms")
-    assert both["task"] == "tailor_both" and record["prompt_version"] == "tailor-both-1"
+    assert both["task"] == "tailor_both" and record["prompt_version"] == "tailor-both-2"
     for key, value in resume_only["payload"].items():
         assert both["payload"][key] == value, key  # the résumé part is today's request
     assert both["payload"]["letter_language"] == "en"
@@ -142,7 +144,7 @@ def test_both_is_the_resume_request_plus_the_letter_fields(conn, setup):
 
 def test_letter_only_sends_the_resume_as_facts_and_asks_for_no_resume(conn, setup):
     record, request = start(conn, setup, "letter", length="short", letter_language="fr")
-    assert request["task"] == "tailor_letter" and record["prompt_version"] == "tailor-letter-1"
+    assert request["task"] == "tailor_letter" and record["prompt_version"] == "tailor-letter-2"
     assert "language" not in request["payload"]  # the résumé's language: no résumé is asked for
     assert request["payload"]["letter_language"] == "fr"
     assert request["payload"]["letter_length"] == "about 180 words"
@@ -477,6 +479,26 @@ def test_the_hook_and_notes_are_sources(conn, setup):
         "I would welcome an interview.",
     ], hook="I spent 4 summers fixing irrigation pumps on the family farm")
     assert checks == []
+
+
+def test_notes_about_facts_reach_the_letter_and_untrue_ones_vouch_for_nothing(conn, setup):
+    s = setup
+    paragraphs = ["Before that I sold pumps for Orbis Hydraulics.", "I would welcome an interview."]
+    notes.append(s["pid"], notes.FACT_TOPIC, notes.fact_note_text("Orbis Hydraulics", "untrue", "I never worked there.", "en"), notes.FACT_SOURCE)
+    record, request = start(conn, s, "letter")
+    assert request["payload"]["notes"].startswith("- Not true: “Orbis Hydraulics” I never worked there.")
+    assert ("name", "Orbis Hydraulics") in kinds(checks_for(conn, s, paragraphs))
+    notes.append(s["pid"], notes.FACT_TOPIC, notes.fact_note_text("Orbis Hydraulics", "true", "Two years, 2012 to 2014.", "en"), notes.FACT_SOURCE)
+    assert ("name", "Orbis Hydraulics") not in kinds(checks_for(conn, s, paragraphs))
+
+
+def test_the_letter_instructions_say_a_note_may_state_what_is_not_true():
+    assert letter_tailoring.PROMPT_VERSION_LETTER == "tailor-letter-2"
+    assert letter_tailoring.PROMPT_VERSION_BOTH == "tailor-both-2"
+    rule = "L7. " + notes.FACT_NOTES_RULE
+    assert rule in registry.get("tailor_letter").instructions
+    both = registry.get("tailor_both").instructions
+    assert rule in both and "6. " + notes.FACT_NOTES_RULE in both
 
 
 def test_a_dropped_recipient_line_is_a_fact_to_check(conn, setup):

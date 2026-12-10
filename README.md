@@ -129,6 +129,11 @@ Editor), step 2 asks **What do you want?**: **Résumé** (the tailoring above, u
   name taken from one of your example letters, a sentence copied from one, a link the AI added (removed, its words
   kept) and a recipient line that is not in the ad (left out) are listed too. At most 40 facts are listed. Nothing
   else is removed for you.
+- **Add a note**, next to each fact about you (in the result and in the editor's notice, for the résumé and the
+  letter): say it is true, not true or partly true, and detail it in plain text. The note is kept in Your Data
+  under **Facts checked (true or not)**, and every later tailoring sends it to the AI first, whatever topics you
+  tick. The AI is told never to write what a note says is not true. A "not true" note never counts as a source for
+  the facts to check; of a "partly true" one, only your own details do.
 - If the letter runs onto a second page, the result says so, with **Open in the editor**. With **Both**, if one
   part of the answer cannot be used, the other is kept and **Ask again** asks only for the missing part.
 - One job is one application: **Mark as sent** on the résumé or on the letter marks it. **Write a cover letter for
@@ -380,6 +385,12 @@ un collage).
   éléments. Un nom repris d'une de vos lettres d'exemple, une phrase copiée de l'une d'elles, un lien ajouté par
   l'IA (retiré, ses mots gardés) et une ligne de destinataire absente de l'annonce (laissée de côté) sont aussi
   listés. Au plus 40 faits sont listés. Rien d'autre n'est retiré à votre place.
+- **Ajouter une note**, à côté de chaque fait qui vous concerne (dans le résultat et dans l'avis de l'éditeur, pour
+  le CV et la lettre) : dites s'il est vrai, faux ou en partie vrai, et précisez en texte simple. La note est gardée
+  dans Vos données sous **Faits vérifiés (vrais ou faux)**, et chaque adaptation suivante l'envoie à l'IA en premier,
+  quels que soient les thèmes cochés. L'IA a pour consigne de ne jamais écrire ce qu'une note dit faux. Une note
+  « faux » ne compte jamais comme source pour les faits à vérifier ; d'une note « en partie vrai », seuls vos détails
+  comptent.
 - Si la lettre déborde sur une deuxième page, le résultat le dit, avec **Ouvrir dans l'éditeur**. Avec **Les
   deux**, si une partie de la réponse ne peut pas être utilisée, l'autre est gardée et **Redemander** ne redemande
   que la partie manquante.

@@ -857,6 +857,31 @@ def test_the_selected_notes_count_as_sources():
     assert not any(c["text"] == "SAP" for c in with_notes)
 
 
+def test_a_note_saying_a_fact_is_not_true_never_vouches_for_it():
+    base = sample()
+    payload, mapping = sent(base)
+    answer = answer_from(payload)
+    bullet(answer["resume"], "b8")["text"] = "Used SAP daily to turn customer requests into a short list of features."
+    result = tailoring.apply_answer(base, answer, mapping)
+
+    def flagged(note):
+        checks = tailoring.truth_check(result["content"], tailoring.source_texts(base, [note]))
+        return any(c["text"] == "SAP" for c in checks)
+
+    assert flagged(notes.fact_note_text("SAP", "untrue", "I never used SAP, only Odoo.", "en"))
+    assert flagged(notes.fact_note_text("SAP", "partly", "I saw it in a training, once.", "en"))
+    assert not flagged(notes.fact_note_text("SAP", "true", "", "en"))
+    assert not flagged(notes.fact_note_text("SAP", "partly", "I used SAP for six months, not daily.", "en"))
+
+
+def test_the_instructions_say_a_note_may_state_what_is_not_true():
+    text = registry.get("tailor_resume").instructions
+    assert tailoring.PROMPT_VERSION == "tailor-resume-4"
+    assert "6. " + notes.FACT_NOTES_RULE in text
+    for words in ("NOT true", '"Not true:"', '"Faux :"', "Never write, imply or reword", "limit of the profile"):
+        assert words in text, words
+
+
 def test_accents_and_case_do_not_matter():
     def change(r):
         bullet(r, "b13")["text"] = "Specialisation in export management at RHONE VALLEY BUSINESS SCHOOL, graded 17/20."
@@ -924,6 +949,29 @@ def test_prepare_snapshots_the_base_and_waits(setup):
     assert request["task"] == "tailor_resume"
     assert "SAP order module" in request["payload"]["notes"]
     assert tailoring.get(conn, pid, record["id"])["status"] == "waiting"
+
+
+def test_notes_about_facts_are_always_sent_first_with_contacts_withheld(setup):
+    conn, pid, base, ad = setup
+    notes.append(pid, "skills", "Ran the SAP order module every day.", "add_info")
+    untrue = notes.fact_note_text("Kubernetes", "untrue", "Never used it; write to camille.durand@example.com.", "en")
+    notes.append(pid, notes.FACT_TOPIC, untrue, notes.FACT_SOURCE)
+    # no topic ticked: the facts topic is still sent
+    record, request = prepared(conn, pid, base, ad, dict(INPUTS, topics=[]))
+    sent_notes = request["payload"]["notes"]
+    assert sent_notes.startswith("- Not true: “Kubernetes” Never used it; write to [EMAIL].")
+    assert "camille.durand@example.com" not in json.dumps(request["payload"], ensure_ascii=False)
+    assert "SAP order module" not in sent_notes
+    # ticked topics come after it
+    tailoring.discard(conn, pid, record["id"])
+    record, request = prepared(conn, pid, base, ad)
+    lines = request["payload"]["notes"].split("\n")
+    assert lines[0].startswith("- Not true: “Kubernetes”") and "SAP order module" in lines[1]
+    # and the untrue note never vouches for Kubernetes in the truth check
+    answer = answer_from(request["payload"])
+    bullet(answer["resume"], "b8")["text"] = "Kept Kubernetes clean."
+    done = tailoring.complete(conn, pid, record["id"], answer)
+    assert any(c["text"] == "Kubernetes" for c in done["checks"])
 
 
 def test_complete_creates_a_new_specific_document_and_leaves_the_base(setup):

@@ -22,7 +22,7 @@ import { h, icon } from '../dom.js';
 import { errorText, t } from '../i18n.js';
 import { openAiPanel } from '../ai_panel.js';
 import { adInput } from './job_ad_card.js';
-import { factLine } from './facts_notice.js';
+import { factLine, factNote } from './facts_notice.js';
 import * as logic from './tailor_logic.js';
 import { sentBar } from '../analytics/mark_sent.js'; // Analytics: Mark as sent
 import * as render from '../doc/render.js'; // the letter measured as it prints (one page?)
@@ -229,7 +229,17 @@ export function voicePicker(letters, state) {
   return { element, sync };
 }
 
-export function letterBlock(record, { onOpenLetter, pages = 1 }) {
+// One fact to check of the result: its line, the AI's text around it, and "Add a note".
+function checkItem(c, saveNote) {
+  const note = factNote(c, { save: saveNote });
+  return h('li', { class: 'tailor-check' },
+    h('span', { class: 'tailor-check-fact', text: factLine(c) }),
+    c.snippet ? h('span', { class: 'tailor-check-snippet selectable', text: c.snippet }) : null,
+    note ? h('div', { class: 'tailor-check-actions' }, note.button) : null,
+    note ? note.panel : null);
+}
+
+export function letterBlock(record, { onOpenLetter, pages = 1, saveNote }) {
   const checks = logic.letterChecks(record);
   const open = h('button', { type: 'button', class: 'btn tailor-open-letter' }, icon('letter'), h('span', { text: t('tailor.letter.open') }));
   open.addEventListener('click', () => onOpenLetter(record.letter_document_id));
@@ -246,12 +256,7 @@ export function letterBlock(record, { onOpenLetter, pages = 1 }) {
     pagesBox,
     h('h4', { class: 'tailor-letter-checks-title', text: checks.length ? t('tailor.result.checks_title', { count: checks.length }) : t('tailor.result.checks_none_title') }),
     h('p', { class: 'tailor-block-lead', text: checks.length ? t('tailor.letter.checks_lead') : t('tailor.letter.no_checks') }),
-    checks.length
-      ? list('tailor-check-list', checks.map((c) =>
-        h('li', { class: 'tailor-check' },
-          h('span', { class: 'tailor-check-fact', text: factLine(c) }),
-          c.snippet ? h('span', { class: 'tailor-check-snippet selectable', text: c.snippet }) : null)))
-      : null
+    checks.length ? list('tailor-check-list', checks.map((c) => checkItem(c, saveNote))) : null
   );
 }
 
@@ -275,7 +280,7 @@ export function letterPages(content, template, box) {
   return pages;
 }
 
-export function resultView(record, { onOpen, onOpenLetter = () => {}, onRetry = null, onWriteLetter = null, letterPagesCount = 1 }) {
+export function resultView(record, { onOpen, onOpenLetter = () => {}, onRetry = null, onWriteLetter = null, letterPagesCount = 1, saveNote }) {
   const summary = record.summary || {};
   const checks = Array.isArray(record.checks) ? record.checks : [];
   const gaps = Array.isArray(record.gaps) ? record.gaps : [];
@@ -323,12 +328,7 @@ export function resultView(record, { onOpen, onOpenLetter = () => {}, onRetry = 
     checks.length
       ? h('p', { class: 'tailor-block-lead', text: t('tailor.result.checks_lead') })
       : h('p', { class: 'tailor-block-lead', text: t('tailor.result.no_checks') }),
-    checks.length
-      ? list('tailor-check-list', checks.map((c) =>
-        h('li', { class: 'tailor-check' },
-          h('span', { class: 'tailor-check-fact', text: factLine(c) }),
-          c.snippet ? h('span', { class: 'tailor-check-snippet selectable', text: c.snippet }) : null)))
-      : null
+    checks.length ? list('tailor-check-list', checks.map((c) => checkItem(c, saveNote))) : null
   );
 
   const out = [head];
@@ -342,7 +342,7 @@ export function resultView(record, { onOpen, onOpenLetter = () => {}, onRetry = 
       h('p', { class: 'tailor-hint', text: t('tailor.problem.bad_answer_hint') }),
       h('div', { class: 'tailor-notice-actions' }, again)));
   }
-  if (letterDone) out.push(letterBlock(record, { onOpenLetter, pages: letterPagesCount }));
+  if (letterDone) out.push(letterBlock(record, { onOpenLetter, pages: letterPagesCount, saveNote }));
   if (resumeDone) {
     if (letterDone) out.push(h('h3', { class: 'tailor-part-title', text: t('tailor.result.resume_part') }));
     out.push(checksBlock, block(t('tailor.result.changed_title'),

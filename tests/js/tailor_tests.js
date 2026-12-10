@@ -3,7 +3,8 @@
 import { test, assert, assertEqual, run } from './harness.js';
 import * as logic from '/js/tailor/tailor_logic.js';
 import { resultView } from '/js/tailor/tailor.js';
-import { factLine, factsNotice } from '/js/tailor/facts_notice.js';
+import { factLine, factNote, factsNotice } from '/js/tailor/facts_notice.js';
+import { h } from '/js/dom.js';
 import { jobAdsList, removalText } from '/js/tailor/job_ad_card.js';
 import * as i18n from '/js/i18n.js';
 
@@ -723,6 +724,117 @@ test('the letter length words exist in both languages', async () => {
     assert(t('tailor.letter.length_words', { count: 280 }).includes('280'), lang);
   }
   await i18n.load('en');
+});
+
+// ---------- "Add a note" on a fact to check ----------
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test('only facts about the person get "Add a note"', () => {
+  assertEqual(logic.NOTE_KINDS.filter((k) => !logic.CHECK_KINDS.includes(k) && !logic.LETTER_CHECK_KINDS.includes(k)), []);
+  assert(logic.canAddNote({ text: 'SAP', kind: 'name' }), 'a name');
+  assert(logic.canAddNote({ text: 'SAP', kind: 'from_ad' }), 'from the ad');
+  for (const kind of ['placeholder', 'moved_placeholder', 'recipient', 'recipient_contact', 'link', 'copied', 'other_letter']) {
+    assert(!logic.canAddNote({ text: 'x', kind }), kind);
+  }
+  assert(!logic.canAddNote({ text: '', kind: 'name' }), 'no text');
+  assertEqual(factNote({ text: '[EMAIL 3]', kind: 'placeholder' }), null);
+});
+
+test('the note form: plain textarea, the fact quoted, saved as said, then a confirmation', async () => {
+  const saved = [];
+  const note = factNote(RECORD.checks[0], { save: async (...args) => { saved.push(args); return { added: true, topic: 'facts' }; } });
+  const box = h('div', {}, note.button, note.panel);
+  document.body.append(box);
+  const form = note.panel.querySelector('.fact-note-form');
+  assert(form.hidden, 'closed at first');
+  assertEqual(note.button.textContent, t('tailor.note.add'));
+  note.button.click();
+  assert(!form.hidden && note.button.getAttribute('aria-expanded') === 'true', 'opened');
+  const area = form.querySelector('textarea');
+  assert(area && document.activeElement === area, 'a plain textarea, focused');
+  assert(form.textContent.includes(t('tailor.note.about', { fact: t('tailor.facts.quoted', { text: 'SAP' }) })), 'the fact is quoted');
+  assert(form.textContent.includes(t('tailor.note.hint')), 'the hint');
+  const save = form.querySelector('.fact-note-save');
+  assert(save.disabled, 'nothing to save yet');
+  form.querySelector('input[value="partly"]').click();
+  assert(!save.disabled, 'a verdict is enough');
+  area.value = 'Six months in an internship,\nnot every day. <b>not bold</b>';
+  area.dispatchEvent(new Event('input'));
+  save.click();
+  await tick();
+  assertEqual(saved, [['SAP', 'partly', 'Six months in an internship,\nnot every day. <b>not bold</b>']]);
+  assert(form.hidden, 'closed after saving');
+  assertEqual(note.panel.querySelector('.fact-note-done').textContent, t('tailor.note.added'));
+  assertEqual(area.value, '', 'emptied for the next note');
+  assert(!form.querySelector('input:checked'), 'no verdict left');
+  box.remove();
+});
+
+test('the note form: Cancel closes it, an error is shown and keeps the text, a known note says so', async () => {
+  let fail = true;
+  const note = factNote({ text: '12', kind: 'number' }, {
+    save: async () => {
+      if (fail) throw { code: 'note_too_long' };
+      return { added: false, topic: 'facts' };
+    },
+  });
+  document.body.append(note.button, note.panel);
+  const form = note.panel.querySelector('.fact-note-form');
+  const area = form.querySelector('textarea');
+  note.button.click();
+  area.value = 'A team of 5, not 12.';
+  area.dispatchEvent(new Event('input'));
+  form.querySelector('.fact-note-cancel').click();
+  assert(form.hidden && area.value === '', 'Cancel closes and forgets');
+  note.button.click();
+  form.querySelector('input[value="untrue"]').click();
+  form.querySelector('.fact-note-save').click();
+  await tick();
+  assert(!form.hidden, 'stays open on an error');
+  assertEqual(form.querySelector('.field-error').textContent, t('error.note_too_long'));
+  assert(form.querySelector('input[value="untrue"]').checked, 'the verdict is kept');
+  fail = false;
+  form.querySelector('.fact-note-save').click();
+  await tick();
+  assertEqual(note.panel.querySelector('.fact-note-done').textContent, t('tailor.note.already'));
+  note.button.remove();
+  note.panel.remove();
+});
+
+test('"Add a note" is in the result, the letter block and both editor notices', async () => {
+  const saved = [];
+  const saveNote = async (...args) => { saved.push(args); return { added: true }; };
+  const view = resultView(BOTH, { onOpen() {}, saveNote });
+  // the résumé's 2 facts, and the letter's SAP (Calder Valves and the recipient line are not claims about the person)
+  assertEqual(view.querySelectorAll('.tailor-checks .fact-note-add').length, 2);
+  assertEqual(view.querySelectorAll('.tailor-letter .fact-note-add').length, 1);
+  const resumeNotice = factsNotice(BOTH, { documentId: 'doc9', onGo() {}, onDismiss() {}, saveNote });
+  assertEqual(resumeNotice.querySelectorAll('.tailor-facts-item .fact-note-add').length, 2);
+  const letterNotice = factsNotice(BOTH, { documentId: 'let7', onGo() {}, onDismiss() {}, saveNote });
+  assertEqual(letterNotice.querySelectorAll('.fact-note-add').length, 1);
+  document.body.append(letterNotice);
+  letterNotice.querySelector('.fact-note-add').click();
+  assert(letterNotice.querySelector('.tailor-facts-list').classList.contains('is-noting'), 'the list grows to show the form');
+  letterNotice.querySelector('input[value="untrue"]').click();
+  letterNotice.querySelector('.fact-note-save').click();
+  await tick();
+  assertEqual(saved, [['SAP', 'untrue', '']]);
+  assert(!letterNotice.querySelector('.tailor-facts-list').classList.contains('is-noting'), 'back to its size');
+  letterNotice.remove();
+});
+
+test('the note strings exist in both languages, and the French has no em dash', async () => {
+  const en = await (await fetch('/i18n/en.json')).json();
+  const fr = await (await fetch('/i18n/fr.json')).json();
+  const keys = ['add', 'about', 'verdict_label', 'verdict.true', 'verdict.untrue', 'verdict.partly', 'detail_label', 'hint', 'placeholder', 'save', 'cancel', 'added', 'already']
+    .map((k) => `tailor.note.${k}`).concat(['data.topic.facts', 'data.source.fact_check']);
+  for (const key of keys) {
+    assert(key in en && key in fr, key);
+    assert(!fr[key].includes('—'), key);
+  }
+  assertEqual(fr['tailor.note.add'], 'Ajouter une note');
+  assert(fr['tailor.note.added'].startsWith('Note ajoutée à vos données'), fr['tailor.note.added']);
 });
 
 run();

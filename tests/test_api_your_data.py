@@ -77,12 +77,43 @@ def test_every_method_needs_an_open_profile(api):
         lambda: api.data_export(),
         lambda: api.data_import(),
         lambda: api.documents_by_industry(),
+        lambda: api.notes_add_fact("SAP", "true", ""),
     ]
     for call in calls:
         assert err(call())["code"] == "no_profile"
 
 
 # ---------- notes ----------
+
+
+def test_a_note_about_a_fact_to_check_goes_to_the_facts_topic(api):
+    open_new(api)
+    assert ok(api.notes_add_fact("SAP", "untrue", "I never used SAP, only Odoo.")) == {"added": True, "topic": "facts"}
+    assert ok(api.notes_add_fact("SAP", "untrue", "I never used SAP, only Odoo.")) == {"added": False, "topic": "facts"}
+    ok(api.settings_set("language", "fr"))
+    ok(api.notes_add_fact("12", "partly", "Une équipe de 5."))
+    ok(api.notes_add_fact("2019", None, "C'était en 2020."))
+    blocks = ok(api.notes_topic("facts"))["blocks"]
+    assert [b["text"] for b in blocks] == [
+        "Not true: “SAP”\nI never used SAP, only Odoo.",
+        "En partie vrai : « 12 »\nUne équipe de 5.",
+        "À propos de : « 2019 »\nC'était en 2020.",
+    ]
+    assert {b["source"] for b in blocks} == {"fact_check"}
+    overview = {t["key"]: t["blocks"] for t in ok(api.notes_overview())["topics"]}
+    assert overview["facts"] == 3
+    events = [e for e in ok(api.activity_list(None, 1))["events"] if e["kind"] == "notes_added"]
+    assert events[-1]["data"] == {"added": 1, "skipped": 0, "source": "fact_check", "topics": ["facts"]}
+    assert any(e["data"]["skipped"] == 1 for e in events)
+
+
+def test_a_note_about_a_fact_refuses_what_it_cannot_keep(api):
+    open_new(api)
+    assert err(api.notes_add_fact("SAP", None, "  "))["code"] == "empty_text"
+    assert err(api.notes_add_fact("SAP", "maybe", "x"))["code"] == "bad_request"
+    assert err(api.notes_add_fact(["SAP"], "true", "x"))["code"] == "bad_request"
+    assert err(api.notes_add_fact("SAP", "true", "x" * (notes.MAX_PIECE + 1)))["code"] == "note_too_long"
+    assert ok(api.notes_topic("facts"))["blocks"] == []
 
 
 def test_local_prepare_confirm_and_read(api):

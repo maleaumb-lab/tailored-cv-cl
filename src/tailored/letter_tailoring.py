@@ -30,6 +30,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import content as content_model
 from . import letter_content
+from . import notes  # the rule about notes on facts to check (FACT_NOTES_RULE)
 from . import truth_check
 from .withholding import _PLACEHOLDER_LIKE, restore_contacts
 
@@ -41,8 +42,11 @@ TASK_LETTER = "tailor_letter"
 TASK_BOTH = "tailor_both"
 # tailor-letter-1 / tailor-both-1: the first letter prompts. The résumé-only request keeps
 # tailoring.PROMPT_VERSION (tailor-resume-3), unchanged.
-PROMPT_VERSION_LETTER = "tailor-letter-1"
-PROMPT_VERSION_BOTH = "tailor-both-1"
+# tailor-letter-2 / tailor-both-2 (notes about facts to check): rule L7, a note may state what is
+# NOT true about the person (notes.FACT_NOTES_RULE); "Both" also has the résumé's rule 6
+# (tailor-resume-4). Schemas unchanged.
+PROMPT_VERSION_LETTER = "tailor-letter-2"
+PROMPT_VERSION_BOTH = "tailor-both-2"
 
 LENGTHS = {"short": 180, "standard": 280, "long": 380}  # words, the paragraphs together
 DEFAULT_LENGTH = "standard"
@@ -79,6 +83,7 @@ L3. "voice_examples" are the person's earlier letters to other employers. Take o
 L4. Write in the language given by "letter_language". The paragraphs together run to about "letter_length", in 3 to 5 paragraphs (at least 2, at most 6). Plain text: no HTML, no headings, no bullet lists; **bold** or *italic* only where it really helps.
 L5. Never write the person's name, address or contact details, the place, the date or a signature: the app adds them. If you mention a contact detail, copy its placeholder ([EMAIL], [PHONE]) exactly.
 L6. "recipient_lines": the company name, a contact person and a postal address only as the job ad writes them, one per line; an empty list when the ad gives none. Never invent a person, a team or an address.
+L7. """ + notes.FACT_NOTES_RULE + """
 
 A good letter:
 - Opening: the role, and one specific reason for this employer ("hook" when given).

@@ -1118,6 +1118,23 @@ class Api:
         return {"added": added, "skipped": skipped}
 
     @_endpoint()
+    def notes_add_fact(self, fact: Any, verdict: Any, detail: Any) -> Dict[str, Any]:
+        """A note about a fact to check (after a tailoring): ``verdict`` "true", "untrue",
+        "partly" or None, and the user's plain-text details. Kept in the "facts" topic, which
+        every later tailoring sends to the AI (tailoring.selected_notes). ``added`` is False
+        when the same note is already there."""
+        profile_id = self._profile_id()
+        text = notes.fact_note_text(fact, verdict, detail, self._language())
+        block = notes.append(profile_id, notes.FACT_TOPIC, text, notes.FACT_SOURCE)
+        added = block is not None
+        activity.log(
+            self._conn, profile_id, "notes_added", None,
+            {"added": int(added), "skipped": int(not added), "source": notes.FACT_SOURCE,
+             "topics": [notes.FACT_TOPIC] if added else []},
+        )
+        return {"added": added, "topic": notes.FACT_TOPIC}
+
+    @_endpoint()
     def notes_inbox(self) -> Dict[str, Any]:
         """The inbox, and the oldest of its notes that fit in one round of sorting."""
         blocks = notes.read_topic(self._profile_id(), notes.INBOX)["blocks"]

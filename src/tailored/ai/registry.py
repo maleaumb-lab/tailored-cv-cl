@@ -55,6 +55,7 @@ _TOPIC_HELP = (
     "motivations = values, what drives them, why they want a kind of work; "
     "stories = anecdotes and hooks to open a letter; "
     "preferences = wanted job, salary, place, remote work, contract, start date; "
+    "facts = the person saying a claim about them is true, not true or only partly true; "
     "other = anything else."
 )
 

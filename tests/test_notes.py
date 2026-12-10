@@ -25,11 +25,11 @@ def test_topics_are_the_fixed_list():
     keys = [k for k, _ in notes.TOPICS]
     assert keys == [
         "identity", "experience", "education", "skills", "projects", "achievements",
-        "languages", "interests", "motivations", "stories", "preferences", "other",
+        "languages", "interests", "motivations", "stories", "preferences", "facts", "other",
     ]
     assert all(title_key == "data.topic.%s" % k for k, title_key in notes.TOPICS)
     assert notes.SOURCES == (
-        "add_info", "hook", "angle", "notes", "emphasis", "import", "manual_edit",
+        "add_info", "hook", "angle", "notes", "emphasis", "import", "manual_edit", "fact_check",
     )
 
 
@@ -350,3 +350,60 @@ def test_left_out_finds_what_the_pieces_did_not_cover():
     assert notes.left_out(original, ["One idea.", "A third idea."]) == ["A second idea."]
     assert notes.left_out(original, ["One idea.", "A second idea.", "A third idea."]) == []
     assert notes.left_out("Same. Same.", ["Same.", "Same."]) == []
+
+
+# ---------- a note about a fact to check ----------
+
+
+def test_a_fact_note_starts_with_the_verdict_and_the_quoted_fact():
+    assert notes.fact_note_text("SAP", "untrue", "  I never used SAP, only Odoo.\r\n", "en") == (
+        "Not true: “SAP”\nI never used SAP, only Odoo."
+    )
+    assert notes.fact_note_text("SAP", "true", "", "en") == "True: “SAP”"
+    assert notes.fact_note_text("12 people", "partly", "A team of 5.", "fr") == "En partie vrai : « 12 people »\nA team of 5."
+    assert notes.fact_note_text("2019", None, "It was 2020.", "fr") == "À propos de : « 2019 »\nIt was 2020."
+    assert notes.fact_note_text("“Oslo”\n office", "", "Remote only.", "xx") == "About: “Oslo office”\nRemote only."
+    assert notes.fact_note_text("x" * 400, "true", None).startswith("True: “" + "x" * notes.MAX_FACT + "…”")
+
+
+@pytest.mark.parametrize(
+    "fact, verdict, detail, code",
+    [
+        ("SAP", None, "   ", "empty_text"),
+        ("SAP", "", "", "empty_text"),
+        ("   ", "true", "ok", "empty_text"),
+        (None, "true", "ok", "bad_request"),
+        ("SAP", "maybe", "ok", "bad_request"),
+        ("SAP", "true", "x" * (notes.MAX_PIECE + 1), "note_too_long"),
+        ("SAP", "true", 12, "bad_request"),
+    ],
+)
+def test_a_fact_note_refuses_what_it_cannot_keep(fact, verdict, detail, code):
+    with pytest.raises(NotesError) as info:
+        notes.fact_note_text(fact, verdict, detail)
+    assert info.value.code == code
+
+
+def test_only_what_the_user_says_is_true_vouches_for_a_fact():
+    plain = "At Brightfield I ran the SAP order module."
+    assert notes.truth_source(plain) == plain
+    true = notes.fact_note_text("SAP", "true", "Daily, for two years.", "en")
+    assert notes.truth_source(true) == true
+    assert notes.truth_source(notes.fact_note_text("SAP", "untrue", "I never used SAP.", "en")) == ""
+    assert notes.truth_source(notes.fact_note_text("Faux", "untrue", "", "fr")) == ""
+    assert notes.truth_source(notes.fact_note_text("12 people", "partly", "A team of 5.", "en")) == "A team of 5."
+    assert notes.truth_source(notes.fact_note_text("12", "partly", "Cinq personnes.", "fr")) == "Cinq personnes."
+    assert notes.truth_source(notes.fact_note_text("2019", None, "It was 2020.", "en")) == "It was 2020."
+    # a note of the user's own that merely starts like one is kept whole
+    assert notes.truth_source("Not true that I hate travel.") == "Not true that I hate travel."
+
+
+def test_a_fact_note_is_kept_in_the_facts_topic(data_dir):
+    text = notes.fact_note_text("SAP", "untrue", "Only Odoo.", "en")
+    block = notes.append(PID, notes.FACT_TOPIC, text, notes.FACT_SOURCE)
+    assert block["source"] == "fact_check"
+    assert notes.append(PID, notes.FACT_TOPIC, text, notes.FACT_SOURCE) is None  # same note: skipped
+    raw = notes.topic_path(PID, "facts").read_text(encoding="utf-8")
+    assert raw.startswith("# Facts checked (true or not)\n")
+    assert [b["text"] for b in notes.read_topic(PID, "facts")["blocks"]] == [text]
+    assert notes.suggest_topic("I never used SAP.") != "facts"  # only this button files a note there
